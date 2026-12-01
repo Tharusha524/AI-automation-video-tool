@@ -23,6 +23,7 @@ add_executable(mf_tests
     test_animation.cpp
     test_speed.cpp
     test_effects.cpp
+    test_compositing.cpp
 )
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE

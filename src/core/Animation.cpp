@@ -124,6 +124,10 @@ double defaultValue(const QString& name)
 {
     if (name == ScaleX || name == ScaleY || name == Opacity || name == TrimEnd)
         return 100.0;
+    if (name == CamZoom || name == CamFocus)
+        return 1800.0; // ~56 degree view on a 1920 px canvas; z = 0 is in focus
+    if (name.startsWith(QLatin1String("mask.")) && name.endsWith(QLatin1String(".opacity")))
+        return 100.0;
     return 0.0;
 }
 
@@ -137,9 +141,17 @@ QString displayName(const QString& name)
         {CropL, QStringLiteral("Crop Left")},      {CropR, QStringLiteral("Crop Right")},
         {CropT, QStringLiteral("Crop Top")},       {CropB, QStringLiteral("Crop Bottom")},
         {Tracking, QStringLiteral("Tracking")},    {TrimStart, QStringLiteral("Trim Start")},
-        {TrimEnd, QStringLiteral("Trim End")},
+        {TrimEnd, QStringLiteral("Trim End")},     {PosZ, QStringLiteral("Depth (Z)")},
+        {CamX, QStringLiteral("Camera X")},        {CamY, QStringLiteral("Camera Y")},
+        {CamZ, QStringLiteral("Camera Dolly")},    {CamZoom, QStringLiteral("Camera Zoom")},
+        {CamFocus, QStringLiteral("Focus Distance")}, {CamAperture, QStringLiteral("Aperture (blur)")},
     };
-    return names.value(name, name);
+    if (auto it = names.constFind(name); it != names.constEnd())
+        return it.value();
+    // Effect / mask parameters ("fx.<uid>.<key>", "mask.<uid>.<key>") show their key.
+    if (name.startsWith(QLatin1String("fx.")) || name.startsWith(QLatin1String("mask.")))
+        return name.section(QLatin1Char('.'), -1);
+    return name;
 }
 } // namespace prop
 

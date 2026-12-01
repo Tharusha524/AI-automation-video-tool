@@ -47,22 +47,86 @@ QRectF contentRect(const RenderContext& ctx, const Clip& c, Flicks t)
         break;
     }
     case ClipKind::Solid:
+    case ClipKind::Adjustment:
+    case ClipKind::Camera:
         size = canvas;
         break;
     }
     return QRectF(-size.width() / 2, -size.height() / 2, size.width(), size.height());
 }
 
+LayerIndex indexLayers(const RenderContext& ctx, Flicks t)
+{
+    LayerIndex idx;
+    for (const Track& tr : ctx.timeline.tracks) {
+        if (tr.type != TrackType::Video)
+            continue;
+        for (const Clip& c : tr.clips)
+            idx.byId.insert(c.id, &c);
+        // Topmost visible camera covering t wins.
+        if (!tr.hidden)
+            if (const Clip* c = clipAt(tr, t); c && c->enabled && c->kind == ClipKind::Camera)
+                idx.camera = c;
+    }
+    return idx;
+}
+
+bool evaluateClip(const RenderContext& ctx, const QString& trackId, const Clip& clip, Flicks t,
+                  const LayerIndex& index, LayerState* out)
+{
+    const Clip* c = &clip;
+    if (c->kind == ClipKind::Camera)
+        return false;
+    LayerState s;
+    s.clip = c;
+    s.trackId = trackId;
+    const LayerLook look = LayerLook::fromJson(c->look);
+    // Parent chain (guarded against cycles from damaged files).
+    QTransform world = localTransform(*c, t);
+    double depth = look.is3D ? c->value(prop::PosZ, t) : 0.0;
+    const Clip* parent = index.byId.value(c->parentId, nullptr);
+    for (int d = 0; parent && d < 32; ++d) {
+        world = world * localTransform(*parent, t);
+        if (look.is3D)
+            depth += parent->value(prop::PosZ, t);
+        parent = index.byId.value(parent->parentId, nullptr);
+    }
+    if (look.is3D) {
+        // 2.5D camera: perspective scale by depth, panned by the camera.
+        const Clip* cam = index.camera;
+        auto camVal = [&](const QString& name) { return cam ? cam->value(name, t) : prop::defaultValue(name); };
+        const double zoom = std::max(1.0, camVal(prop::CamZoom));
+        const double dz = zoom + depth - camVal(prop::CamZ);
+        if (dz < 1.0)
+            return false; // behind the camera
+        const double k = zoom / dz;
+        world = world * QTransform::fromTranslate(-camVal(prop::CamX), -camVal(prop::CamY)) *
+                QTransform::fromScale(k, k);
+        s.is3D = true;
+        const double aperture = camVal(prop::CamAperture);
+        if (aperture > 0) {
+            const double focus = std::max(1.0, camVal(prop::CamFocus));
+            s.depthBlur = aperture / 100.0 * std::abs(dz - focus) / focus * 60.0;
+        }
+    }
+    const QTransform centre = QTransform::fromTranslate(ctx.canvas.width() / 2.0, ctx.canvas.height() / 2.0);
+    s.world = world * centre;
+    s.content = contentRect(ctx, *c, t);
+    const double l = c->value(prop::CropL, t) / 100.0, r = c->value(prop::CropR, t) / 100.0;
+    const double tp = c->value(prop::CropT, t) / 100.0, b = c->value(prop::CropB, t) / 100.0;
+    const QRectF& cr = s.content;
+    s.visible = QRectF(cr.left() + cr.width() * l, cr.top() + cr.height() * tp,
+                       cr.width() * std::max(0.0, 1.0 - l - r), cr.height() * std::max(0.0, 1.0 - tp - b));
+    s.opacity = std::clamp(c->value(prop::Opacity, t) / 100.0, 0.0, 1.0);
+    if (s.opacity <= 0.0 || s.visible.isEmpty())
+        return false;
+    *out = s;
+    return true;
+}
+
 QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t)
 {
-    // Index all video clips for parent lookup.
-    QHash<QString, const Clip*> byId;
-    for (const Track& tr : ctx.timeline.tracks)
-        if (tr.type == TrackType::Video)
-            for (const Clip& c : tr.clips)
-                byId.insert(c.id, &c);
-
-    const QTransform centre = QTransform::fromTranslate(ctx.canvas.width() / 2.0, ctx.canvas.height() / 2.0);
+    const LayerIndex idx = indexLayers(ctx, t);
     QVector<LayerState> out;
     for (const Track& tr : ctx.timeline.tracks) {
         if (tr.type != TrackType::Video || tr.hidden)
@@ -71,24 +135,7 @@ QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t)
         if (!c || !c->enabled)
             continue;
         LayerState s;
-        s.clip = c;
-        s.trackId = tr.id;
-        // Parent chain (guarded against cycles from damaged files).
-        QTransform world = localTransform(*c, t);
-        const Clip* parent = byId.value(c->parentId, nullptr);
-        for (int depth = 0; parent && depth < 32; ++depth) {
-            world = world * localTransform(*parent, t);
-            parent = byId.value(parent->parentId, nullptr);
-        }
-        s.world = world * centre;
-        s.content = contentRect(ctx, *c, t);
-        const double l = c->value(prop::CropL, t) / 100.0, r = c->value(prop::CropR, t) / 100.0;
-        const double tp = c->value(prop::CropT, t) / 100.0, b = c->value(prop::CropB, t) / 100.0;
-        const QRectF& cr = s.content;
-        s.visible = QRectF(cr.left() + cr.width() * l, cr.top() + cr.height() * tp,
-                           cr.width() * std::max(0.0, 1.0 - l - r), cr.height() * std::max(0.0, 1.0 - tp - b));
-        s.opacity = std::clamp(c->value(prop::Opacity, t) / 100.0, 0.0, 1.0);
-        if (s.opacity > 0.0 && !s.visible.isEmpty())
+        if (evaluateClip(ctx, tr.id, *c, t, idx, &s))
             out.push_back(s);
     }
     return out;

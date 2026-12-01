@@ -7,6 +7,8 @@
 // replaces it in Phases 4-5 behind the same interface.
 // Not thread-safe: owned by one render thread.
 
+#include "Effects.h"
+#include "Layers.h"
 #include "RenderContext.h"
 
 #include <QImage>
@@ -27,6 +29,12 @@ public:
     int openDecoders() const { return int(m_decoders.size()); }
 
 private:
+    void drawContent(QPainter& p, const RenderContext& ctx, const LayerState& L, Flicks t, const QTransform& view,
+                     Flicks contentTime);
+    QImage renderLayer(const RenderContext& ctx, const LayerState& L, const LayerLook& look, Flicks t, QSize outSize,
+                       const QTransform& view, const LayerIndex& index, const EffectContext& ec);
+    QImage buildMask(const LayerState& L, const LayerLook& look, Flicks t, QSize outSize, const QTransform& view,
+                     double scale);
     VideoDecoder* decoderFor(const QString& path);
     QImage still(const MediaRef& m, QSize box);
 

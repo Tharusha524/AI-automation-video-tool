@@ -10,7 +10,7 @@
 
 namespace mf {
 
-enum class ClipKind { Media = 0, Text = 1, Shape = 2, Solid = 3 };
+enum class ClipKind { Media = 0, Text = 1, Shape = 2, Solid = 3, Adjustment = 4, Camera = 5 };
 
 QString clipKindName(ClipKind k);
 
@@ -78,6 +78,63 @@ struct SolidStyle {
     QJsonObject toJson() const;
     static SolidStyle fromJson(const QJsonObject& o);
 };
+
+// ------------------------------------------------------- compositing
+// How a layer is combined with what's below it. Stored as clip.look (JSON).
+// Animatable numbers (effect parameters, mask geometry, depth, camera) are
+// clip properties so they get keyframes like everything else.
+
+struct EffectRef {
+    QString uid;
+    QString type;            // effect id (see the effects library)
+    bool enabled = true;
+    QJsonObject settings;    // colours, LUT file, choices
+    friend bool operator==(const EffectRef&, const EffectRef&) = default;
+};
+
+struct MaskRef {
+    enum class Shape { Rectangle = 0, Ellipse };
+    enum class Mode { Add = 0, Subtract, Intersect };
+    QString uid;
+    Shape shape = Shape::Rectangle;
+    Mode mode = Mode::Add;
+    bool invert = false;
+    friend bool operator==(const MaskRef&, const MaskRef&) = default;
+};
+
+struct TransitionRef {
+    QString type;            // empty = none
+    Flicks duration = 0;
+    int direction = 1;       // 0 left, 1 right, 2 up, 3 down
+    bool active() const { return !type.isEmpty() && duration > 0; }
+    friend bool operator==(const TransitionRef&, const TransitionRef&) = default;
+};
+
+enum class BlendMode {
+    Normal = 0, Add, Multiply, Screen, Overlay, Darken, Lighten, Difference, SoftLight, HardLight,
+    ColorDodge, ColorBurn, Exclusion
+};
+QString blendModeName(BlendMode m);
+
+enum class MatteMode { None = 0, Alpha, AlphaInverted, Luma, LumaInverted };
+QString matteModeName(MatteMode m);
+
+struct LayerLook {
+    BlendMode blend = BlendMode::Normal;
+    QVector<EffectRef> effects;  // applied in order
+    QVector<MaskRef> masks;      // in layer content coordinates
+    MatteMode matte = MatteMode::None; // uses the layer directly above as a matte
+    TransitionRef in;            // at the clip start (from the previous adjacent clip, or from nothing)
+    TransitionRef out;           // at the clip end (to nothing, unless the next adjacent clip has an "in")
+    bool motionBlur = false;
+    bool is3D = false;           // placed in depth for the 2.5D camera
+
+    QJsonObject toJson() const;
+    static LayerLook fromJson(const QJsonObject& o);
+    friend bool operator==(const LayerLook&, const LayerLook&) = default;
+};
+
+QString maskPropertyName(const QString& uid, const QString& key); // x, y, w, h, rotation, feather, opacity
 
 QString colorToString(quint32 argb);
 quint32 colorFromString(const QString& s, quint32 fallback);

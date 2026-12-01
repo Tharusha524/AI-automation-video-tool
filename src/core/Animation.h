@@ -82,6 +82,13 @@ inline const QString CropB = QStringLiteral("crop.bottom");
 inline const QString Tracking = QStringLiteral("text.tracking"); // px between characters
 inline const QString TrimStart = QStringLiteral("shape.trimStart"); // percent of the outline
 inline const QString TrimEnd = QStringLiteral("shape.trimEnd");
+inline const QString PosZ = QStringLiteral("position.z");     // depth in px (3D layers); + = farther away
+inline const QString CamX = QStringLiteral("camera.x");       // camera pan (px)
+inline const QString CamY = QStringLiteral("camera.y");
+inline const QString CamZ = QStringLiteral("camera.z");       // dolly: + moves the camera forward
+inline const QString CamZoom = QStringLiteral("camera.zoom"); // distance to the z = 0 plane (px)
+inline const QString CamFocus = QStringLiteral("camera.focus");       // focus distance (px)
+inline const QString CamAperture = QStringLiteral("camera.aperture"); // depth-of-field blur (0 = off)
 
 double defaultValue(const QString& name);
 QString displayName(const QString& name);

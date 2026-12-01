@@ -489,7 +489,7 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 c.sourceIn = q.value(5).toLongLong();
                 c.linkId = q.value(6).toString();
                 c.enabled = q.value(7).toInt() != 0;
-                c.kind = ClipKind(std::clamp(q.value(8).toInt(), 0, int(ClipKind::Solid)));
+                c.kind = ClipKind(std::clamp(q.value(8).toInt(), 0, int(ClipKind::Camera)));
                 c.content = QJsonDocument::fromJson(q.value(9).toString().toUtf8()).object();
                 c.props = propertiesFromJson(QJsonDocument::fromJson(q.value(10).toString().toUtf8()).object());
                 c.parentId = q.value(11).toString();

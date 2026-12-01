@@ -1,5 +1,9 @@
 #include "LayerContent.h"
 
+#include <QJsonArray>
+
+#include <iterator>
+
 namespace mf {
 
 QString clipKindName(ClipKind k)
@@ -9,6 +13,8 @@ QString clipKindName(ClipKind k)
     case ClipKind::Text: return QStringLiteral("Text");
     case ClipKind::Shape: return QStringLiteral("Shape");
     case ClipKind::Solid: return QStringLiteral("Solid Colour");
+    case ClipKind::Adjustment: return QStringLiteral("Adjustment Layer");
+    case ClipKind::Camera: return QStringLiteral("Camera");
     }
     return {};
 }
@@ -161,6 +167,95 @@ SolidStyle SolidStyle::fromJson(const QJsonObject& o)
     SolidStyle s;
     s.color = colorFromString(o.value("color").toString(), s.color);
     return s;
+}
+
+// ----------------------------------------------------------- look
+QString blendModeName(BlendMode m)
+{
+    static const char* names[] = {"Normal", "Add", "Multiply", "Screen", "Overlay", "Darken", "Lighten",
+                                  "Difference", "Soft Light", "Hard Light", "Colour Dodge", "Colour Burn", "Exclusion"};
+    const int i = int(m);
+    return i >= 0 && i < int(std::size(names)) ? QString::fromLatin1(names[i]) : QString();
+}
+
+QString matteModeName(MatteMode m)
+{
+    static const char* names[] = {"None", "Alpha matte (layer above)", "Inverted alpha matte",
+                                  "Luma matte (layer above)", "Inverted luma matte"};
+    const int i = int(m);
+    return i >= 0 && i < int(std::size(names)) ? QString::fromLatin1(names[i]) : QString();
+}
+
+QString maskPropertyName(const QString& uid, const QString& key)
+{
+    return QStringLiteral("mask.%1.%2").arg(uid, key);
+}
+
+namespace {
+QJsonObject transitionJson(const TransitionRef& t)
+{
+    if (!t.active())
+        return {};
+    return {{"type", t.type}, {"duration", QString::number(t.duration)}, {"direction", t.direction}};
+}
+TransitionRef transitionFrom(const QJsonObject& o)
+{
+    TransitionRef t;
+    t.type = o.value("type").toString();
+    t.duration = std::max<Flicks>(0, o.value("duration").toString().toLongLong());
+    t.direction = std::clamp(o.value("direction").toInt(1), 0, 3);
+    return t;
+}
+} // namespace
+
+QJsonObject LayerLook::toJson() const
+{
+    QJsonObject o;
+    if (blend != BlendMode::Normal) o["blend"] = int(blend);
+    if (matte != MatteMode::None) o["matte"] = int(matte);
+    if (motionBlur) o["motionBlur"] = true;
+    if (is3D) o["is3D"] = true;
+    if (in.active()) o["in"] = transitionJson(in);
+    if (out.active()) o["out"] = transitionJson(out);
+    if (!effects.isEmpty()) {
+        QJsonArray a;
+        for (const EffectRef& e : effects)
+            a.append(QJsonObject{{"uid", e.uid}, {"type", e.type}, {"enabled", e.enabled}, {"settings", e.settings}});
+        o["effects"] = a;
+    }
+    if (!masks.isEmpty()) {
+        QJsonArray a;
+        for (const MaskRef& m : masks)
+            a.append(QJsonObject{{"uid", m.uid}, {"shape", int(m.shape)}, {"mode", int(m.mode)}, {"invert", m.invert}});
+        o["masks"] = a;
+    }
+    return o;
+}
+
+LayerLook LayerLook::fromJson(const QJsonObject& o)
+{
+    LayerLook l;
+    l.blend = BlendMode(std::clamp(o.value("blend").toInt(), 0, int(BlendMode::Exclusion)));
+    l.matte = MatteMode(std::clamp(o.value("matte").toInt(), 0, int(MatteMode::LumaInverted)));
+    l.motionBlur = o.value("motionBlur").toBool();
+    l.is3D = o.value("is3D").toBool();
+    l.in = transitionFrom(o.value("in").toObject());
+    l.out = transitionFrom(o.value("out").toObject());
+    for (const QJsonValue& v : o.value("effects").toArray()) {
+        const QJsonObject e = v.toObject();
+        l.effects.push_back({e.value("uid").toString(), e.value("type").toString(), e.value("enabled").toBool(true),
+                             e.value("settings").toObject()});
+    }
+    for (const QJsonValue& v : o.value("masks").toArray()) {
+        const QJsonObject m = v.toObject();
+        MaskRef r;
+        r.uid = m.value("uid").toString();
+        r.shape = MaskRef::Shape(std::clamp(m.value("shape").toInt(), 0, 1));
+        r.mode = MaskRef::Mode(std::clamp(m.value("mode").toInt(), 0, 2));
+        r.invert = m.value("invert").toBool();
+        l.masks.push_back(r);
+    }
+    return l;
 }
 
 } // namespace mf

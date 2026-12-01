@@ -29,6 +29,7 @@ struct RenderContext {
     QSize canvas{1920, 1080};
     Rational fps{30, 1};
     bool useProxies = true;
+    int motionBlurSamples = 4; // per frame, for layers with motion blur (export uses more)
     quint64 revision = 0; // changes whenever anything above changes
 };
 

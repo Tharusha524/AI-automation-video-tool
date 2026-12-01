@@ -27,9 +27,23 @@ struct LayerState {
     QRectF content;      // full content rectangle (centred on 0,0)
     QRectF visible;      // content after cropping
     double opacity = 1.0;
+    bool is3D = false;
+    double depthBlur = 0.0; // depth-of-field blur radius (canvas px)
 };
 
-// Visible video-track layers at time t, bottom to top.
+// Lookups shared by all layers of one frame.
+struct LayerIndex {
+    QHash<QString, const Clip*> byId;    // video clips by id (parents)
+    const Clip* camera = nullptr;        // active camera clip, if any
+};
+LayerIndex indexLayers(const RenderContext& ctx, Flicks t);
+
+// One clip's state at time t (the clip need not cover t: used for
+// transitions and motion-blur samples). Returns false if invisible.
+bool evaluateClip(const RenderContext& ctx, const QString& trackId, const Clip& clip, Flicks t,
+                  const LayerIndex& index, LayerState* out);
+
+// Visible video-track layers at time t, bottom to top (cameras excluded).
 QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t);
 
 // Layer transform helpers
