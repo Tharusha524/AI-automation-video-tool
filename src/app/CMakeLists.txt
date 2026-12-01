@@ -1,0 +1,31 @@
+add_library(mf_ui STATIC
+    Theme.h Theme.cpp
+    MediaListModel.h MediaListModel.cpp
+    MediaLibraryPanel.h MediaLibraryPanel.cpp
+    InspectorPanel.h InspectorPanel.cpp
+    ViewerPanel.h ViewerPanel.cpp
+    HomePage.h HomePage.cpp
+    NewProjectDialog.h NewProjectDialog.cpp
+    SystemMonitor.h SystemMonitor.cpp
+    SettingsDialog.h SettingsDialog.cpp
+    MainWindow.h MainWindow.cpp
+)
+target_include_directories(mf_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mf_ui PUBLIC mf_core mf_project mf_media Qt6::Widgets Qt6::Gui Qt6::Concurrent)
+if(WIN32)
+    target_link_libraries(mf_ui PUBLIC psapi dwmapi)
+endif()
+
+add_executable(MotionForge WIN32 main.cpp)
+target_link_libraries(MotionForge PRIVATE mf_ui)
+
+# Copy the Qt runtime (DLLs + plugins) next to the executable so it runs from
+# the build folder. Tests live in the same folder and reuse it.
+get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
+get_filename_component(_qtbin "${_qmake}" DIRECTORY)
+find_program(MF_WINDEPLOYQT windeployqt HINTS "${_qtbin}" REQUIRED)
+add_custom_command(TARGET MotionForge POST_BUILD
+    COMMAND "${MF_WINDEPLOYQT}" --no-translations --no-compiler-runtime --no-system-d3d-compiler
+            --no-quick-import --release --verbose 0 "$<TARGET_FILE:MotionForge>"
+    COMMENT "Deploying Qt runtime next to MotionForge.exe"
+    VERBATIM)

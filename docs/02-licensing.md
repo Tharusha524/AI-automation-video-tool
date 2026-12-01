@@ -1,0 +1,60 @@
+# 02 — Dependency License Review
+
+Goal: everything is free, and a **closed-source commercial release** remains possible.
+Status values: ✅ verified from the license file on disk · 🔎 based on the upstream project's published license, re-check before release · ⚠ action needed.
+
+## Core dependencies
+
+| Component | License | How we use it | Status |
+|---|---|---|---|
+| Qt 6.8.3 (Core, Gui, Widgets, OpenGL, OpenGLWidgets, Svg, Sql, Concurrent) | LGPL v3 | **Dynamic linking only** (DLLs next to the exe) | 🔎 |
+| FFmpeg 8.1 (BtbN `lgpl-shared` build) | **LGPL v3** (`--enable-version3`), x264/x265 excluded | Dynamic linking (`avcodec-*.dll`, etc.) | ✅ Checked with `ffmpeg -L` and the build configuration |
+| SQLite (bundled with Qt Sql) | Public domain | Project files | 🔎 |
+| OpenGL | Industry API (no license) | Rendering | ✅ |
+| Mesa llvmpipe (`opengl32sw.dll`, ships with Qt) | MIT | Software OpenGL fallback | 🔎 |
+| GoogleTest | BSD-3-Clause | Tests only, never shipped | 🔎 |
+| miniaudio (planned) | Public domain / MIT-0 | Audio playback | 🔎 |
+| KISS FFT or PocketFFT (planned) | BSD-3-Clause | Waveforms and beat detection | 🔎 |
+
+### Rules for LGPL components (Qt and FFmpeg)
+1. Link **dynamically only**. Never statically link Qt or FFmpeg into our exe.
+2. Ship the license texts and say which versions are used (an "About → Licenses" screen plus a `licenses/` folder).
+3. Let users replace the DLLs with their own builds. Don't block DLL replacement with signature checks on those DLLs.
+4. Don't modify Qt or FFmpeg source. If we ever do, we must publish those changes.
+5. **Use only LGPL Qt modules.** Avoid the GPL-only ones (for example Qt Charts, Qt Quick 3D, Qt Data Visualization, Qt Virtual Keyboard).
+
+## Optional components
+
+| Component | License | Status |
+|---|---|---|
+| OpenCV 4.14 | Apache 2.0 | ✅ License file present. Use only if needed (scene detection, tracking). Don't use its bundled video I/O, since FFmpeg already covers it. |
+| ONNX Runtime 1.31.1 | MIT | ✅ License file checked |
+| whisper.cpp 1.9.5 | MIT | 🔎 |
+| Inno Setup | Free, own permissive license | 🔎 |
+
+## AI models found in `D:\devtools\models`
+
+| Model | Use | License | Status |
+|---|---|---|---|
+| whisper-small / large-turbo | Subtitles | MIT (OpenAI Whisper) | 🔎 |
+| whisper-sinhala | Sinhala subtitles | **Unknown** (community fine-tune) | ⚠ Find the source before shipping it |
+| u2net | Background removal | Apache 2.0 | 🔎 |
+| modnet | Portrait matting | README says Apache 2.0, but the **original MODNet project was released as non-commercial (CC BY-NC-SA)** | ⚠ Treat as **non-commercial** until verified. Don't bundle it. |
+| depth-anything-v2-small | Depth for 2.5D parallax | Apache 2.0 (only the *small* variant; larger variants are non-commercial) | 🔎 |
+| clip (quantized) | Smart clip selection | MIT | 🔎 |
+| vittrack | Object tracking | Apache 2.0 | ✅ License file present |
+| m2m100 | Translation | MIT | 🔎 |
+| voice-si-roshan / sanuki | Sinhala TTS | MPL-2.0 | ✅ From `voice.json` (MPL-2.0 is fine as a separate file) |
+
+**Policy:** models are **never bundled in the installer**. The Model Manager installs them on request and shows each model's license before install.
+
+## Codec patents (separate from software licenses)
+
+| Format | Patent situation | Our approach |
+|---|---|---|
+| H.264 | Patented, licensed through a patent pool | Prefer **Quick Sync** (hardware encoder). Note: the OpenH264 inside this FFmpeg build is compiled from source, so Cisco's royalty coverage, which applies only to Cisco's own binary, does **not** apply. For a wide commercial release, load Cisco's official `openh264.dll` instead. Fine for personal use and small-scale use. |
+| H.265 / HEVC | Several patent pools, messy | Optional. Off by default. Quick Sync only. |
+| VP9, AV1 (WebM/MP4) | Royalty-free | Fully supported (SVT-AV1 and libvpx are BSD) |
+| AAC | Patented, but encoders are widely licensed | Use FFmpeg's native `aac`. Opus (royalty-free) for WebM. |
+
+*This is an engineering review, not legal advice. Before a commercial launch, re-verify each 🔎 item against the exact version you ship.*

@@ -1,0 +1,36 @@
+# 04 — Development Roadmap
+
+Each phase ends with a **build, tests and a demo you can run**. A phase is only marked done when its exit tests pass.
+
+| Phase | Goal | Exit criteria (must be true to finish the phase) |
+|---|---|---|
+| **1. Research & architecture** ✅ | Assess the machine, review licenses, design the architecture | These documents exist. Toolchain verified with a test build. |
+| **2. Foundation** ✅ | App shell: dark UI, dockable panels, saved layouts, settings (paths default to D:), project create/open/save (SQLite), media import (drag and drop, probe, thumbnails), autosave and crash recovery, logging | Create, save, close, reopen and crash-recover a project, with tests. Import 20 files without the UI freezing. |
+| **3. Editing foundation** | Timeline (tracks, clips, trim, split, ripple, snapping, zoom), FFmpeg decode with hardware decoding, preview monitor, playback with audio, undo/redo, waveforms, proxies | Frame-accurate seek test. 1080p H.264 plays at ≥ 25 fps at 1/2 preview resolution. Undo/redo tests. |
+| **4. Motion graphics engine** | Layers, transforms, anchor points, parenting, keyframes, Bezier easing, curve editor, text layers with per-character/word animation, shapes and paths | Keyframe interpolation tests. Text animation presets render identically in preview and export. |
+| **5. Visual effects** | Shader effects (blur, glow, vignette, grain, chromatic aberration, color correction, LUT…), transitions, masks, blend modes, 2.5D camera and parallax | Golden-image tests per effect. Preview stays responsive with 5 layers plus 2 effects at 1/2 resolution. |
+| **6. Automatic generation** | Template format, composition engine, auto-arrange and durations, beat detection and beat sync, intro/outro, first templates (logo reveal, product ad, social ad, YouTube intro) | Template plus assets produces an editable timeline in < 10 s. Beat sync within ±1 frame on a test track. |
+| **7. Rendering** | Render queue, encoder benchmark and selection, Quick Sync / OpenH264 / SVT-AV1 / VP9, audio mix-down, progress/ETA/cancel, error reporting | Exports play in standard players. Cancel leaves no corrupt files. Hardware and software paths both tested. |
+| **8. Advanced** | Logo Reveal Studio, particles, advanced typography (text-on-path, glitch, gradient, stroke), more camera moves, optional AI (subtitles, scene detection, background removal) through the Model Manager | Each feature has tests and at least one preset. AI is fully optional: the app runs with the AI DLL removed. |
+| **9. Testing & optimization** | Memory tests, long-session tests, performance profiling, crash recovery tests, final license audit | No unbounded memory growth over a 1-hour session. License audit complete. |
+| **10. Release** | Inno Setup installer (D: install supported), offline test on a clean profile, user guide | Clean install, uninstall and offline run all pass. |
+
+## Order of value
+Phases 2 → 3 → 4 → 7 (basic export) give you a **usable editor that exports real videos** early.
+Rendering is listed as Phase 7, but a **minimal exporter is pulled forward into Phase 3/4** so every later feature can be checked in a real exported file.
+
+## What is realistic on this hardware
+
+| Feature | Realistic? | Compromise |
+|---|---|---|
+| 1080p editing, 3–6 layers, light effects | ✅ Smooth at 1/2 preview resolution | Full resolution may drop frames |
+| Heavy effects (big blur, glow, particles, motion blur) in real time | ⚠ Partly | Use "Render preview" (RAM cache), or reduced quality while scrubbing |
+| 1080p export of motion graphics | ✅ | ~10–40 fps, so a 1-minute video takes about 1–3 minutes |
+| 4K export | ⚠ | Works, but slowly (roughly 4× the 1080p time). Never real-time. |
+| Editing 4K source footage | ⚠ | Needs proxies (generated in the background) |
+| Real-time 4K preview | ❌ | Not on Iris Xe. Proxies only. |
+| AV1 hardware encode | ❌ | Not supported by 11th-gen. Software SVT-AV1 instead. |
+| Speech-to-text (whisper-small) | ✅ | Roughly real time on the CPU. large-turbo is several times slower. |
+| Background removal, still images | ✅ | — |
+| Background removal, video | ⚠ | Slow per frame. Background job, preview at low resolution. |
+| True 3D / game-engine scenes | ❌ (by design) | 2.5D layered camera instead |

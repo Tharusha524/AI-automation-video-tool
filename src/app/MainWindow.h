@@ -1,0 +1,142 @@
+#pragma once
+
+#include "Project.h"
+#include "SessionGuard.h"
+
+#include <QMainWindow>
+
+#include <memory>
+
+class QAction;
+class QDockWidget;
+class QLabel;
+class QMenu;
+class QProgressBar;
+class QStackedWidget;
+class QToolButton;
+
+namespace mf {
+
+class AppSettings;
+class AutosaveManager;
+class HomePage;
+class InspectorPanel;
+class MediaImporter;
+class MediaLibraryPanel;
+class ThumbnailCache;
+class ViewerPanel;
+struct ImportBatchResult;
+
+// Uses the dark window frame on Windows 10/11 so the title bar matches the theme.
+void enableDarkTitleBar(QWidget* window);
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(AppSettings& settings, QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    // When false, no modal dialogs are shown (used by automated tests):
+    // questions take their safe default and errors go to the log.
+    void setInteractive(bool interactive) { m_interactive = interactive; }
+
+    // --- project lifecycle (also used by tests) ---------------------------
+    bool newProject(const ProjectSettings& settings, const QString& filePath);
+    bool openProject(const QString& path);
+    bool recoverSession(const SessionInfo& session);
+    bool saveProject();
+    bool saveProjectAs(const QString& path);
+    bool closeProject(); // false if the user cancelled
+    void importFiles(const QStringList& paths);
+    int relinkFromFolder(const QString& folder); // returns number relinked
+
+    Project* project() const { return m_project.get(); }
+    MediaImporter* importer() const { return m_importer; }
+    AutosaveManager* autosave() const { return m_autosave; }
+    ThumbnailCache* thumbnails() const { return m_thumbs; }
+    MediaLibraryPanel* library() const { return m_library; }
+    SessionGuard& session() { return m_session; }
+
+public slots:
+    void checkCrashRecovery();
+
+protected:
+    void closeEvent(QCloseEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
+
+private:
+    void createActions();
+    void createMenus();
+    void createDocks();
+    void createStatusBar();
+
+    void setProject(std::unique_ptr<Project> project);
+    void showHome();
+    void showWorkspace();
+    void applyDefaultLayout();
+    void updateTitle();
+    void updateActions();
+    void rebuildRecentMenu();
+    void rebuildWorkspaceMenu();
+    void updateSession();
+
+    void onNewProject();
+    void onOpenProject();
+    void onSaveAs();
+    void onImport();
+    void onImportFinished(const ImportBatchResult& result);
+    void onCurrentMediaChanged(const QString& id);
+    void onRemoveMedia(const QStringList& ids);
+    void onRelinkMedia(const QString& id);
+    void onFindMissing();
+    void onRevealMedia(const QString& id);
+    void onSettings();
+    void onAbout();
+    void onSaveWorkspaceAs();
+    void applySettings();
+
+    bool maybeSave();
+    void info(const QString& title, const QString& text);
+    void warn(const QString& title, const QString& text);
+
+    AppSettings& m_settings;
+    bool m_interactive = true;
+    std::unique_ptr<Project> m_project;
+    SessionGuard m_session;
+    ThumbnailCache* m_thumbs = nullptr;
+    MediaImporter* m_importer = nullptr;
+    AutosaveManager* m_autosave = nullptr;
+
+    QStackedWidget* m_central = nullptr;
+    HomePage* m_home = nullptr;
+    ViewerPanel* m_viewer = nullptr;
+    MediaLibraryPanel* m_library = nullptr;
+    InspectorPanel* m_inspector = nullptr;
+    QDockWidget* m_libraryDock = nullptr;
+    QDockWidget* m_inspectorDock = nullptr;
+    QByteArray m_workspaceLayout; // remembered while the home page is shown
+    bool m_workspaceVisible = false;
+
+    QProgressBar* m_progress = nullptr;
+    QToolButton* m_cancelImport = nullptr;
+    QLabel* m_autosaveLabel = nullptr;
+
+    QAction* m_actNew = nullptr;
+    QAction* m_actOpen = nullptr;
+    QAction* m_actSave = nullptr;
+    QAction* m_actSaveAs = nullptr;
+    QAction* m_actImport = nullptr;
+    QAction* m_actClose = nullptr;
+    QAction* m_actExit = nullptr;
+    QAction* m_actUndo = nullptr;
+    QAction* m_actRedo = nullptr;
+    QAction* m_actRemove = nullptr;
+    QAction* m_actFindMissing = nullptr;
+    QAction* m_actSettings = nullptr;
+    QMenu* m_recentMenu = nullptr;
+    QMenu* m_workspaceMenu = nullptr;
+    QMenu* m_windowMenu = nullptr;
+};
+
+} // namespace mf

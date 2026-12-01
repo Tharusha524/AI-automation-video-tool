@@ -1,0 +1,38 @@
+include(FetchContent)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(googletest)
+
+add_executable(mf_tests
+    test_main.cpp
+    TestMedia.h TestMedia.cpp
+    test_time.cpp
+    test_undo.cpp
+    test_project_store.cpp
+    test_session_autosave.cpp
+    test_settings.cpp
+    test_media.cpp
+    test_relink.cpp
+    test_mainwindow.cpp
+)
+target_link_libraries(mf_tests PRIVATE mf_ui Qt6::Test GTest::gtest)
+target_compile_definitions(mf_tests PRIVATE
+    MF_TEST_FFMPEG_EXE="${MF_FFMPEG_EXE}"
+    MF_TEST_MEDIA_DIR="${CMAKE_BINARY_DIR}/test-media")
+# Tests reuse the Qt runtime deployed next to MotionForge.exe.
+add_dependencies(mf_tests MotionForge)
+
+# Headless Qt platform plugin for tests.
+get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
+get_filename_component(_qtroot "${_qmake}" DIRECTORY)
+add_custom_command(TARGET mf_tests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/platforms"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_qtroot}/../plugins/platforms/qoffscreen.dll"
+            "${CMAKE_BINARY_DIR}/bin/platforms/"
+    VERBATIM)
+
+add_test(NAME mf_tests COMMAND mf_tests WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_tests_properties(mf_tests PROPERTIES TIMEOUT 600)

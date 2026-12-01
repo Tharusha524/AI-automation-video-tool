@@ -1,0 +1,193 @@
+// Integration tests that drive the real main window (headless).
+
+#include "AppSettings.h"
+#include "AutosaveManager.h"
+#include "MainWindow.h"
+#include "MediaImporter.h"
+#include "ProjectStore.h"
+#include "SessionGuard.h"
+#include "TestMedia.h"
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTimer>
+
+#include <QTest>
+
+#include <gtest/gtest.h>
+
+using namespace mf;
+
+namespace {
+bool waitForImport(MainWindow& w, int timeoutMs = 60000)
+{
+    QSignalSpy spy(w.importer(), &MediaImporter::batchFinished);
+    if (!w.importer()->isBusy())
+        return true;
+    QElapsedTimer t;
+    t.start();
+    while (w.importer()->isBusy() && t.elapsed() < timeoutMs)
+        spy.wait(200);
+    QCoreApplication::processEvents();
+    return !w.importer()->isBusy();
+}
+
+ProjectSettings settingsNamed(const QString& name)
+{
+    ProjectSettings s;
+    s.name = name;
+    return s;
+}
+} // namespace
+
+TEST(MainWindow, CreateImportUndoSaveReopen)
+{
+    QTemporaryDir dir;
+    const auto& tm = test::media();
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("Demo.mfproj"));
+    {
+        MainWindow w(*AppSettings::global());
+        w.setInteractive(false);
+        ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Demo")), file));
+        ASSERT_TRUE(QFileInfo::exists(file)) << "new projects are saved immediately";
+        EXPECT_FALSE(w.project()->isModified());
+
+        w.importFiles({tm.video, tm.wav, tm.png, tm.svg, tm.mp3});
+        ASSERT_TRUE(waitForImport(w));
+        ASSERT_EQ(w.project()->mediaCount(), 5);
+        EXPECT_TRUE(w.project()->isModified());
+
+        // The whole import is one undo step.
+        w.project()->undoStack()->undo();
+        EXPECT_EQ(w.project()->mediaCount(), 0);
+        w.project()->undoStack()->redo();
+        EXPECT_EQ(w.project()->mediaCount(), 5);
+
+        // Importing the same files again adds nothing.
+        w.importFiles({tm.video, tm.png});
+        ASSERT_TRUE(waitForImport(w));
+        EXPECT_EQ(w.project()->mediaCount(), 5);
+
+        ASSERT_TRUE(w.saveProject());
+        EXPECT_FALSE(w.project()->isModified());
+        ASSERT_TRUE(w.closeProject());
+        EXPECT_EQ(w.project(), nullptr);
+
+        ASSERT_TRUE(w.openProject(file));
+        ASSERT_NE(w.project(), nullptr);
+        EXPECT_EQ(w.project()->mediaCount(), 5);
+        EXPECT_EQ(w.project()->settings().name, QStringLiteral("Demo"));
+        EXPECT_FALSE(w.project()->isModified());
+        EXPECT_TRUE(AppSettings::global()->recentProjects().contains(QDir::cleanPath(file)));
+    }
+}
+
+TEST(MainWindow, MissingMediaIsDetectedAndRelinkedFromFolder)
+{
+    QTemporaryDir dir;
+    const auto& tm = test::media();
+    const QString mediaDir = QDir(dir.path()).filePath(QStringLiteral("footage"));
+    QDir().mkpath(mediaDir);
+    const QString clip = mediaDir + QStringLiteral("/intro.mp4");
+    ASSERT_TRUE(QFile::copy(tm.video, clip));
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("Relink.mfproj"));
+
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Relink")), file));
+    w.importFiles({clip});
+    ASSERT_TRUE(waitForImport(w));
+    ASSERT_TRUE(w.saveProject());
+    ASSERT_TRUE(w.closeProject());
+
+    // Move the footage somewhere unrelated.
+    const QString elsewhere = QDir(dir.path()).filePath(QStringLiteral("archive/2026"));
+    QDir().mkpath(elsewhere);
+    ASSERT_TRUE(QFile::rename(clip, elsewhere + QStringLiteral("/intro.mp4")));
+
+    ASSERT_TRUE(w.openProject(file));
+    EXPECT_EQ(w.project()->missingMediaCount(), 1);
+
+    EXPECT_EQ(w.relinkFromFolder(QDir(dir.path()).filePath(QStringLiteral("archive"))), 1);
+    EXPECT_EQ(w.project()->missingMediaCount(), 0);
+    EXPECT_EQ(w.project()->media()[0].path, QDir::cleanPath(elsewhere + QStringLiteral("/intro.mp4")));
+
+    w.project()->undoStack()->undo();
+    EXPECT_EQ(w.project()->missingMediaCount(), 1);
+}
+
+TEST(MainWindow, CrashRecoveryRestoresAutosave)
+{
+    QTemporaryDir dir;
+    const auto& tm = test::media();
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("Crashy.mfproj"));
+    QString autosavePath;
+    {
+        MainWindow w(*AppSettings::global());
+        w.setInteractive(false);
+        ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Crashy")), file));
+        w.importFiles({tm.video, tm.png});
+        ASSERT_TRUE(waitForImport(w));
+        ASSERT_TRUE(w.autosave()->autosaveNow());
+        autosavePath = w.autosave()->lastAutosavePath();
+        ASSERT_FALSE(autosavePath.isEmpty());
+        // Note: the project file on disk still has 0 media (never saved).
+        EXPECT_EQ(ProjectStore::readHeader(file).mediaCount, 0);
+
+        // Simulate a crash: copy this session's lock under a dead PID.
+        SessionInfo info;
+        ASSERT_TRUE(SessionGuard::readLockFile(w.session().lockFile(), &info));
+        EXPECT_EQ(info.autosavePath, autosavePath);
+        info.pid = 999999; // not running
+        info.lockFile = QFileInfo(w.session().lockFile()).absolutePath() + QStringLiteral("/session_999999.json");
+        ASSERT_TRUE(SessionGuard::writeLockFile(info));
+    }
+
+    MainWindow w2(*AppSettings::global());
+    w2.setInteractive(false);
+    const QVector<SessionInfo> crashed = w2.session().findCrashedSessions();
+    ASSERT_EQ(crashed.size(), 1);
+    ASSERT_TRUE(w2.recoverSession(crashed.first()));
+    ASSERT_NE(w2.project(), nullptr);
+    EXPECT_EQ(w2.project()->mediaCount(), 2) << "unsaved work came back";
+    EXPECT_EQ(w2.project()->filePath(), QDir::cleanPath(file));
+    EXPECT_TRUE(w2.project()->isModified());
+    EXPECT_TRUE(w2.session().findCrashedSessions().isEmpty()) << "lock consumed";
+}
+
+TEST(MainWindow, UiStaysResponsiveWhileImporting20Files)
+{
+    QTemporaryDir dir;
+    const QStringList bulk = test::makeBulkSet(QDir(dir.path()).filePath(QStringLiteral("bulk")), 20);
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Bulk")), QDir(dir.path()).filePath(QStringLiteral("Bulk.mfproj"))));
+
+    // Let the window finish its one-time layout/style work before measuring.
+    QTest::qWait(500);
+
+    // Measure the longest gap between UI timer ticks during the import.
+    QElapsedTimer clock;
+    qint64 last = 0, worst = 0;
+    QTimer tick;
+    tick.setTimerType(Qt::PreciseTimer);
+    tick.setInterval(5);
+    QObject::connect(&tick, &QTimer::timeout, [&] {
+        const qint64 now = clock.elapsed();
+        worst = std::max(worst, now - last);
+        last = now;
+    });
+    clock.start();
+    tick.start();
+    w.importFiles(bulk);
+    ASSERT_TRUE(waitForImport(w));
+    tick.stop();
+
+    EXPECT_EQ(w.project()->mediaCount(), 20);
+    std::cout << "[ perf ] imported 20 files in " << clock.elapsed() << " ms; longest UI stall " << worst << " ms\n";
+    EXPECT_LT(worst, 100) << "UI thread was blocked during import (100 ms is the perceptible limit)";
+}

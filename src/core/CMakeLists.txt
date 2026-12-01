@@ -1,0 +1,12 @@
+add_library(mf_core STATIC
+    Flicks.h Flicks.cpp
+    UndoStack.h UndoStack.cpp
+    MediaItem.h MediaItem.cpp
+    Project.h Project.cpp
+    ProjectCommands.h ProjectCommands.cpp
+    AppPaths.h AppPaths.cpp
+    AppSettings.h AppSettings.cpp
+    Logger.h Logger.cpp
+)
+target_include_directories(mf_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mf_core PUBLIC Qt6::Core)

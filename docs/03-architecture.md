@@ -1,0 +1,137 @@
+# 03 — Architecture
+
+Working name: **MotionForge Studio**. The name can change; it only appears in a few places.
+
+## 1. Big picture
+
+```
+┌──────────────────────────── UI (Qt Widgets) ────────────────────────────┐
+│ Dashboard · Media Library · Timeline · Preview · Inspector · Curves ·   │
+│ Effects/Transitions/Templates browsers · Audio mixer · Export queue     │
+└───────────────┬───────────────────────────────────────┬─────────────────┘
+                │ commands (undoable)                    │ read-only views
+┌───────────────▼──────────────── CORE MODEL ───────────▼─────────────────┐
+│ Project ▸ Sequences ▸ Tracks ▸ Clips/Layers ▸ Properties ▸ Keyframes    │
+│ Undo stack · Time (flicks) · Easing · Parenting · Templates/Presets     │
+└──────┬──────────────┬──────────────┬───────────────┬──────────────┬─────┘
+       │              │              │               │              │
+┌──────▼─────┐ ┌──────▼─────┐ ┌──────▼──────┐ ┌──────▼──────┐ ┌─────▼──────┐
+│  MEDIA     │ │  RENDER    │ │  AUDIO      │ │ AUTOMATION  │ │  PROJECT   │
+│ FFmpeg     │ │ OpenGL 3.3 │ │ mixer, FX,  │ │ composition │ │ SQLite I/O │
+│ decode,    │ │ compositor,│ │ beat detect,│ │ engine,     │ │ autosave,  │
+│ proxies,   │ │ effects,   │ │ playback    │ │ templates,  │ │ recovery,  │
+│ thumbs,    │ │ text, 2.5D │ │ (miniaudio) │ │ beat sync   │ │ relink,    │
+│ waveforms  │ │ camera     │ │             │ │             │ │ packaging  │
+└──────┬─────┘ └──────┬─────┘ └─────────────┘ └─────────────┘ └────────────┘
+       │              │
+┌──────▼──────────────▼─────┐      ┌────────────────────────────┐
+│ EXPORT: render queue →    │      │ AI (optional plugin DLL,   │
+│ GL frames → FFmpeg encoder│      │ loaded only when enabled)  │
+└───────────────────────────┘      └────────────────────────────┘
+```
+
+**Golden rule:** the *core model* knows nothing about Qt widgets, OpenGL or FFmpeg. That makes it fast to unit-test and safe to change.
+
+## 2. Key decisions, in simple English
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Qt Widgets** for the UI, not QML | Professional docking panels (`QDockWidget`), saved layouts and keyboard shortcuts come built in. It uses less memory than QML, and the timeline is custom-drawn either way. |
+| D2 | **One render engine (OpenGL 3.3 Core) for preview AND export** | What you see is exactly what you export. Iris Xe supports 4.6, but we target 3.3 so it also runs on older PCs. |
+| D3 | **CPU fallback = Mesa llvmpipe** (`opengl32sw.dll`, ships with Qt) | We keep one rendering code path instead of two. If the GPU driver fails, the same shaders run on the CPU, slower but correct. |
+| D4 | **Time is stored as 64-bit integer "flicks"** (1/705,600,000 s) | Every common frame rate (23.976, 24, 25, 29.97, 30, 50, 60) and audio rate divides into it exactly. No rounding drift, so edits stay frame-accurate. |
+| D5 | **The project file is a single SQLite database** (`.mfproj`) | Crash-safe (transactions, WAL), one file to back up, fast partial saves for autosave. A `schema_version` table handles upgrades. |
+| D6 | **Every edit is an undoable Command** | Undo and redo work everywhere, including after automatic generation. The generator only issues normal commands, so its output is always editable. |
+| D7 | **Automatic generation produces a normal timeline** | Not a black box. A template plus your assets becomes ordinary tracks, clips, keyframes and effects. |
+| D8 | **FFmpeg via its C libraries (DLLs)**, not by calling `ffmpeg.exe` | Frame-accurate seeking, hardware decoding and direct GPU-to-encoder export. LGPL-compliant dynamic linking. |
+| D9 | **Encoder is chosen by a first-run benchmark** | Quick Sync is currently slower than OpenH264 on this machine (old driver). We measure instead of assuming. |
+| D10 | **Proxy editing on by default for sources above 1080p or in heavy codecs** | D: is a hard disk and RAM is limited. Proxies are small 540p/720p files that are fast to seek. |
+| D11 | **Bounded caches with hard limits** | Frame cache in RAM (default 1 GB) and disk cache (default 20 GB on D:), with least-recently-used eviction. The caches can never fill a drive. |
+| D12 | **Effects are GLSL shaders with typed parameters** | Fast on Iris Xe, easy to add more, and every parameter can be keyframed. |
+| D13 | **Text: Qt's HarfBuzz shaping, glyphs rendered to GPU atlases** | Correct shaping for complex scripts, including Sinhala. Per-character and per-word animation is cheap. |
+| D14 | **Audio playback: miniaudio. Analysis: FFT plus spectral-flux beat detection** | Tiny, public domain, no Qt Multimedia needed (it isn't installed). |
+| D15 | **AI lives in a separate optional DLL** | The main app never loads ONNX Runtime or models unless you turn AI on. |
+| D16 | **All writable paths are configurable and default to D:** | `D:\MotionForge\{Projects,Cache,Proxies,Renders,Autosave,Models,Logs}` |
+
+## 3. Source layout
+
+```
+d:\ai video genarator\
+├── CMakeLists.txt, CMakePresets.json
+├── cmake\                    toolchain helpers, dependency finders
+├── src\
+│   ├── core\                 time, math, easing, keyframes, model, commands (no Qt GUI)
+│   ├── project\              SQLite store, autosave, recovery, relink, packaging
+│   ├── media\                FFmpeg probe/decode, hw-decode, proxies, thumbnails, waveforms
+│   ├── audio\                mixer, EQ/compressor/limiter, beat detection, playback
+│   ├── render\               GL context, compositor, shader effects, transitions, text, camera
+│   ├── graphics\             layers, shapes, paths, masks, particles
+│   ├── automation\           templates, composition engine, beat sync
+│   ├── export\               encoder selection, render queue, progress/ETA
+│   ├── ai\                   optional plugin (ONNX Runtime / whisper.cpp)
+│   └── app\                  main window, panels, workspaces, settings, performance monitor
+├── resources\                shaders, icons, presets, templates, fonts (OFL)
+├── tests\                    GoogleTest unit and integration tests, render golden images
+├── third_party\              small vendored libs (miniaudio, FFT), with licenses
+├── installer\                Inno Setup script
+└── docs\                     this documentation
+```
+
+## 4. Data model (simplified)
+
+```
+Project
+ ├─ MediaItem (path, hash, probe info, proxy path, status: ok|missing)
+ ├─ Composition (width, height, fps, duration, background)
+ │   ├─ Camera (2.5D: position, rotation, zoom, perspective)  ← keyframable
+ │   └─ Track (video | audio | graphics)
+ │       └─ Clip / Layer
+ │           ├─ source: MediaItem | Text | Shape | Solid | NestedComposition
+ │           ├─ in/out/start (flicks), speed, reverse
+ │           ├─ Transform: anchor, position(x,y,z), scale, rotation, opacity  ← keyframable
+ │           ├─ parent (another layer), blend mode, masks[]
+ │           ├─ effects[] (shader id + parameters, each keyframable)
+ │           └─ transition in/out
+ └─ ExportPreset[], Workspace layout
+```
+
+**Keyframes** store a value, a time, an interpolation (hold, linear or Bezier) and in/out Bezier handles. Ease In, Ease Out and so on are presets over Bezier handles.
+
+## 5. Preview pipeline (how it stays fast)
+
+1. Find which layers are visible at time *t*. The timeline is indexed with an interval tree.
+2. Decode the needed frames on worker threads, using hardware decoding (D3D11VA) where possible and the proxy if one exists.
+3. Upload them to GPU textures, reusing a fixed texture pool.
+4. Composite with shaders at **preview resolution** (Full, 1/2 or 1/4).
+5. Store the result in the **RAM frame cache**, keyed by a hash of everything that affects the frame. Unchanged frames are never re-rendered.
+6. "Render preview" (like After Effects RAM preview) pre-fills the cache for heavy sections.
+
+## 6. Export pipeline
+
+```
+render queue (background thread, own GL context)
+  → composite at full resolution, frame by frame
+  → read back via PBO (asynchronous, double-buffered)
+  → libavcodec encoder (QSV / OpenH264 / SVT-AV1 / VP9)  +  mixed audio (AAC / Opus)
+  → MP4 / MOV / WebM on D:
+```
+
+The queue reports progress, frames per second and ETA. It can be cancelled, and the UI stays responsive.
+
+## 7. Performance profiles
+
+| Setting | Performance | Balanced (default) | Quality |
+|---|---|---|---|
+| Preview resolution | 1/4 | 1/2 | Full |
+| RAM frame cache | 512 MB | 1 GB | 2 GB |
+| Proxies | Always | Above 1080p or heavy codecs | Only when needed |
+| Motion blur in preview | Off | Off | On |
+| Heavy effects in preview (blur, glow, particles) | Reduced samples | Reduced samples | Full |
+| Decode threads | 2 | 4 | 6 |
+| Export encoder preset | Fastest | Medium | Slow / high quality |
+
+## 8. Error handling and recovery
+- Autosave every 2 minutes (configurable) to `Autosave\` using a SQLite online backup. It doesn't block the UI.
+- A "session lock" file is left while the app runs. After a crash, the next start offers to recover the latest autosave.
+- Missing media is detected on load, and a Relink dialog searches nearby folders by file name and size.
+- Logs go to `D:\MotionForge\Logs`, rotating, with a size limit.
