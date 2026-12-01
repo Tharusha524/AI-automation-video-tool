@@ -13,7 +13,6 @@ namespace mf {
 namespace {
 constexpr size_t kQueueMax = 6;           // frames rendered ahead
 constexpr int kAudioChunk = 1024;         // frames per mix call (~21 ms)
-constexpr int kAudioPrefill = 4800;       // 100 ms before the device starts
 constexpr Flicks kOutputLatency = kFlicksPerSecond / 50; // ~20 ms device latency
 } // namespace
 
@@ -203,11 +202,8 @@ void PlaybackEngine::startPlayback()
         m_audioNextSample = flicksToSamples(m_position);
         m_audioRun = true;
         m_audioThread = std::thread([this] { audioLoop(); });
-        // Let the mixer get ahead before the device starts pulling.
-        QElapsedTimer wait;
-        wait.start();
-        while (m_ring.available() < kAudioPrefill && wait.elapsed() < 300)
-            QThread::msleep(2);
+        // No waiting here (it would freeze the UI while audio files open):
+        // the audio clock only advances once real audio arrives.
         QString err;
         m_audioActive = m_output.start(&m_ring, m_opt.nullAudioDevice, &err);
         if (!m_audioActive)
@@ -245,6 +241,8 @@ Flicks PlaybackEngine::clockNow() const
         const std::int64_t consumed = m_output.framesConsumed() - m_audioConsumedAtStart;
         // Device callbacks arrive every ~10 ms; interpolate in between so the
         // picture moves smoothly (capped at one callback period).
+        if (consumed <= 0)
+            return m_playStart; // audio still starting: hold the first frame
         const std::int64_t sinceNs =
             std::clamp<std::int64_t>(AudioOutput::nowNs() - m_output.lastCallbackNs(), 0, 12'000'000);
         const Flicks since = Flicks(double(sinceNs) * (double(kFlicksPerSecond) / 1e9));

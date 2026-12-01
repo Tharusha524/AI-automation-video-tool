@@ -482,8 +482,12 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
     const MediaItem* m = m_project->findMedia(c.mediaId);
     const QRect r = clipRect(row, c, offset);
     const bool selected = m_selection.contains(c.id);
-    QColor base = m && !m->missing ? clipColour(row.type == TrackType::Audio ? MediaType::Audio : m->type)
-                                   : QColor(0x7a, 0x20, 0x20);
+    const bool generated = c.kind != ClipKind::Media;
+    QColor base = generated ? (c.kind == ClipKind::Text    ? QColor(0xb8, 0x6b, 0x1e)
+                               : c.kind == ClipKind::Shape ? QColor(0x1f, 0x8a, 0x86)
+                                                           : QColor(0x5a, 0x5c, 0x63))
+                  : m && !m->missing ? clipColour(row.type == TrackType::Audio ? MediaType::Audio : m->type)
+                                     : QColor(0x7a, 0x20, 0x20);
     if (!c.enabled)
         base = base.darker(180);
     if (ghost)
@@ -546,11 +550,36 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
         small.setPointSizeF(small.pointSizeF() * 0.82);
         p.setFont(small);
         QString name = m ? m->displayName() : tr("(removed media)");
-        if (m && m->missing)
+        if (c.kind == ClipKind::Text)
+            name = tr("T  ") + TextStyle::fromJson(c.content).text.simplified();
+        else if (c.kind == ClipKind::Shape)
+            name = ShapeStyle::typeName(ShapeStyle::fromJson(c.content).type);
+        else if (c.kind == ClipKind::Solid)
+            name = tr("Solid Colour");
+        else if (m && m->missing)
             name = tr("OFFLINE · ") + name;
+        if (!c.parentId.isEmpty())
+            name = QStringLiteral("↳ ") + name;
         p.drawText(QRect(r.left() + 5, r.top(), r.width() - 8, 14), Qt::AlignVCenter,
                    QFontMetrics(small).elidedText(name, Qt::ElideRight, r.width() - 8));
         p.setFont(font());
+    }
+    // Keyframe markers (all animated properties) along the bottom edge.
+    if (!ghost && r.width() > 6) {
+        QSet<Flicks> times;
+        for (const Property& pr : c.props)
+            for (const Keyframe& k : pr.keys)
+                times.insert(k.time);
+        p.setPen(Qt::NoPen);
+        p.setBrush(selected ? QColor(0xff, 0xd5, 0x4f) : QColor(0xff, 0xa7, 0x26, 200));
+        for (Flicks kt : times) {
+            const int x = xFor(c.start + offset + (kt - c.sourceIn));
+            if (x < r.left() || x > r.right())
+                continue;
+            const int y = r.bottom() - 5;
+            const QPointF pts[4] = {{double(x), y - 4.0}, {x + 4.0, double(y)}, {double(x), y + 4.0}, {x - 4.0, double(y)}};
+            p.drawPolygon(pts, 4);
+        }
     }
     p.restore();
 

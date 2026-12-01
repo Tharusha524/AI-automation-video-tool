@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 3 of 10 complete (timeline editing and real-time playback). See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 4 of 10 complete (motion graphics: layers, keyframes, text and shape animation). See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 

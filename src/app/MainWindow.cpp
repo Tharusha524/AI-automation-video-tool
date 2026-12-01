@@ -9,6 +9,9 @@
 #include "MediaLibraryPanel.h"
 #include "MediaProbe.h"
 #include "MediaRelinker.h"
+#include "ClipInspector.h"
+#include "KeyframeEditor.h"
+#include "Layers.h"
 #include "MonitorPanel.h"
 #include "PlaybackEngine.h"
 #include "Proxy.h"
@@ -42,6 +45,8 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStackedWidget>
+#include <QtMath>
 #include <QTabWidget>
 #include <QTime>
 #include <QToolButton>
@@ -133,12 +138,16 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
             m_monitorTabs->setCurrentWidget(m_monitor);
         m_actPlay->setText(playing ? tr("Pause") : tr("Play"));
     });
-    connect(tl, &TimelineWidget::selectionChanged, this, [this, tl] {
-        const QStringList sel = tl->selectedClips();
-        if (m_project && sel.size() == 1)
-            if (const Clip* c = m_project->timeline()->findClip(sel.first()))
-                m_inspector->showMedia(c->mediaId);
+    connect(tl, &TimelineWidget::selectionChanged, this, &MainWindow::onTimelineSelectionChanged);
+    connect(m_engine, &PlaybackEngine::positionChanged, this, [this](qint64 t) {
+        m_clipInspector->setTime(t);
+        m_keyframes->setPlayhead(t);
+        updateGizmo();
     });
+    connect(m_keyframes, &KeyframeEditor::seekRequested, m_engine, [this](qint64 t) { m_engine->seek(t); });
+    FrameView* view = m_monitor->view();
+    connect(view, &FrameView::layerPicked, this, &MainWindow::onLayerPicked);
+    connect(view, &FrameView::transformDrag, this, &MainWindow::onTransformDrag);
     connect(m_monitor, &MonitorPanel::previewScaleChanged, m_engine, &PlaybackEngine::setPreviewScale);
     connect(m_monitor, &MonitorPanel::useProxiesChanged, this, [this] { m_contextTimer.start(); });
     connect(m_proxies, &ProxyManager::progress, this, [this](const QString& id, double f) {
@@ -225,6 +234,42 @@ void MainWindow::createActions()
     m_actZoomIn = make(tr("Zoom In"), QKeySequence(Qt::Key_Equal), [this] { m_timelinePanel->timeline()->zoomIn(); });
     m_actZoomOut = make(tr("Zoom Out"), QKeySequence(Qt::Key_Minus), [this] { m_timelinePanel->timeline()->zoomOut(); });
     m_actZoomFit = make(tr("Zoom to Fit"), QKeySequence(Qt::SHIFT | Qt::Key_Z), [this] { m_timelinePanel->timeline()->zoomToFit(); });
+
+    // Layers
+    m_actAddText = make(tr("Add Text"), QKeySequence(Qt::Key_T), [this] {
+        TextStyle s;
+        s.in.type = TextAnimation::Type::SlideUp;
+        s.in.unit = TextAnimation::Unit::Character;
+        s.in.easing = Easing::expoOut();
+        s.in.duration = 0.6;
+        s.out.type = TextAnimation::Type::Fade;
+        s.out.duration = 0.4;
+        s.out.stagger = 0.02;
+        addLayer(ClipKind::Text, s.toJson());
+    });
+    m_actAddRect = make(tr("Rectangle"), QKeySequence(), [this] { addLayer(ClipKind::Shape, ShapeStyle().toJson()); });
+    m_actAddEllipse = make(tr("Ellipse"), QKeySequence(), [this] {
+        ShapeStyle s;
+        s.type = ShapeStyle::Type::Ellipse;
+        s.width = s.height = 400;
+        addLayer(ClipKind::Shape, s.toJson());
+    });
+    m_actAddStar = make(tr("Star"), QKeySequence(), [this] {
+        ShapeStyle s;
+        s.type = ShapeStyle::Type::Star;
+        s.width = s.height = 400;
+        s.fill = 0xFFFFC107;
+        addLayer(ClipKind::Shape, s.toJson());
+    });
+    m_actAddPolygon = make(tr("Polygon"), QKeySequence(), [this] {
+        ShapeStyle s;
+        s.type = ShapeStyle::Type::Polygon;
+        s.points = 6;
+        s.width = s.height = 400;
+        s.fill = 0xFF3FB980;
+        addLayer(ClipKind::Shape, s.toJson());
+    });
+    m_actAddSolid = make(tr("Add Solid Colour"), QKeySequence(), [this] { addLayer(ClipKind::Solid, SolidStyle().toJson()); });
 }
 
 void MainWindow::createDocks()
@@ -236,9 +281,13 @@ void MainWindow::createDocks()
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
 
     m_inspector = new InspectorPanel(this);
+    m_clipInspector = new ClipInspector(this);
+    m_inspectorStack = new QStackedWidget(this);
+    m_inspectorStack->addWidget(m_inspector);
+    m_inspectorStack->addWidget(m_clipInspector);
     m_inspectorDock = new QDockWidget(tr("Inspector"), this);
     m_inspectorDock->setObjectName(QStringLiteral("dock.inspector"));
-    m_inspectorDock->setWidget(m_inspector);
+    m_inspectorDock->setWidget(m_inspectorStack);
     addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
 
     m_timelinePanel = new TimelinePanel(m_thumbs, m_waves, this);
@@ -246,6 +295,13 @@ void MainWindow::createDocks()
     m_timelineDock->setObjectName(QStringLiteral("dock.timeline"));
     m_timelineDock->setWidget(m_timelinePanel);
     addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
+
+    m_keyframes = new KeyframeEditor(this);
+    m_animDock = new QDockWidget(tr("Animation Curves"), this);
+    m_animDock->setObjectName(QStringLiteral("dock.animation"));
+    m_animDock->setWidget(m_keyframes);
+    addDockWidget(Qt::BottomDockWidgetArea, m_animDock);
+    splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
 
     resizeDocks({m_libraryDock, m_inspectorDock}, {420, 320}, Qt::Horizontal);
 
@@ -329,10 +385,20 @@ void MainWindow::createMenus()
     tlMenu->addAction(m_actZoomFit);
     m_timelineMenu = tlMenu;
 
+    QMenu* layerMenu = menuBar()->addMenu(tr("&Layer"));
+    layerMenu->addAction(m_actAddText);
+    QMenu* shapes = layerMenu->addMenu(tr("Add Shape"));
+    shapes->addAction(m_actAddRect);
+    shapes->addAction(m_actAddEllipse);
+    shapes->addAction(m_actAddStar);
+    shapes->addAction(m_actAddPolygon);
+    layerMenu->addAction(m_actAddSolid);
+
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
     m_windowMenu->addAction(m_libraryDock->toggleViewAction());
     m_windowMenu->addAction(m_inspectorDock->toggleViewAction());
     m_windowMenu->addAction(m_timelineDock->toggleViewAction());
+    m_windowMenu->addAction(m_animDock->toggleViewAction());
     m_windowMenu->addSeparator();
     m_workspaceMenu = m_windowMenu->addMenu(tr("&Workspaces"));
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildWorkspaceMenu);
@@ -392,6 +458,148 @@ void MainWindow::rebuildRenderContext()
         *m_project, [proxies](const MediaItem& m) { return proxies->hasProxy(m) ? proxies->proxyPathFor(m) : QString(); },
         m_monitor->useProxies()));
     m_monitor->setTimelineEmpty(m_project->timeline()->duration() == 0);
+    m_monitor->view()->setCanvasSize(QSize(m_project->settings().width, m_project->settings().height));
+    updateGizmo();
+}
+
+// ============================================================== layers
+void MainWindow::addLayer(ClipKind kind, const QJsonObject& content)
+{
+    if (!m_project)
+        return;
+    const QString id = timeline_ops::addGenerated(*m_project, kind, content, m_engine->position(), 5 * kFlicksPerSecond);
+    if (id.isEmpty())
+        return;
+    m_timelinePanel->timeline()->selectClips({id});
+    m_monitorTabs->setCurrentWidget(m_monitor);
+    statusBar()->showMessage(tr("%1 added. Edit it in the Inspector; drag it in the Program monitor.")
+                                 .arg(clipKindName(kind)), 6000);
+}
+
+void MainWindow::onTimelineSelectionChanged()
+{
+    const QStringList sel = m_timelinePanel->timeline()->selectedClips();
+    const QString id = sel.size() == 1 ? sel.first() : QString();
+    m_clipInspector->setClip(m_project.get(), id);
+    m_clipInspector->setTime(m_engine->position());
+    m_keyframes->setClip(m_project.get(), id);
+    if (!id.isEmpty())
+        m_inspectorStack->setCurrentWidget(m_clipInspector);
+    updateGizmo();
+}
+
+void MainWindow::updateGizmo()
+{
+    FrameView* view = m_monitor->view();
+    FrameView::Selection sel;
+    const QStringList ids = m_timelinePanel->timeline()->selectedClips();
+    const RenderContextPtr ctx = m_engine->context();
+    if (m_project && ctx && ids.size() == 1 && !m_engine->isPlaying()) {
+        for (const LayerState& L : evaluateLayers(*ctx, m_engine->position()))
+            if (L.clip->id == ids.first()) {
+                sel.valid = true;
+                sel.world = L.world;
+                sel.rect = L.visible;
+                sel.anchor = L.world.map(QPointF(L.clip->value(prop::AnchorX, m_engine->position()),
+                                                 L.clip->value(prop::AnchorY, m_engine->position())));
+            }
+    }
+    view->setSelection(sel);
+}
+
+void MainWindow::onLayerPicked(QPointF canvasPos)
+{
+    const RenderContextPtr ctx = m_engine->context();
+    if (!m_project || !ctx || m_engine->isPlaying())
+        return;
+    const QVector<LayerState> layers = evaluateLayers(*ctx, m_engine->position());
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) { // topmost first
+        bool ok = false;
+        const QTransform inv = it->world.inverted(&ok);
+        if (ok && it->visible.contains(inv.map(canvasPos))) {
+            m_timelinePanel->timeline()->selectClips({it->clip->id});
+            return;
+        }
+    }
+    m_timelinePanel->timeline()->clearSelection();
+}
+
+void MainWindow::onTransformDrag(int mode, QPointF start, QPointF current, bool finished)
+{
+    const QStringList ids = m_timelinePanel->timeline()->selectedClips();
+    if (!m_project || ids.size() != 1)
+        return;
+    const QString id = ids.first();
+    const Clip* c = m_project->timeline()->findClip(id);
+    const Flicks t = m_engine->position();
+    if (!c)
+        return;
+    if (m_gizmo.clipId != id || m_gizmo.finished) {
+        // Drag starts: remember the values we start from.
+        m_gizmo = {};
+        m_gizmo.clipId = id;
+        m_gizmo.finished = false; // this drag is now in progress
+        m_gizmo.posX = c->value(prop::PosX, t);
+        m_gizmo.posY = c->value(prop::PosY, t);
+        m_gizmo.scaleX = c->value(prop::ScaleX, t);
+        m_gizmo.scaleY = c->value(prop::ScaleY, t);
+        m_gizmo.rotation = c->value(prop::Rotation, t);
+        for (const LayerState& L : evaluateLayers(*m_engine->context(), t))
+            if (L.clip->id == id) {
+                // Parent space = world without the layer's own transform.
+                const QTransform parentWorld = localTransform(*L.clip, t).inverted() * L.world;
+                m_gizmo.parentInv = parentWorld.inverted();
+                m_gizmo.anchor = L.world.map(QPointF(L.clip->value(prop::AnchorX, t), L.clip->value(prop::AnchorY, t)));
+            }
+        m_project->undoStack()->breakMerge();
+    }
+    QMap<QString, double> values;
+    switch (FrameView::DragMode(mode)) {
+    case FrameView::DragMode::Move: {
+        // Canvas delta expressed in the parent's coordinate space.
+        const QPointF d = m_gizmo.parentInv.map(current) - m_gizmo.parentInv.map(start);
+        values[prop::PosX] = std::round(m_gizmo.posX + d.x());
+        values[prop::PosY] = std::round(m_gizmo.posY + d.y());
+        break;
+    }
+    case FrameView::DragMode::Scale: {
+        const double d0 = QLineF(m_gizmo.anchor, start).length();
+        const double d1 = QLineF(m_gizmo.anchor, current).length();
+        if (d0 > 1.0) {
+            const double f = d1 / d0;
+            values[prop::ScaleX] = std::round(m_gizmo.scaleX * f * 10) / 10;
+            values[prop::ScaleY] = std::round(m_gizmo.scaleY * f * 10) / 10;
+        }
+        break;
+    }
+    case FrameView::DragMode::Rotate: {
+        // Accumulate small wrapped steps so a drag can go round several turns.
+        if (m_gizmo.lastAngle > 1e8)
+            m_gizmo.lastAngle = QLineF(m_gizmo.anchor, start).angle();
+        const double a = QLineF(m_gizmo.anchor, current).angle();
+        double step = -(a - m_gizmo.lastAngle); // QLineF angles are counter-clockwise
+        while (step > 180.0)
+            step -= 360.0;
+        while (step <= -180.0)
+            step += 360.0;
+        m_gizmo.turned += step;
+        m_gizmo.lastAngle = a;
+        double delta = m_gizmo.turned;
+        if (QApplication::keyboardModifiers() & Qt::ShiftModifier)
+            delta = std::round(delta / 15.0) * 15.0; // Shift snaps to 15 degrees
+        values[prop::Rotation] = std::round((m_gizmo.rotation + delta) * 10) / 10;
+        break;
+    }
+    }
+    if (!values.isEmpty())
+        timeline_ops::setProperties(*m_project, id, values, t, QStringLiteral("gizmo/") + id);
+    if (finished) {
+        m_gizmo.finished = true;
+        m_project->undoStack()->breakMerge();
+    }
+    // Show the result immediately (the render context rebuild follows).
+    m_contextTimer.stop();
+    rebuildRenderContext();
 }
 
 void MainWindow::splitAtPlayhead()
@@ -441,6 +649,10 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
     m_library->setProject(nullptr);
     m_inspector->setProject(nullptr);
     m_timelinePanel->setProject(nullptr);
+    m_clipInspector->setClip(nullptr, {});
+    m_keyframes->setClip(nullptr, {});
+    m_monitor->view()->setSelection({});
+    m_inspectorStack->setCurrentWidget(m_inspector);
     m_viewer->showMedia(nullptr);
     m_project = std::move(project);
     m_contextTimer.stop();
@@ -455,6 +667,8 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
         m_inspector->setProject(p);
         m_autosave->setProject(p);
         m_timelinePanel->setProject(p);
+        m_clipInspector->setClip(p, {});
+        m_keyframes->setClip(p, {});
         connect(p->timeline(), &Timeline::changed, &m_contextTimer, qOverload<>(&QTimer::start));
         connect(p, &Project::mediaInserted, &m_contextTimer, qOverload<>(&QTimer::start));
         connect(p, &Project::mediaRemoved, &m_contextTimer, qOverload<>(&QTimer::start));
@@ -695,6 +909,8 @@ void MainWindow::onImportFinished(const ImportBatchResult& result)
 void MainWindow::onCurrentMediaChanged(const QString& id)
 {
     m_inspector->showMedia(id);
+    if (!id.isEmpty())
+        m_inspectorStack->setCurrentWidget(m_inspector);
     if (!id.isEmpty() && !m_engine->isPlaying())
         m_monitorTabs->setCurrentWidget(m_viewer);
     m_viewer->showMedia(m_project && !id.isEmpty() ? m_project->findMedia(id) : nullptr);
@@ -950,6 +1166,10 @@ void MainWindow::applyDefaultLayout()
     const int h = std::max(height(), 700);
     resizeDocks({m_libraryDock, m_inspectorDock}, {w * 24 / 100, w * 20 / 100}, Qt::Horizontal);
     resizeDocks({m_timelineDock}, {h * 38 / 100}, Qt::Vertical);
+    m_animDock->setFloating(false);
+    m_animDock->show();
+    splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
+    resizeDocks({m_timelineDock, m_animDock}, {w * 64 / 100, w * 36 / 100}, Qt::Horizontal);
 }
 
 void MainWindow::updateTitle()
@@ -972,7 +1192,8 @@ void MainWindow::updateActions()
     m_actRemove->setEnabled(has);
     m_actFindMissing->setEnabled(has);
     for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
-                       m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit})
+                       m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit, m_actAddText, m_actAddRect,
+                       m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid})
         a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());

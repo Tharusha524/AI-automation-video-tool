@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-01 (end of Phase 3)_
+_Last updated: 2026-12-01 (end of Phase 4)_
 
 ## Completed
 
@@ -52,14 +52,35 @@ _Last updated: 2026-12-01 (end of Phase 3)_
 | Timeline UI: ruler, playhead scrubbing, zoom (Ctrl+wheel, +/-, Fit), scrolling, drag from library, move/trim by mouse, context menus | `src/app/TimelineWidget.*`, `TimelinePanel.*` | Manual with real mouse input + integration test |
 | Keyboard: Space, S / Ctrl+K, Del, Shift+Del, ←/→, Home/End, N, =/-, Shift+Z | `MainWindow::createActions` | Manual |
 
+### Phase 4: Motion graphics engine (v0.4.0)
+| Feature | Where | Verified by |
+|---|---|---|
+| Keyframes with easing: Linear, Hold, cubic Bezier (Ease In/Out/In-Out, Back overshoot, Expo, custom) | `src/core/Animation.*` | 3 tests (incl. CSS reference value) |
+| Animatable properties: anchor, position, scale, rotation, opacity, crop (4 sides), text tracking, shape trim start/end | `Animation.h` (`prop::`) | render tests |
+| Keyframes follow the content when a clip is moved or trimmed | `Clip::sourceTime` | `KeyframesStayWithContentWhenMovedOrTrimmed` |
+| Layer types: media, text, shape (rectangle with rounded corners, ellipse, polygon, star), solid colour | `LayerContent.*`, `Layers.*` | render tests |
+| Parenting (child follows parent's move/scale/rotate) with cycle protection | `timeline_ops::setParent`, `evaluateLayers` | 2 tests |
+| Text: any installed font, size, weight, italic, fill, outline, line spacing, alignment, multi-line, tracking | `Layers.cpp` | 3 tests |
+| Text animators (in and out): Fade, Slide Up/Down, Pop, Typewriter, Tracking; by character, word or line; forward, backward, from centre, random; duration, stagger, easing | `evaluateTextAnimation`, `drawText` | 2 tests |
+| Shape trim paths (draw-on effect) | `trimPath` | 1 test |
+| Undo merging: dragging a value = one undo step | `UndoStack` merge | 2 tests |
+| Project format 3 (layers, keyframes, parents); older projects still open | `ProjectStore` | round-trip test |
+| Inspector for layers (all properties, ◆ keyframe buttons, text/shape/solid editors, animation presets, parent) | `ClipInspector.*` | manual |
+| Curve editor (value graph, drag keyframes, Bezier handles, easing presets) | `KeyframeEditor.*` | manual |
+| On-canvas handles in the Program monitor: click to select, drag to move, corners to scale, handle to rotate (Shift snaps 15°); respects parents | `MonitorPanel.*`, `MainWindow::onTransformDrag` | integration test + manual |
+| Layer menu: Add Text (T), Shapes, Solid Colour; keyframe markers on timeline clips | `MainWindow`, `TimelineWidget` | manual |
+
 ## In progress
-- None. Phase 3 is complete; waiting for approval to start Phase 4.
+- None. Phase 4 is complete; waiting for approval to start Phase 5.
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
 |---|---|
-| Clip speed change, reverse playback, cropping | Phase 4 (needs the transform/effect pipeline) |
-| Clip grouping beyond video+audio links, multi-clip rubber-band selection | Phase 4 |
+| Clip speed change and reverse playback (time remapping) | Phase 5, together with transitions |
+| Clip grouping beyond video+audio links, rubber-band multi-selection | Phase 5 |
+| Masks, blend modes, motion blur, motion paths, particles | Phase 5 (masks, blend modes, motion blur) and Phase 8 (paths, particles), as planned |
+| Advanced typography: gradient fill, shadow, glow, 3D look, glitch, text on a path, animatable line spacing | Phase 8, as planned |
+| Confirming that text animation renders identically in preview and **export** | Preview and export share one compositor, so they will match by design. The export check happens when export exists (Phase 7). |
 | Variable-frame-rate sources: decoding is timestamp-based and works; a "conform to constant rate" option is not built yet | Phase 7 |
 | Export | Phase 7 (a minimal exporter may come earlier) |
 | Hardware decoding | Only if a driver update makes it faster than software |
@@ -88,6 +109,15 @@ _Last updated: 2026-12-01 (end of Phase 3)_
 4. Waveforms of quiet audio looked flat (linear scale). Switched to a square-root scale.
 5. Transport buttons rendered as colour emoji. Replaced with drawn icons.
 
+### Bugs found and fixed during Phase 4
+1. Touching a property that had never been set created it with value 0. For Scale, that would make a layer vanish. Caught in code review; regression test added.
+2. **Saving a project with any text or shape layer failed** (database column didn't allow empty media ids). Caught by a test.
+3. On-canvas dragging treated every mouse move as a new drag (jumpy, many undo steps). Caught by a test.
+4. Rotating with the handle was off by 360° (angle wrap-around). Now accumulates small steps, so multi-turn drags work.
+5. **Starting playback froze the UI for ~0.3 s** while audio files opened (seen in a real-app test). The audio clock now waits for real audio instead of blocking.
+6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
+7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
+
 ## Test results (2026-12-01)
 | Suite | Tests | Result |
 |---|---|---|
@@ -101,10 +131,18 @@ _Last updated: 2026-12-01 (end of Phase 3)_
 | MainWindow integration (create → import → undo → save → reopen; relink; crash recovery; responsiveness; timeline edit → seek → split → save → reopen) | 5 | ✅ |
 | Timeline edits / ops / storage | 11 | ✅ |
 | Video & audio decoders, waveform, proxy | 10 | ✅ |
-| Compositor, mixer, audio ring, playback engine | 10 | ✅ |
-| **Total** | **80** | **✅ all pass** (≈35 s) |
+| Compositor, mixer, audio ring, playback engine | 11 | ✅ |
+| Easing, keyframes, layer operations, format 3, layer rendering, text, shapes | 15 | ✅ |
+| MainWindow layers + on-canvas handles | 1 | ✅ |
+| **Total** | **97** | **✅ all pass** (≈40 s) |
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Manual verification on the real app (Phase 4)
+- T → text layer with slide-up animation; played back; dragged it in the monitor ✅
+- Layer → Add Shape → Star; ◇ on Rotation; seek to 2 s; rotated with the on-canvas handle → second keyframe created automatically ✅
+- Curve editor showed "Rotation (2 keys)"; applied **Back** easing → visible overshoot (98° at 1.4 s, settling at 90°) ✅
+- Keyframe diamonds shown on the timeline clip ✅
 
 ### Manual verification on the real app (Phase 3)
 - Opened the Phase 2 project → upgraded to format 2 automatically ✅
@@ -128,6 +166,8 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | 1080p H.264 decode + scale to 960×540 (one decoder) | **340–460 fps** (varies with system load) |
 | **1080p30 timeline playback at ½ preview** (Phase 3 exit criterion: ≥ 25 fps) | **30 fps shown, 0 dropped**, 5 ms render/frame |
 | 25 fps playback, small clip | 25/25 frames shown, 0 dropped |
+| 6-layer motion graphics frame at 960×540 (video + image + 2 animated outlined texts + 2 trim-path shapes) | **5–10 ms** (limit 33 ms) |
+| Time for `play()` to return (UI responsiveness) | < 1 ms (was ~300 ms before fix 5) |
 
 ## License verification status
 See [02-licensing.md](02-licensing.md). New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

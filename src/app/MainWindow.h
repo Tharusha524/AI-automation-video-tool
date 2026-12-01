@@ -1,10 +1,12 @@
 #pragma once
 
+#include "LayerContent.h"
 #include "Project.h"
 #include "SessionGuard.h"
 
 #include <QMainWindow>
 #include <QTimer>
+#include <QTransform>
 
 #include <memory>
 
@@ -23,6 +25,8 @@ class AppSettings;
 class AutosaveManager;
 class HomePage;
 class InspectorPanel;
+class ClipInspector;
+class KeyframeEditor;
 class MonitorPanel;
 class PlaybackEngine;
 class ProxyManager;
@@ -68,6 +72,8 @@ public:
     void appendToTimeline(const QStringList& mediaIds);
     void splitAtPlayhead();
     void rebuildRenderContext();
+    void addLayer(ClipKind kind, const QJsonObject& content);
+    ClipInspector* clipInspector() const { return m_clipInspector; }
     MediaLibraryPanel* library() const { return m_library; }
     SessionGuard& session() { return m_session; }
 
@@ -101,6 +107,10 @@ private:
     void onImport();
     void onImportFinished(const ImportBatchResult& result);
     void onCurrentMediaChanged(const QString& id);
+    void onTimelineSelectionChanged();
+    void updateGizmo();
+    void onLayerPicked(QPointF canvasPos);
+    void onTransformDrag(int mode, QPointF start, QPointF current, bool finished);
     void onRemoveMedia(const QStringList& ids);
     void onRelinkMedia(const QString& id);
     void onFindMissing();
@@ -136,6 +146,19 @@ private:
     QMenu* m_timelineMenu = nullptr;
     MediaLibraryPanel* m_library = nullptr;
     InspectorPanel* m_inspector = nullptr;
+    ClipInspector* m_clipInspector = nullptr;
+    QStackedWidget* m_inspectorStack = nullptr;
+    KeyframeEditor* m_keyframes = nullptr;
+    QDockWidget* m_animDock = nullptr;
+    struct GizmoDrag {
+        QString clipId;
+        double posX = 0, posY = 0, scaleX = 100, scaleY = 100, rotation = 0;
+        QPointF anchor;
+        QTransform parentInv;
+        double lastAngle = 1e9; // unset
+        double turned = 0;      // accumulated rotation (degrees)
+        bool finished = true;
+    } m_gizmo;
     QDockWidget* m_libraryDock = nullptr;
     QDockWidget* m_inspectorDock = nullptr;
     QByteArray m_workspaceLayout; // remembered while the home page is shown
@@ -169,6 +192,12 @@ private:
     QAction* m_actZoomIn = nullptr;
     QAction* m_actZoomOut = nullptr;
     QAction* m_actZoomFit = nullptr;
+    QAction* m_actAddText = nullptr;
+    QAction* m_actAddRect = nullptr;
+    QAction* m_actAddEllipse = nullptr;
+    QAction* m_actAddStar = nullptr;
+    QAction* m_actAddPolygon = nullptr;
+    QAction* m_actAddSolid = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;
     QMenu* m_windowMenu = nullptr;

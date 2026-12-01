@@ -36,9 +36,10 @@ TimelinePanel::TimelinePanel(ThumbnailCache* thumbs, WaveformCache* waves, QWidg
     auto* fit = toolButton(tr("Fit"), tr("Fit the whole timeline in view (Shift+Z)"), this);
     m_info = new QLabel(this);
     m_info->setStyleSheet(QStringLiteral("color:#7c7f86;"));
-    auto* help = new QLabel(tr("Drag media here · Drag edges to trim (Ctrl = ripple) · S split · Del delete · "
-                               "Shift+Del ripple delete · Space play"),
-                            this);
+    auto* help = new QLabel(tr("S split · Del delete · Space play"), this);
+    help->setToolTip(tr("Drag media from the library onto a track · drag clip edges to trim (hold Ctrl to ripple) · "
+                        "S split at playhead · Del delete · Shift+Del ripple delete · Space play/pause · "
+                        "Ctrl+wheel zoom"));
     help->setStyleSheet(QStringLiteral("color:#5c5f66;"));
 
     auto* bar = new QHBoxLayout;

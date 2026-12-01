@@ -309,6 +309,27 @@ bool setProperty(Project& project, const QString& clipId, const QString& name, F
         QStringLiteral("Change %1").arg(prop::displayName(name)), merge ? clipId + QLatin1Char('/') + name : QString());
 }
 
+bool setProperties(Project& project, const QString& clipId, const QMap<QString, double>& values, Flicks t,
+                   const QString& mergeKey)
+{
+    const Clip* c = project.timeline()->findClip(clipId);
+    if (!c)
+        return false;
+    const Flicks st = c->sourceTime(t);
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            for (auto it = values.cbegin(); it != values.cend(); ++it) {
+                Property& p = propRef(clip, it.key());
+                if (p.animated())
+                    p.setKey(st, it.value());
+                else
+                    p.value = it.value();
+            }
+        },
+        QStringLiteral("Transform"), mergeKey);
+}
+
 bool setAnimated(Project& project, const QString& clipId, const QString& name, Flicks t, bool animated)
 {
     const Clip* c = project.timeline()->findClip(clipId);

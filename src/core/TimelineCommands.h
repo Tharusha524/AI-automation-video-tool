@@ -98,6 +98,9 @@ bool updateClip(Project& project, const QString& clipId, const std::function<voi
 // animated, otherwise the static value.
 bool setProperty(Project& project, const QString& clipId, const QString& name, Flicks t, double value,
                  bool merge = true);
+// Sets several properties at once as one undoable edit (on-canvas dragging).
+bool setProperties(Project& project, const QString& clipId, const QMap<QString, double>& values, Flicks t,
+                   const QString& mergeKey);
 // Turns animation on (keyframe at t with the current value) or off (keeps
 // the value at t as the static value).
 bool setAnimated(Project& project, const QString& clipId, const QString& name, Flicks t, bool animated);

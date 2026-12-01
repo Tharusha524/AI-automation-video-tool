@@ -40,8 +40,8 @@ public:
     void stop();
     bool isRunning() const;
 
-    // Frames handed to the device since start() and the time of the last
-    // callback, for a smooth audio clock.
+    // Audio frames played since start() (silence from underruns is not
+    // counted) and the time of the last callback, for a smooth audio clock.
     std::int64_t framesConsumed() const { return m_consumed.load(); }
     std::int64_t lastCallbackNs() const { return m_lastCallbackNs.load(); }
     int underruns() const { return m_underruns.load(); }

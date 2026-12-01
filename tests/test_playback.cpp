@@ -285,3 +285,21 @@ TEST(PlaybackEngine, Plays1080p30AtHalfResolutionInRealTime)
               << " dropped, avg render " << st.renderMsAvg << " ms/frame\n";
     EXPECT_GE(fps, 25.0);
 }
+
+TEST(PlaybackEngine, StartingPlaybackDoesNotBlockTheUi)
+{
+    PlaybackEngine::Options opt;
+    opt.nullAudioDevice = true;
+    PlaybackEngine e(opt);
+    e.setContext(makeContext());
+    QTest::qWait(100);
+    QElapsedTimer t;
+    t.start();
+    e.play();
+    const qint64 ms = t.elapsed();
+    std::cout << "[ perf ] play() returned after " << ms << " ms\n";
+    EXPECT_LT(ms, 60) << "play() must not wait for audio files to open";
+    QTest::qWait(600);
+    EXPECT_GT(time::toSeconds(e.position()), 0.3) << "audio clock started";
+    e.pause();
+}

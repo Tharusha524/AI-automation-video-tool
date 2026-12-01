@@ -12,6 +12,8 @@ add_library(mf_ui STATIC
     TimelineWidget.h TimelineWidget.cpp
     TimelinePanel.h TimelinePanel.cpp
     MonitorPanel.h MonitorPanel.cpp
+    ClipInspector.h ClipInspector.cpp
+    KeyframeEditor.h KeyframeEditor.cpp
 )
 target_include_directories(mf_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mf_ui PUBLIC mf_core mf_project mf_media mf_playback Qt6::Widgets Qt6::Gui Qt6::Concurrent)

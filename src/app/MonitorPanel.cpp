@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -13,12 +14,51 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace mf {
 
 FrameView::FrameView(QWidget* parent) : QWidget(parent)
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(320, 180);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::ClickFocus);
+}
+
+QRectF FrameView::frameRect() const
+{
+    const QSizeF src = m_frame.isNull() ? QSizeF(m_canvas) : QSizeF(m_frame.size());
+    const QSizeF s = src.scaled(QSizeF(size() - QSize(16, 16)), Qt::KeepAspectRatio);
+    return QRectF((width() - s.width()) / 2, (height() - s.height()) / 2, s.width(), s.height());
+}
+
+QTransform FrameView::canvasToView() const
+{
+    const QRectF r = frameRect();
+    if (m_canvas.isEmpty())
+        return {};
+    return QTransform::fromScale(r.width() / m_canvas.width(), r.height() / m_canvas.height()) *
+           QTransform::fromTranslate(r.left(), r.top());
+}
+
+QPolygonF FrameView::selectionPolygon() const
+{
+    return (m_sel.world * canvasToView()).map(QPolygonF(m_sel.rect));
+}
+
+QPointF FrameView::rotateHandle() const
+{
+    const QPolygonF poly = selectionPolygon();
+    if (poly.size() < 4)
+        return {};
+    const QPointF topMid = (poly[0] + poly[1]) / 2;
+    const QPointF centre = (poly[0] + poly[2]) / 2;
+    QLineF dir(centre, topMid);
+    if (dir.length() < 1e-6)
+        return topMid;
+    dir.setLength(dir.length() + 28);
+    return dir.p2();
 }
 
 void FrameView::paintEvent(QPaintEvent*)
@@ -26,16 +66,92 @@ void FrameView::paintEvent(QPaintEvent*)
     QPainter p(this);
     p.fillRect(rect(), QColor(0x0b, 0x0b, 0x0c));
     if (!m_frame.isNull()) {
-        const QSize s = m_frame.size().scaled(size() - QSize(16, 16), Qt::KeepAspectRatio);
-        const QRect target((width() - s.width()) / 2, (height() - s.height()) / 2, s.width(), s.height());
+        const QRectF target = frameRect();
         // Smooth scaling only when shrinking a lot; nearest is faster and sharp enough otherwise.
-        p.setRenderHint(QPainter::SmoothPixmapTransform, s.width() < m_frame.width() / 2);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, target.width() < m_frame.width() / 2);
         p.drawImage(target, m_frame);
     }
     if (!m_message.isEmpty()) {
         p.setPen(QColor(0x7c, 0x7f, 0x86));
         p.drawText(rect(), Qt::AlignCenter, m_message);
     }
+    if (m_overlay && m_sel.valid) {
+        p.setRenderHint(QPainter::Antialiasing);
+        const QPolygonF poly = selectionPolygon();
+        p.setPen(QPen(QColor(0x3d, 0x8b, 0xfd), 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(poly);
+        p.setBrush(Qt::white);
+        p.setPen(QPen(QColor(0x3d, 0x8b, 0xfd), 1.5));
+        for (int i = 0; i < 4 && i < poly.size(); ++i)
+            p.drawRect(QRectF(poly[i] - QPointF(4.5, 4.5), QSizeF(9, 9)));
+        const QPointF rh = rotateHandle();
+        p.drawLine((poly[0] + poly[1]) / 2, rh);
+        p.drawEllipse(rh, 6, 6);
+        // Anchor point
+        const QPointF a = canvasToView().map(m_sel.anchor);
+        p.setPen(QPen(QColor(0xff, 0xd5, 0x4f), 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(a, 5, 5);
+        p.drawLine(a - QPointF(9, 0), a + QPointF(9, 0));
+        p.drawLine(a - QPointF(0, 9), a + QPointF(0, 9));
+    }
+}
+
+void FrameView::mousePressEvent(QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton)
+        return;
+    setFocus();
+    const QPointF v = e->position();
+    const QPointF canvas = canvasToView().inverted().map(v);
+    m_drag = -1;
+    if (m_overlay && m_sel.valid) {
+        const QPolygonF poly = selectionPolygon();
+        if (QLineF(rotateHandle(), v).length() < 10)
+            m_drag = int(DragMode::Rotate);
+        for (int i = 0; i < 4 && m_drag < 0 && i < poly.size(); ++i)
+            if (QLineF(poly[i], v).length() < 10)
+                m_drag = int(DragMode::Scale);
+        if (m_drag < 0 && poly.containsPoint(v, Qt::OddEvenFill))
+            m_drag = int(DragMode::Move);
+    }
+    if (m_drag < 0) {
+        emit layerPicked(canvas);
+        // Clicking a layer selects it and lets you drag it straight away.
+        if (m_sel.valid && selectionPolygon().containsPoint(v, Qt::OddEvenFill))
+            m_drag = int(DragMode::Move);
+    }
+    m_dragStart = canvas;
+}
+
+void FrameView::mouseMoveEvent(QMouseEvent* e)
+{
+    if (m_drag >= 0 && (e->buttons() & Qt::LeftButton)) {
+        emit transformDrag(m_drag, m_dragStart, canvasToView().inverted().map(e->position()), false);
+        return;
+    }
+    if (!m_overlay || !m_sel.valid) {
+        unsetCursor();
+        return;
+    }
+    const QPointF v = e->position();
+    const QPolygonF poly = selectionPolygon();
+    if (QLineF(rotateHandle(), v).length() < 10)
+        setCursor(Qt::CrossCursor);
+    else if (std::any_of(poly.begin(), poly.end(), [&](const QPointF& c) { return QLineF(c, v).length() < 10; }))
+        setCursor(Qt::SizeFDiagCursor);
+    else if (poly.containsPoint(v, Qt::OddEvenFill))
+        setCursor(Qt::SizeAllCursor);
+    else
+        unsetCursor();
+}
+
+void FrameView::mouseReleaseEvent(QMouseEvent* e)
+{
+    if (m_drag >= 0)
+        emit transformDrag(m_drag, m_dragStart, canvasToView().inverted().map(e->position()), true);
+    m_drag = -1;
 }
 
 namespace {

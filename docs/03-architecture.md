@@ -57,6 +57,11 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D19 | **Phase 3 compositor runs on the CPU (QPainter)**, behind an interface the GPU compositor will replace in Phases 4–5 | Stacking clips needs no GPU. Measured 5 ms/frame for 1080p→540p preview. Effects and transforms will need OpenGL. |
 | D20 | **Audio is the master clock** during playback (miniaudio/WASAPI; a ring buffer filled by its own thread) | Picture follows sound, so there's no lip-sync drift. The real-time callback never decodes, so no audio glitches. |
 | D21 | **Timeline edits are pure functions plus before/after snapshot commands** | Overwrite, move, trim, split and ripple are easy to test, and undo always restores the exact state. |
+| D22 | **The compositor stays on the CPU through Phase 4**, still behind the same interface | Measured: a 6-layer motion graphics frame (1080p video, image, two animated outlined texts, two trim-path shapes) renders in 5–10 ms at 960×540. Preview and export share this one renderer, so they match. GPU rendering is introduced where it pays off: blur, glow and other heavy effects (Phase 5). |
+| D23 | **Keyframe times are stored in the clip's source time** | Moving or trimming a clip never shifts its animation relative to its content (as in After Effects). |
+| D24 | **One easing model: cubic Bezier per segment** (the CSS model), plus Hold and Linear | Presets (Ease In/Out/In-Out, Back overshoot, Expo) and custom curves use the same code. Checked against the browser reference value for CSS `ease`. |
+| D25 | **Generated layers (text, shapes, solids) are clips with JSON content**; animatable values live in a property map | New options can be added without changing the project format. Every property gets keyframes, undo and save/load for free. |
+| D26 | **Text is laid out by grapheme cluster, word and line** (Qt/HarfBuzz) | Per-character animation never splits a Sinhala/Tamil letter from its vowel signs. |
 
 ## 3. Source layout
 

@@ -4,6 +4,8 @@
 #include "AutosaveManager.h"
 #include "MainWindow.h"
 #include "MediaImporter.h"
+#include "ClipInspector.h"
+#include "MonitorPanel.h"
 #include "PlaybackEngine.h"
 #include "TimelineWidget.h"
 #include "TimelinePanel.h"
@@ -244,4 +246,59 @@ TEST(MainWindow, TimelineEditPlaybackSaveReopen)
     const Timeline* reopened = w.project()->timeline();
     EXPECT_EQ(reopened->track(reopened->trackIds(TrackType::Video)[0])->clips.size(), 2);
     EXPECT_EQ(reopened->duration(), 6 * kFlicksPerSecond);
+}
+
+TEST(MainWindow, LayersAndOnCanvasTransformHandles)
+{
+    QTemporaryDir dir;
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Layers")), QDir(dir.path()).filePath(QStringLiteral("L.mfproj"))));
+    w.addLayer(ClipKind::Solid, SolidStyle().toJson());
+    const QStringList sel = w.timelinePanel()->timeline()->selectedClips();
+    ASSERT_EQ(sel.size(), 1);
+    const QString id = sel.first();
+    EXPECT_EQ(w.clipInspector()->clipId(), id) << "inspector follows the selection";
+    w.rebuildRenderContext();
+    auto clip = [&] { return *w.project()->timeline()->findClip(id); };
+
+    // Move: drag 100 px right and 50 px down in canvas coordinates.
+    FrameView* view = w.monitor()->view();
+    const int undoBefore = w.project()->undoStack()->count();
+    emit view->transformDrag(int(FrameView::DragMode::Move), QPointF(960, 540), QPointF(1000, 560), false);
+    emit view->transformDrag(int(FrameView::DragMode::Move), QPointF(960, 540), QPointF(1060, 590), true);
+    EXPECT_EQ(clip().value(prop::PosX, 0), 100.0);
+    EXPECT_EQ(clip().value(prop::PosY, 0), 50.0);
+    EXPECT_EQ(w.project()->undoStack()->count(), undoBefore + 1) << "one drag = one undo step";
+
+    // Scale: anchor is at the layer centre (1060, 590); dragging from 200 px to 300 px away = 150 %.
+    emit view->transformDrag(int(FrameView::DragMode::Scale), QPointF(1260, 590), QPointF(1360, 590), true);
+    EXPECT_NEAR(clip().value(prop::ScaleX, 0), 150.0, 0.1);
+    EXPECT_NEAR(clip().value(prop::ScaleY, 0), 150.0, 0.1);
+
+    // Rotate: from straight right of the anchor to straight below = +90 degrees (clockwise).
+    emit view->transformDrag(int(FrameView::DragMode::Rotate), QPointF(1160, 590), QPointF(1060, 690), true);
+    EXPECT_NEAR(clip().value(prop::Rotation, 0), 90.0, 0.1);
+
+    w.project()->undoStack()->undo();
+    w.project()->undoStack()->undo();
+    w.project()->undoStack()->undo();
+    EXPECT_EQ(clip().value(prop::PosX, 0), 0.0);
+    EXPECT_EQ(clip().value(prop::ScaleX, 0), 100.0);
+    EXPECT_EQ(clip().value(prop::Rotation, 0), 0.0);
+
+    // Text layer: added on a free track, saved and reopened intact.
+    w.addLayer(ClipKind::Text, TextStyle().toJson());
+    ASSERT_TRUE(w.saveProject());
+    const QString file = w.project()->filePath();
+    ASSERT_TRUE(w.closeProject());
+    ASSERT_TRUE(w.openProject(file));
+    int texts = 0, solids = 0;
+    for (const Track& t : w.project()->timeline()->tracks())
+        for (const Clip& c : t.clips) {
+            texts += c.kind == ClipKind::Text;
+            solids += c.kind == ClipKind::Solid;
+        }
+    EXPECT_EQ(texts, 1);
+    EXPECT_EQ(solids, 1);
 }

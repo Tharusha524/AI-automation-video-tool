@@ -83,10 +83,12 @@ void AudioOutput::callback(void* device, void* out, const void*, unsigned frames
     const int got = self->m_ring ? self->m_ring->read(dst, int(frames)) : 0;
     if (got < int(frames)) {
         std::memset(dst + size_t(got) * kAudioChannels, 0, size_t(int(frames) - got) * kAudioChannels * sizeof(float));
-        if (got > 0 || self->m_consumed.load() > 0)
-            self->m_underruns.fetch_add(1);
+        if (self->m_consumed.load() > 0)
+            self->m_underruns.fetch_add(1); // not counted while audio is still starting
     }
-    self->m_consumed.fetch_add(frames);
+    // Only real audio advances the clock: if the mixer falls behind (or is
+    // still opening files at start), the picture waits instead of drifting.
+    self->m_consumed.fetch_add(got);
     self->m_lastCallbackNs.store(monotonicNs());
 }
 
