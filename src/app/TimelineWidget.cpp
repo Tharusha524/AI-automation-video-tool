@@ -163,7 +163,41 @@ Flicks TimelineWidget::snapped(Flicks t, const QStringList& exclude, bool* didSn
         if (didSnap) *didSnap = false;
         return t;
     }
-    return edit::snap(t, edit::snapPoints(m_project->timeline()->tracks(), m_playhead, exclude), snapTolerance(), didSnap);
+    QVector<Flicks> points = edit::snapPoints(m_project->timeline()->tracks(), m_playhead, exclude);
+    points += beatSnapPoints(exclude);
+    return edit::snap(t, points, snapTolerance(), didSnap);
+}
+
+void TimelineWidget::setBeatLookup(BeatLookup lookup)
+{
+    m_beatLookup = std::move(lookup);
+    update();
+}
+
+QVector<Flicks> TimelineWidget::beatSnapPoints(const QStringList& excludeClipIds) const
+{
+    QVector<Flicks> out;
+    if (!m_project || !m_beatLookup)
+        return out;
+    for (const Track& t : m_project->timeline()->tracks()) {
+        if (t.type != TrackType::Audio)
+            continue;
+        for (const Clip& c : t.clips) {
+            if (excludeClipIds.contains(c.id))
+                continue;
+            const MediaItem* m = m_project->findMedia(c.mediaId);
+            const BeatInfo* b = m ? m_beatLookup(*m) : nullptr;
+            if (!b)
+                continue;
+            for (Flicks bt : b->beats) {
+                const Flicks tl = c.timelineTime(bt);
+                if (tl >= c.start && tl <= c.end())
+                    out.push_back(tl);
+            }
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 QRect TimelineWidget::clipRect(const Row& row, const Clip& c, Flicks offset) const
@@ -541,6 +575,23 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                     const double shi = std::sqrt(double(std::max(0.0f, hi)));
                     const double slo = -std::sqrt(double(std::max(0.0f, -lo)));
                     p.drawLine(x, mid - int(shi * amp), x, mid - int(slo * amp));
+                }
+            }
+        }
+    }
+    // Beat markers on music clips (downbeats taller and brighter).
+    if (m && !ghost && row.type == TrackType::Audio && m_beatLookup) {
+        if (const BeatInfo* b = m_beatLookup(*m)) {
+            const double pxPerBeat = b->beatInterval() > 0 ? double(b->beatInterval()) / double(S) * m_pps / c.speed : 0;
+            if (pxPerBeat >= 4.0) {
+                const QSet<Flicks> down(b->downbeats.begin(), b->downbeats.end());
+                for (Flicks bt : b->beats) {
+                    const int x = xFor(c.timelineTime(bt) + offset);
+                    if (x <= r.left() || x >= r.right())
+                        continue;
+                    const bool strong = down.contains(bt);
+                    p.setPen(strong ? QColor(0xff, 0xd5, 0x4f, 230) : QColor(0xff, 0xff, 0xff, 90));
+                    p.drawLine(x, strong ? r.top() + 14 : r.bottom() - 9, x, r.bottom() - 1);
                 }
             }
         }

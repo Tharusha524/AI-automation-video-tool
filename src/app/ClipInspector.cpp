@@ -1,5 +1,6 @@
 #include "ClipInspector.h"
 
+#include "MotionPresets.h"
 #include "Project.h"
 #include "TimelineCommands.h"
 
@@ -305,6 +306,41 @@ void ClipInspector::rebuild()
     addRow(tf, prop::Opacity, 0, 100, 1, QStringLiteral(" %"));
     addRow(tf, prop::AnchorX, -20000, 20000, 1, QStringLiteral(" px"));
     addRow(tf, prop::AnchorY, -20000, 20000, 1, QStringLiteral(" px"));
+
+    // One-click motion presets: they write ordinary keyframes (replacing the
+    // position / scale / rotation / opacity animation), editable afterwards.
+    auto* motionRow = new QWidget(tg);
+    auto* mh = new QHBoxLayout(motionRow);
+    mh->setContentsMargins(0, 0, 0, 0);
+    auto* motion = new QComboBox(motionRow);
+    motion->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    motion->setMinimumContentsLength(8);
+    for (const MotionPreset& mp : motionPresets()) {
+        motion->addItem(mp.name, mp.id);
+        motion->setItemData(motion->count() - 1, mp.description, Qt::ToolTipRole);
+    }
+    auto* strength = new QSpinBox(motionRow);
+    strength->setRange(10, 400);
+    strength->setValue(100);
+    strength->setSuffix(QStringLiteral(" %"));
+    strength->setToolTip(tr("Strength of the movement"));
+    auto* apply = new QToolButton(motionRow);
+    apply->setText(tr("Apply"));
+    apply->setToolTip(tr("Replace this layer's transform animation with the preset (undoable)"));
+    mh->addWidget(motion, 1);
+    mh->addWidget(strength);
+    mh->addWidget(apply);
+    tf->addRow(tr("Motion"), motionRow);
+    connect(apply, &QToolButton::clicked, this, [this, motion, strength] {
+        if (!m_project)
+            return;
+        const QString id = motion->currentData().toString();
+        const QSizeF canvas(m_project->settings().width, m_project->settings().height);
+        const double k = strength->value() / 100.0;
+        timeline_ops::updateClip(
+            *m_project, m_clipId, [&](Clip& c) { applyMotionPresetRelative(c, id, canvas, k); },
+            tr("Apply Motion \"%1\"").arg(motion->currentText()));
+    });
     m_layout->addWidget(tg);
 
     if (c->kind == ClipKind::Media) {

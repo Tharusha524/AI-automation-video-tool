@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (end of Phase 5)_
+_Last updated: 2026-12-02 (end of Phase 6)_
 
 ## Completed
 
@@ -87,8 +87,21 @@ _Last updated: 2026-12-02 (end of Phase 5)_
 | Timeline: fx badge, transition markers, speed label; Layer → Add Adjustment Layer / Add Camera | `TimelineWidget.cpp`, `MainWindow.cpp` | manual |
 | Project format 4 (speed, reverse, look) | `ProjectStore.cpp` | round-trip tests |
 
+### Phase 6: Automatic video generation (v0.6.0)
+| Feature | Where | Verified by |
+|---|---|---|
+| Beat detection: tempo, beat positions and downbeats from any music file (spectral-flux onsets, tempo by autocorrelation, beat tracking by dynamic programming, each beat refined to its attack within 1 ms); cached on disk | `src/media/BeatDetector.*` | 5 tests: 97/120/140 BPM synthetic tracks, beats within ±25 ms (less than 1 frame), downbeats, silence, real MP3 |
+| Template format (JSON): inputs, fixed and per-media sections, overlays, keyframes, effects, transitions, motion presets, colour looks; user templates in `D:\MotionForge\Templates` override built-ins | `src/automation/TemplateEngine.*`, [templates.md](templates.md) | load / override / bad-file tests |
+| Composition engine: lays out intro → one scene per photo/clip → outro; cuts and entrances snapped to the beat; media fitted (cover / box / contain); long text wrapped onto balanced lines, then shrunk to fit; scales to any canvas (16:9, 9:16, 1:1, 4:5); music on A1 | `generateVideo` | 9 tests (cuts on beats within 1 frame, no-music length, missing inputs, other canvases + text fitting, real rendered frames of every template) |
+| Result is an ordinary editable timeline, applied as **one undo step** | `applyGenerated` (`ReplaceTracksCommand`) | test |
+| 5 built-in templates: Logo Reveal, Product Ad, Social Media Ad (vertical 9:16), YouTube Intro, Event / Photo Slideshow | `resources/templates/` | every template renders real frames (test) + screenshots |
+| 13 one-click motion presets (Ken Burns in/out, pans, pop, slides, rise, fade, spin, float, zoom punch) that write normal keyframes; Inspector → Transform → Motion applies them relative to the layer's own size and place, with a strength setting | `src/core/MotionPresets.*`, `ClipInspector.cpp` | 2 tests |
+| **Create Video from Template** wizard (Home page button, File menu, Ctrl+Shift+N): template gallery, form built from the template's inputs (texts, captions, colour pickers, file or library pickers, ordered photo list with drag-to-reorder and drop from Explorer), options (new project or current project, canvas, beat sync, scene length, colour look) | `src/app/TemplateWizard.*` | integration test + screenshots |
+| Generation runs with a progress dialog (Cancel) and never blocks the UI: missing files are imported in parallel, music is analysed in the background; then plays from the start | `MainWindow::createFromTemplate` | integration test (import → beats → timeline → undo/redo → regenerate without duplicate imports → missing-file error) |
+| Beat markers on music clips (downbeats highlighted) and **snapping to beats**; Timeline → Detect Beats in Music | `TimelineWidget.cpp`, `MainWindow::detectBeatsInTimeline` | integration test |
+
 ## In progress
-- None. Phase 5 is complete; waiting for approval to start Phase 6.
+- None. Phase 6 is complete; waiting for approval to start Phase 7 (rendering / export).
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
@@ -103,6 +116,10 @@ _Last updated: 2026-12-02 (end of Phase 5)_
 | Confirming that text animation renders identically in preview and **export** | Preview and export share one compositor, so they will match by design. The export check happens when export exists (Phase 7). |
 | Variable-frame-rate sources: decoding is timestamp-based and works; a "conform to constant rate" option is not built yet | Phase 7 |
 | Export | Phase 7 (a minimal exporter may come earlier) |
+| Music fade-out at the end of generated videos (no audio volume keyframes yet) | Audio studio (Phase 8) |
+| Template gallery previews (thumbnails / animated previews of each template) | Phase 9 (polish) |
+| Visual template editor (templates are JSON files for now; format documented in [templates.md](templates.md)) | Later, if needed |
+| Beat detection for music with tempo changes (one steady tempo is assumed; downbeats assume 4/4) | Later |
 | Hardware decoding | Only if a driver update makes it faster than software |
 
 ## Known issues / limitations
@@ -138,6 +155,14 @@ _Last updated: 2026-12-02 (end of Phase 5)_
 6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
 7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
 
+### Bugs found and fixed during Phase 6
+1. Detected beats were ~30 ms early (onset curve peaks before the audible hit). Each beat is now moved to the steepest energy rise nearby (1 ms steps). Errors are now within ±25 ms, less than one frame at 30 fps.
+2. Text fitting could end up a few pixels too wide (font sizes are whole numbers, so one shrink step could overshoot). Now re-measured until it fits; long titles are wrapped onto balanced lines before shrinking.
+3. The tests used Qt's "offscreen" platform, which has no real fonts on Windows and measures every character as a square. Text layout results were unrealistic. Tests now use the real Windows platform (windows are created but never shown).
+4. **Playback did not start after "Create Video"**: the player learned the new length only after a short timer, so seeking and playing right after generation were clamped to 0 s. Found by the screenshot test; the player is now updated immediately (regression check added).
+5. Applying a motion preset after an entrance preset (which starts at opacity 0 or scale 0) would have made the layer invisible, because the old first frame was used as the base. The layer's resting values are now remembered when a preset is applied.
+6. A Qt macro named `slots` broke a struct member of that name (renamed to `inputs`).
+
 ### Bugs found and fixed during Phase 5
 1. **Crash in parallel effects:** Qt images share pixel data until written (copy-on-write); writing the same image from 8 threads made them all un-share at once. Found by the golden-image test; every parallel write now un-shares first.
 2. Reversed clips showed each frame one frame late. Caught by a frame-exact test.
@@ -167,11 +192,21 @@ _Last updated: 2026-12-02 (end of Phase 5)_
 | Effects & transitions (golden images, behaviour, LUT, speed) | 6 | ✅ |
 | Compositing (blend, masks, adjustment, matte, transitions, motion blur, camera, speed criterion) | 8 | ✅ |
 | MainWindow effects/masks/transitions/camera through the UI | 1 | ✅ |
-| **Total** | **119** | **✅ all pass** (≈60 s) |
+| Beat detection (FFT, tempos, downbeats, silence, real file + cache) | 5 | ✅ |
+| Templates (loading, overrides, beat-cut product ad, no-music, missing inputs, other canvases + text fit, one undo step, every template renders) | 8 | ✅ |
+| Motion presets (keyframes, relative to the layer) | 2 | ✅ |
+| Wizard → MainWindow full flow (import, beats, timeline, undo, regenerate, errors, < 10 s) | 1 | ✅ |
+| Screenshots (opt-in: `MF_SCREENSHOTS=<folder>`) | 1 | skipped by default |
+| **Total** | **135 + 1 opt-in** | **✅ all pass** (≈65 s) |
 
 Golden images live in `tests/golden/` (26 files). They were reviewed visually as a contact sheet before being committed. To re-create them after an intended change: run the tests with `MF_UPDATE_GOLDEN=1`, review, commit.
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Verification on the real app (Phase 6)
+- Started `MotionForge.exe` → Home page shows **Create Video from Template…**; Ctrl+Shift+N opened the wizard with the gallery and the Logo Reveal form ✅
+- Screenshot test on the real Windows platform (dark theme): wizard filled in (4 photos, logo, music, headline, captions, offer) → Create → 16.9 s Product Ad, 4 scenes cut at 128 BPM, captions, logo outro, colour-look layer, music on A1 with beat markers; headline rendering at 1.2 s and caption scene at 5 s in the Program monitor ✅
+- App closed normally (log: "exited normally") ✅
 
 ### Manual verification on the real app (Phase 5)
 - Effects panel tabbed next to the Media Library; double-clicked Vignette and RGB Split onto a clip → visible in the monitor, "fx" badge on the clip ✅
@@ -210,6 +245,10 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | Time for `play()` to return (UI responsiveness) | < 1 ms (was ~300 ms before fix 5) |
 | Gaussian blur (10 px) / glow, 8 threads | 10 / 11 ms at 960×540 · 13 / 28 ms at 1920×1080 |
 | **5 layers + 2 effects at ½ preview** (Phase 5 criterion: responsive) | **18–27 ms per frame** (varies with system load) |
+| Beat analysis of 16 s of music | **55–72 ms** (cached afterwards) |
+| **Template + assets → editable timeline** (Phase 6 criterion: < 10 s), including import of 4 files and analysis of 40 s of music | **1.26 s** |
+| Building the timeline itself (generator only) | a few ms |
+| Generated templates rendering at ¼ size | 3–12 ms per frame |
 
 ## License verification status
-See [02-licensing.md](02-licensing.md). New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.
+See [02-licensing.md](02-licensing.md). Phase 6 adds no new dependencies (beat detection and the FFT are our own code). New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

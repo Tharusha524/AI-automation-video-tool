@@ -9,6 +9,7 @@ Offline motion graphics and automatic video generation studio for Windows. Built
 | [03-architecture.md](03-architecture.md) | System design and key decisions, explained simply |
 | [04-roadmap.md](04-roadmap.md) | Phases, exit criteria, what's realistic on this hardware |
 | [05-storage-plan.md](05-storage-plan.md) | Folder layout on D: and space estimates |
+| [templates.md](templates.md) | Template format reference (for writing your own templates) |
 | [development-report.md](development-report.md) | Live status: done, in progress, bugs, test results |
 
 ## Planned folders (later phases)

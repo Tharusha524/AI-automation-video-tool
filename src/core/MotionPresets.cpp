@@ -1,5 +1,7 @@
 #include "MotionPresets.h"
 
+#include <QJsonObject>
+
 #include <algorithm>
 
 namespace mf {
@@ -112,6 +114,49 @@ bool applyMotionPreset(Clip& c, const QString& id, QSizeF canvas, double strengt
     } else if (id == QLatin1String("zoom-punch")) {
         scaleBoth({key(t0, 100 + 18 * s, Easing::expoOut()), key(secs(0.35), 100)});
     }
+    return true;
+}
+
+bool applyMotionPresetRelative(Clip& c, const QString& id, QSizeF canvas, double strength)
+{
+    // The layer's resting value for each property: its static value, else the
+    // base remembered when a preset was last applied (entrances start at
+    // opacity / scale 0, so the first frame is not a reliable base), else the
+    // value at the clip's first frame.
+    const QJsonObject stored = c.content.value(kMotionBaseKey).toObject();
+    const Flicks first = c.sourceTime(c.start);
+    auto baseOf = [&](const QString& n) {
+        if (c.props.contains(n) && !c.props.value(n).animated())
+            return c.props.value(n).value;
+        if (stored.contains(n))
+            return stored.value(n).toDouble();
+        return propertyValue(c.props, n, first);
+    };
+    struct Base { QString name; double value; bool multiply; };
+    QVector<Base> bases;
+    for (const QString& n : {prop::PosX, prop::PosY, prop::Rotation})
+        bases.push_back({n, baseOf(n), false});
+    for (const QString& n : {prop::ScaleX, prop::ScaleY, prop::Opacity})
+        bases.push_back({n, baseOf(n), true});
+
+    if (!applyMotionPreset(c, id, canvas, strength))
+        return false;
+    QJsonObject remembered;
+    for (const Base& b : bases) {
+        const bool had = c.props.contains(b.name);
+        Property& p = c.props[b.name];
+        if (!had)
+            p.value = prop::defaultValue(b.name);
+        auto adjust = [&](double v) { return b.multiply ? v * b.value / 100.0 : v + b.value; };
+        p.value = adjust(p.value);
+        for (Keyframe& k : p.keys)
+            k.value = adjust(k.value);
+        remembered[b.name] = b.value;
+    }
+    if (id == QLatin1String("none"))
+        c.content.remove(kMotionBaseKey);
+    else
+        c.content[kMotionBaseKey] = remembered;
     return true;
 }
 

@@ -30,8 +30,13 @@ HomePage::HomePage(AppSettings& settings, QWidget* parent) : QWidget(parent), m_
     openBtn->setMinimumHeight(38);
     openBtn->setToolTip(tr("Ctrl+O"));
 
+    auto* tplBtn = new QPushButton(tr("Create Video from Template…"), this);
+    tplBtn->setMinimumHeight(38);
+    tplBtn->setToolTip(tr("Logo reveal, product ad, social ad, YouTube intro, slideshow… (Ctrl+Shift+N)"));
+
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(newBtn);
+    buttons->addWidget(tplBtn);
     buttons->addWidget(openBtn);
     buttons->addStretch(1);
 
@@ -60,6 +65,7 @@ HomePage::HomePage(AppSettings& settings, QWidget* parent) : QWidget(parent), m_
 
     connect(newBtn, &QPushButton::clicked, this, &HomePage::newProjectRequested);
     connect(openBtn, &QPushButton::clicked, this, &HomePage::openProjectRequested);
+    connect(tplBtn, &QPushButton::clicked, this, &HomePage::templateRequested);
     connect(m_recent, &QListWidget::itemActivated, this,
             [this](QListWidgetItem* item) { emit openRecentRequested(item->data(Qt::UserRole).toString()); });
     connect(m_recent, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {

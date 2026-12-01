@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "AppPaths.h"
 #include "AppSettings.h"
 #include "AutosaveManager.h"
 #include "HomePage.h"
@@ -26,6 +27,8 @@
 #include "ProjectCommands.h"
 #include "ProjectStore.h"
 #include "SettingsDialog.h"
+#include "TemplateEngine.h"
+#include "TemplateWizard.h"
 #include "ThumbnailCache.h"
 #include "ViewerPanel.h"
 
@@ -35,6 +38,9 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDockWidget>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFutureWatcher>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -45,6 +51,7 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -53,7 +60,11 @@
 #include <QTabWidget>
 #include <QTime>
 #include <QToolButton>
+#include <QThreadPool>
 #include <QUrl>
+#include <QtConcurrent>
+
+#include <numeric>
 
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
@@ -87,6 +98,7 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     m_waves = new WaveformCache(settings.folder(Folder::Cache), this);
     m_proxies = new ProxyManager(settings.folder(Folder::Proxies), this);
     m_engine = new PlaybackEngine(this);
+    m_beatCache = std::make_unique<BeatCache>(settings.folder(Folder::Cache));
 
     m_central = new QStackedWidget(this);
     m_home = new HomePage(settings, m_central);
@@ -116,6 +128,7 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
 
     connect(m_home, &HomePage::newProjectRequested, this, &MainWindow::onNewProject);
     connect(m_home, &HomePage::openProjectRequested, this, &MainWindow::onOpenProject);
+    connect(m_home, &HomePage::templateRequested, this, &MainWindow::onCreateFromTemplate);
     connect(m_home, &HomePage::openRecentRequested, this, &MainWindow::openProject);
     connect(m_importer, &MediaImporter::batchFinished, this, &MainWindow::onImportFinished);
     connect(m_importer, &MediaImporter::progress, this, [this](int done, int total) {
@@ -206,6 +219,8 @@ void MainWindow::createActions()
     };
     m_actNew = make(tr("&New Project…"), QKeySequence::New, &MainWindow::onNewProject);
     m_actOpen = make(tr("&Open Project…"), QKeySequence::Open, &MainWindow::onOpenProject);
+    m_actFromTemplate = make(tr("Create Video from &Template…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N),
+                             &MainWindow::onCreateFromTemplate);
     m_actSave = make(tr("&Save"), QKeySequence::Save, [this] { saveProject(); });
     m_actSaveAs = make(tr("Save &As…"), QKeySequence::SaveAs, &MainWindow::onSaveAs);
     m_actImport = make(tr("&Import Media…"), QKeySequence(Qt::CTRL | Qt::Key_I), &MainWindow::onImport);
@@ -246,6 +261,11 @@ void MainWindow::createActions()
     m_actZoomIn = make(tr("Zoom In"), QKeySequence(Qt::Key_Equal), [this] { m_timelinePanel->timeline()->zoomIn(); });
     m_actZoomOut = make(tr("Zoom Out"), QKeySequence(Qt::Key_Minus), [this] { m_timelinePanel->timeline()->zoomOut(); });
     m_actZoomFit = make(tr("Zoom to Fit"), QKeySequence(Qt::SHIFT | Qt::Key_Z), [this] { m_timelinePanel->timeline()->zoomToFit(); });
+    m_actDetectBeats = make(tr("Detect Beats in Music"), QKeySequence(), [this] {
+        const int n = detectBeatsInTimeline();
+        statusBar()->showMessage(n > 0 ? tr("Beat markers added to %n music file(s). Clips now snap to the beats.", nullptr, n)
+                                       : tr("No music clips without beat markers on the audio tracks."), 6000);
+    });
 
     // Layers
     m_actAddText = make(tr("Add Text"), QKeySequence(Qt::Key_T), [this] {
@@ -338,6 +358,7 @@ void MainWindow::createDocks()
         m_monitor->addAction(a);
     m_monitor->setFocusPolicy(Qt::ClickFocus);
     m_timelinePanel->timeline()->setSnapping(true);
+    m_timelinePanel->timeline()->setBeatLookup([this](const MediaItem& m) { return beatsFor(m); });
 
     // Delete key works only while the library has focus (not in text fields elsewhere).
     m_actRemove->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -370,6 +391,7 @@ void MainWindow::createMenus()
     QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addAction(m_actNew);
     file->addAction(m_actOpen);
+    file->addAction(m_actFromTemplate);
     m_recentMenu = file->addMenu(tr("Open &Recent"));
     file->addSeparator();
     file->addAction(m_actSave);
@@ -402,6 +424,7 @@ void MainWindow::createMenus()
     tlMenu->addAction(m_actRippleDelete);
     tlMenu->addSeparator();
     tlMenu->addAction(m_actSnap);
+    tlMenu->addAction(m_actDetectBeats);
     tlMenu->addAction(m_actZoomIn);
     tlMenu->addAction(m_actZoomOut);
     tlMenu->addAction(m_actZoomFit);
@@ -701,6 +724,7 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
 {
     m_importer->cancel();
     m_engine->pause();
+    m_beats.clear();
     m_autosave->setProject(nullptr);
     m_library->setProject(nullptr);
     m_inspector->setProject(nullptr);
@@ -1274,7 +1298,7 @@ void MainWindow::updateActions()
     for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
                        m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit, m_actAddText, m_actAddRect,
                        m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid, m_actAddAdjustment,
-                       m_actAddCamera})
+                       m_actAddCamera, m_actDetectBeats})
         a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
@@ -1339,6 +1363,270 @@ void MainWindow::dropEvent(QDropEvent* e)
         return;
     }
     importFiles(paths);
+}
+
+// ============================================================ templates
+bool MainWindow::runBusy(const QString& label, int total,
+                         const std::function<void(std::atomic<int>&, const std::atomic<bool>&)>& work)
+{
+    std::atomic<int> done{0};
+    std::atomic<bool> cancel{false};
+    QFutureWatcher<void> watcher;
+    QEventLoop loop;
+    connect(&watcher, &QFutureWatcher<void>::finished, &loop, &QEventLoop::quit);
+    std::unique_ptr<QProgressDialog> dlg;
+    QTimer tick;
+    if (m_interactive) {
+        dlg = std::make_unique<QProgressDialog>(label, tr("Cancel"), 0, std::max(1, total), this);
+        dlg->setWindowTitle(tr("Working…"));
+        dlg->setWindowModality(Qt::WindowModal);
+        dlg->setMinimumDuration(300);
+        dlg->setAutoClose(false);
+        dlg->setAutoReset(false);
+        connect(dlg.get(), &QProgressDialog::canceled, this, [&cancel] { cancel = true; });
+        connect(&tick, &QTimer::timeout, this, [&] { dlg->setValue(std::min(done.load(), std::max(1, total))); });
+        tick.start(50);
+    }
+    watcher.setFuture(QtConcurrent::run([&] { work(done, cancel); }));
+    if (!watcher.isFinished())
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    watcher.waitForFinished();
+    tick.stop();
+    return !cancel.load();
+}
+
+const BeatInfo* MainWindow::beatsFor(const MediaItem& m)
+{
+    auto it = m_beats.find(m.id);
+    if (it == m_beats.end()) {
+        BeatInfo b;
+        if (!m.missing && m.info.hasAudio)
+            m_beatCache->cached(m, &b); // disk only, never analyses here
+        it = m_beats.insert(m.id, b);
+    }
+    return it->valid() ? &*it : nullptr;
+}
+
+int MainWindow::detectBeatsInTimeline()
+{
+    if (!m_project)
+        return 0;
+    QVector<MediaItem> todo;
+    QSet<QString> seen;
+    for (const Track& t : m_project->timeline()->tracks()) {
+        if (t.type != TrackType::Audio)
+            continue;
+        for (const Clip& c : t.clips) {
+            const MediaItem* m = m_project->findMedia(c.mediaId);
+            if (m && !m->missing && m->info.hasAudio && !seen.contains(m->id) && !beatsFor(*m)) {
+                seen.insert(m->id);
+                todo.push_back(*m);
+            }
+        }
+    }
+    if (todo.isEmpty())
+        return 0;
+    QVector<BeatInfo> results(todo.size());
+    BeatCache* cache = m_beatCache.get();
+    runBusy(tr("Detecting beats…"), int(todo.size()), [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+        for (int i = 0; i < todo.size() && !cancel; ++i) {
+            results[i] = cache->get(todo[i], &cancel);
+            ++done;
+        }
+    });
+    int n = 0;
+    for (int i = 0; i < todo.size(); ++i)
+        if (results[i].valid()) {
+            m_beats[todo[i].id] = results[i];
+            ++n;
+            qInfo().noquote() << QStringLiteral("Beats: %1 — %2 BPM, %3 beats")
+                                     .arg(todo[i].displayName())
+                                     .arg(results[i].bpm, 0, 'f', 1)
+                                     .arg(results[i].beats.size());
+        }
+    m_timelinePanel->timeline()->update();
+    return n;
+}
+
+void MainWindow::onCreateFromTemplate()
+{
+    QStringList errors;
+    const QVector<TemplateDef> templates =
+        loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates")), &errors);
+    for (const QString& e : errors)
+        qWarning().noquote() << "Template:" << e;
+    if (templates.isEmpty()) {
+        warn(tr("No Templates"), tr("No templates could be loaded.\n\n%1").arg(errors.join(QLatin1Char('\n'))));
+        return;
+    }
+    TemplateWizard wizard(templates, m_project.get(), m_thumbs, this);
+    enableDarkTitleBar(&wizard);
+    if (wizard.exec() != QDialog::Accepted)
+        return;
+    createFromTemplate(wizard.request());
+}
+
+bool MainWindow::createFromTemplate(const TemplateRequest& req)
+{
+    // 0. Destination.
+    const bool fresh = req.newProject || !m_project;
+    if (!fresh && m_interactive && m_project->timeline()->duration() > 0) {
+        const auto answer = QMessageBox::question(
+            this, tr("Replace Timeline?"),
+            tr("The generated video replaces the current timeline. You can get the old one back with Undo (Ctrl+Z).\n\nContinue?"));
+        if (answer != QMessageBox::Yes)
+            return false;
+    }
+    if (fresh) {
+        ProjectSettings ps;
+        ps.name = req.projectName;
+        ps.width = req.canvas.width();
+        ps.height = req.canvas.height();
+        ps.frameRate = req.fps;
+        if (!newProject(ps, NewProjectDialog::uniqueFilePath(m_settings.folder(Folder::Projects), req.projectName)))
+            return false;
+    }
+    Project& project = *m_project;
+
+    // 1. Media: reuse library items, import the rest in the background.
+    QStringList wanted;
+    for (const QString& f : req.files)
+        wanted << f;
+    for (const QStringList& l : req.fileLists)
+        wanted << l;
+    QStringList toImport;
+    QSet<QString> keys;
+    for (const QString& f : wanted) {
+        const QString key = mediaPathKey(f);
+        if (!keys.contains(key) && !project.findMediaByPath(f)) {
+            keys.insert(key);
+            toImport << f;
+        }
+    }
+    QStringList failed;
+    if (!toImport.isEmpty()) {
+        QVector<ImportOutcome> outcomes(toImport.size());
+        ThumbnailCache* thumbs = m_thumbs;
+        const int threads = std::max(1, m_settings.importThreads());
+        const bool ok = runBusy(tr("Importing %n file(s)…", nullptr, int(toImport.size())), int(toImport.size()),
+                                [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+                                    QThreadPool pool;
+                                    pool.setMaxThreadCount(threads);
+                                    QVector<int> idx(toImport.size());
+                                    std::iota(idx.begin(), idx.end(), 0);
+                                    QtConcurrent::blockingMap(&pool, idx, [&](int i) {
+                                        if (!cancel)
+                                            outcomes[i] = MediaImporter::importOne(toImport[i], thumbs);
+                                        ++done;
+                                    });
+                                });
+        if (!ok) {
+            statusBar()->showMessage(tr("Video creation cancelled."), 5000);
+            return false;
+        }
+        QVector<MediaItem> added;
+        for (int i = 0; i < outcomes.size(); ++i) {
+            if (!outcomes[i].error.isEmpty() || outcomes[i].item.id.isEmpty())
+                failed << QStringLiteral("%1: %2").arg(QFileInfo(toImport[i]).fileName(),
+                                                      outcomes[i].error.isEmpty() ? tr("not imported") : outcomes[i].error);
+            else if (!project.findMediaByPath(outcomes[i].item.path))
+                added.push_back(outcomes[i].item);
+        }
+        if (!added.isEmpty())
+            project.undoStack()->push(std::make_unique<AddMediaCommand>(&project, added));
+    }
+    auto idFor = [&](const QString& path) {
+        const MediaItem* m = project.findMediaByPath(path);
+        return m ? m->id : QString();
+    };
+
+    // 2. Generator input.
+    GeneratorInput in;
+    in.texts = req.texts;
+    in.colours = req.colours;
+    in.beatSync = req.beatSync;
+    in.sceneSeconds = req.sceneSeconds;
+    in.look = req.look;
+    for (auto it = req.files.cbegin(); it != req.files.cend(); ++it)
+        if (const QString id = idFor(it.value()); !id.isEmpty())
+            in.media[it.key()] = id;
+    for (auto it = req.fileLists.cbegin(); it != req.fileLists.cend(); ++it) {
+        QStringList ids;
+        for (const QString& f : it.value())
+            if (const QString id = idFor(f); !id.isEmpty())
+                ids << id;
+        in.lists[it.key()] = ids;
+    }
+
+    // 3. Music analysis (cached on disk after the first time).
+    const BeatInfo* beats = nullptr;
+    for (const TemplateSlot& s : req.tpl.inputs) {
+        if (s.type != TemplateSlot::Type::Audio || !in.media.contains(s.id))
+            continue;
+        const MediaItem* m = project.findMedia(in.media.value(s.id));
+        if (!m || !m->info.hasAudio)
+            continue;
+        if (!beatsFor(*m) && req.beatSync) {
+            BeatInfo result;
+            BeatCache* cache = m_beatCache.get();
+            const MediaItem item = *m;
+            const bool ok = runBusy(tr("Finding the beat of \"%1\"…").arg(item.displayName()), 1,
+                                    [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+                                        result = cache->get(item, &cancel);
+                                        done = 1;
+                                    });
+            if (!ok) {
+                statusBar()->showMessage(tr("Video creation cancelled."), 5000);
+                return false;
+            }
+            m_beats[item.id] = result;
+        }
+        beats = beatsFor(*m);
+        break;
+    }
+
+    // 4. Generate and apply (one undo step).
+    QElapsedTimer timer;
+    timer.start();
+    const GeneratorResult r = generateVideo(req.tpl, in, project, beats);
+    if (!r.ok) {
+        QString text = r.error;
+        if (!failed.isEmpty())
+            text += tr("\n\nThese files could not be imported:\n%1").arg(failed.mid(0, 10).join(QLatin1Char('\n')));
+        warn(tr("Cannot Create Video"), text);
+        return false;
+    }
+    applyGenerated(project, req.tpl, r);
+    qInfo().noquote() << QStringLiteral("Template \"%1\": %2 scenes, %3 s, %4 BPM, built in %5 ms")
+                             .arg(req.tpl.name)
+                             .arg(r.scenes)
+                             .arg(time::toSeconds(r.duration), 0, 'f', 2)
+                             .arg(r.bpm, 0, 'f', 1)
+                             .arg(timer.elapsed());
+
+    showWorkspace();
+    // Rebuild now (not on the coalescing timer): the engine must know the new
+    // duration before seeking / playing.
+    m_contextTimer.stop();
+    rebuildRenderContext();
+    m_timelinePanel->timeline()->zoomToFit();
+    m_engine->seek(0);
+    QString summary = tr("Created \"%1\": %2 s").arg(req.tpl.name).arg(time::toSeconds(r.duration), 0, 'f', 1);
+    if (r.scenes > 0)
+        summary += tr(", %n scene(s)", nullptr, r.scenes);
+    if (r.bpm > 0)
+        summary += tr(", cut to %1 BPM").arg(r.bpm, 0, 'f', 0);
+    summary += tr(". Everything is editable on the timeline.");
+    statusBar()->showMessage(summary, 10000);
+
+    QStringList notes = r.warnings;
+    for (const QString& f : failed)
+        notes << tr("Not imported: %1").arg(f);
+    if (!notes.isEmpty())
+        info(tr("Video Created — Notes"), summary + QStringLiteral("\n\n• ") + notes.join(QStringLiteral("\n• ")));
+    if (m_interactive)
+        m_engine->play();
+    return true;
 }
 
 } // namespace mf

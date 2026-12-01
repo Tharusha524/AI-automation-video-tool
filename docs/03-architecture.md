@@ -69,6 +69,12 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D31 | **Transitions belong to the incoming clip** ("In", from the previous adjacent clip or from nothing) plus an optional "Out" to nothing | No overlapping clips are needed. The outgoing clip continues into its unused source (or holds its last frame). |
 | D32 | **Clip timing: `sourceIn` = source time at the clip's first frame; forward clips count up, reversed clips count down** | One rule makes split, trim, overwrite and keyframes correct for any speed and direction. |
 | D33 | **MSVC builds use full inlining (`/Ob2`) in RelWithDebInfo** | The default `/Ob1` made per-pixel code 2–3× slower. |
+| D34 | **Templates are data (JSON), not code** | New templates need no rebuild. Users can add or override them in `D:\MotionForge\Templates`. The engine is a pure function (template + inputs + media → tracks), so it is easy to test. Format: [templates.md](templates.md). |
+| D35 | **Templates are designed for one canvas and scaled by `min(W/w, H/h)`; text is wrapped, then shrunk to fit** | One template works for 16:9, 9:16, 1:1 and 4:5. Wrapping before shrinking keeps titles big and readable. |
+| D36 | **Beat tracking: spectral flux → tempo by autocorrelation (with a preference around 120 BPM) → dynamic-programming beat tracker (Ellis) → refine each beat to its attack** | Robust on real music, fast (≈60 ms for 16 s), with no external library or model. Measured within ±25 ms of true beats (less than a frame). Results are cached per file. |
+| D37 | **Generated scenes last a whole number of beats; the beat grid wins over the requested scene length** | Every cut lands exactly on a beat (within one frame), which is what makes edits feel "on the music". |
+| D38 | **Motion presets write ordinary keyframes; applied from the Inspector they are relative to the layer's resting size, place and opacity** | Presets stay editable in the curve editor. Re-applying presets never shrinks or hides a layer. |
+| D39 | **Tests run on the real Windows platform, not "offscreen"** | Offscreen has no real fonts on Windows, so text measurements were wrong. Windows are created but not shown. |
 
 ## 3. Source layout
 
@@ -81,14 +87,14 @@ d:\ai video genarator\
 │   ├── project\              SQLite store, autosave, recovery, relink, packaging
 │   ├── media\                FFmpeg probe/decode, hw-decode, proxies, thumbnails, waveforms
 │   ├── playback\             compositor, audio mixer, audio output, real-time playback engine
-│   ├── audio\                (Phase 6+) EQ/compressor/limiter, beat detection
+│   ├── effects\              CPU effects and transitions
 │   ├── render\               GL context, compositor, shader effects, transitions, text, camera
 │   ├── graphics\             layers, shapes, paths, masks, particles
-│   ├── automation\           templates, composition engine, beat sync
+│   ├── automation\           template engine (composition, beat sync), colour looks
 │   ├── export\               encoder selection, render queue, progress/ETA
 │   ├── ai\                   optional plugin (ONNX Runtime / whisper.cpp)
 │   └── app\                  main window, panels, workspaces, settings, performance monitor
-├── resources\                shaders, icons, presets, templates, fonts (OFL)
+├── resources\                templates (built into the app); later: icons, presets, fonts (OFL)
 ├── tests\                    GoogleTest unit and integration tests, render golden images
 ├── third_party\              small vendored libs (miniaudio, FFT), with licenses
 ├── installer\                Inno Setup script

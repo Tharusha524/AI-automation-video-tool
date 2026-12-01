@@ -7,12 +7,15 @@
 // · drop media from the library = add to the timeline.
 // Edits go through timeline_ops, so they are all undoable.
 
+#include "BeatDetector.h"
 #include "Flicks.h"
 #include "Timeline.h"
 
 #include <QPointer>
 #include <QSet>
 #include <QWidget>
+
+#include <functional>
 
 namespace mf {
 
@@ -35,6 +38,14 @@ public:
 
     bool snapping() const { return m_snap; }
     void setSnapping(bool on);
+
+    // Beat analysis of a media item (null if none). Music clips on audio
+    // tracks then show beat markers (downbeats brighter) and their beats
+    // become snap points.
+    using BeatLookup = std::function<const BeatInfo*(const MediaItem&)>;
+    void setBeatLookup(BeatLookup lookup);
+    // Beat times on the timeline from the music clips (sorted).
+    QVector<Flicks> beatSnapPoints(const QStringList& excludeClipIds = {}) const;
 
     // Zoom (pixels per second) and horizontal scroll position.
     double pixelsPerSecond() const { return m_pps; }
@@ -115,6 +126,7 @@ private:
     Flicks m_scroll = 0;
     double m_pps = 60.0;
     bool m_snap = true;
+    BeatLookup m_beatLookup;
 
     // Drag state
     Drag m_drag = Drag::None;

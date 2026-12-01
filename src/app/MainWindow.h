@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BeatDetector.h"
 #include "LayerContent.h"
 #include "Project.h"
 #include "SessionGuard.h"
@@ -8,6 +9,8 @@
 #include <QTimer>
 #include <QTransform>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 
 class QAction;
@@ -38,6 +41,7 @@ class MediaLibraryPanel;
 class ThumbnailCache;
 class ViewerPanel;
 struct ImportBatchResult;
+struct TemplateRequest;
 
 // Uses the dark window frame on Windows 10/11 so the title bar matches the theme.
 void enableDarkTitleBar(QWidget* window);
@@ -78,6 +82,16 @@ public:
     ClipInspector* clipInspector() const { return m_clipInspector; }
     MediaLibraryPanel* library() const { return m_library; }
     SessionGuard& session() { return m_session; }
+
+    // --- automatic video generation (Phase 6) ------------------------------
+    // Imports the request's files (reusing library items), analyses the music,
+    // generates the video and puts it on the timeline (one undo step). Creates
+    // a new project when asked to (or when none is open).
+    bool createFromTemplate(const TemplateRequest& request);
+    void onCreateFromTemplate();
+    // Analyses every music clip on the timeline that has no beat data yet.
+    int detectBeatsInTimeline();
+    const BeatInfo* beatsFor(const MediaItem& m);
 
 public slots:
     void checkCrashRecovery();
@@ -124,6 +138,10 @@ private:
     void applySettings();
 
     bool maybeSave();
+    // Runs `work` on a worker thread while the UI stays responsive (progress
+    // dialog with Cancel when interactive). Returns false if cancelled.
+    bool runBusy(const QString& label, int total,
+                 const std::function<void(std::atomic<int>& done, const std::atomic<bool>& cancel)>& work);
     void info(const QString& title, const QString& text);
     void warn(const QString& title, const QString& text);
 
@@ -137,6 +155,8 @@ private:
     WaveformCache* m_waves = nullptr;
     ProxyManager* m_proxies = nullptr;
     PlaybackEngine* m_engine = nullptr;
+    std::unique_ptr<BeatCache> m_beatCache;
+    QHash<QString, BeatInfo> m_beats; // media id -> analysis (invalid = none cached)
     QTimer m_contextTimer;
 
     QStackedWidget* m_central = nullptr;
@@ -205,6 +225,8 @@ private:
     QAction* m_actAddSolid = nullptr;
     QAction* m_actAddAdjustment = nullptr;
     QAction* m_actAddCamera = nullptr;
+    QAction* m_actFromTemplate = nullptr;
+    QAction* m_actDetectBeats = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;
     QMenu* m_windowMenu = nullptr;

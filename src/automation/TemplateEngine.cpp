@@ -497,6 +497,8 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
                 k.value *= baseScale / 100.0;
         }
     }
+    if (!motion.isEmpty() && motion != QLatin1String("none")) // lets the Inspector re-apply presets in place
+        c.content[kMotionBaseKey] = QJsonObject{{prop::ScaleX, baseScale}, {prop::ScaleY, baseScale}};
     const QJsonObject props = spec.value("props").toObject();
     for (auto it = props.begin(); it != props.end(); ++it) {
         double scale = isPixelProperty(it.key()) ? sc.unit : 1.0;

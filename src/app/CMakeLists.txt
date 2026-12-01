@@ -13,6 +13,7 @@ add_library(mf_ui STATIC
     TimelinePanel.h TimelinePanel.cpp
     MonitorPanel.h MonitorPanel.cpp
     ClipInspector.h ClipInspector.cpp ClipInspectorFx.cpp
+    TemplateWizard.h TemplateWizard.cpp
     LayerOps.h LayerOps.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp

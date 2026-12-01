@@ -1,17 +1,26 @@
 #include "BeatDetector.h"
+#include "AppSettings.h"
 #include "Compositor.h"
 #include "Layers.h"
+#include "MainWindow.h"
+#include "PlaybackEngine.h"
 #include "MediaImporter.h"
 #include "MotionPresets.h"
 #include "Project.h"
 #include "RenderContext.h"
 #include "TemplateEngine.h"
 #include "TestMedia.h"
+#include "TemplateWizard.h"
+#include "Theme.h"
+#include "TimelinePanel.h"
+#include "TimelineWidget.h"
+#include "UndoStack.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTest>
 
 #include <gtest/gtest.h>
 
@@ -307,4 +316,185 @@ TEST(MotionPresets, WriteExpectedKeyframes)
     ASSERT_TRUE(applyMotionPreset(r, "pop-in", QSizeF(1920, 1080)));
     EXPECT_NEAR(r.value(prop::ScaleX, 0), 0.0, 1e-9);
     EXPECT_NEAR(r.value(prop::ScaleX, S), 100.0, 1e-9);
+}
+
+TEST(MotionPresets, RelativeKeepsTheLayersPlacement)
+{
+    // A photo fitted at 48 % and placed off-centre keeps its size and place.
+    Clip c;
+    c.start = 2 * S;
+    c.duration = 4 * S;
+    c.props[prop::ScaleX].value = 48;
+    c.props[prop::ScaleY].value = 48;
+    c.props[prop::PosX].value = 300;
+    c.props[prop::Opacity].value = 80;
+    ASSERT_TRUE(applyMotionPresetRelative(c, "kenburns-in", QSizeF(1920, 1080)));
+    EXPECT_NEAR(c.value(prop::ScaleX, c.start), 48.0, 1e-9);
+    EXPECT_NEAR(c.value(prop::ScaleX, c.end()), 48.0 * 1.12, 1e-6);
+    EXPECT_NEAR(c.value(prop::PosX, c.start), 300.0, 1e-9);
+    EXPECT_NEAR(c.value(prop::Opacity, c.start + S), 80.0, 1e-9);
+
+    // Slide-in ends at the layer's own position, not the canvas centre, and
+    // keeps the remembered size (Ken Burns started at 48 %).
+    ASSERT_TRUE(applyMotionPresetRelative(c, "slide-left", QSizeF(1920, 1080)));
+    EXPECT_LT(c.value(prop::PosX, c.start), 300.0 - 1000);
+    EXPECT_NEAR(c.value(prop::PosX, c.end()), 300.0, 1e-9);
+    EXPECT_NEAR(c.value(prop::ScaleX, c.end()), 48.0, 1e-9);
+    EXPECT_NEAR(c.value(prop::Opacity, c.start), 0.0, 1e-9);
+    // Re-applying after an entrance (opacity 0 at the first frame) still
+    // uses the remembered 80 % opacity, not 0.
+    ASSERT_TRUE(applyMotionPresetRelative(c, "fade", QSizeF(1920, 1080)));
+    EXPECT_NEAR(c.value(prop::Opacity, c.start + 2 * S), 80.0, 1e-9);
+    EXPECT_NEAR(c.value(prop::PosX, c.start + S), 300.0, 1e-9);
+
+    // "None" removes the movement but leaves the layer where it was.
+    Clip d;
+    d.duration = 2 * S;
+    d.props[prop::PosY].value = -120;
+    ASSERT_TRUE(applyMotionPresetRelative(d, "float", QSizeF(1920, 1080)));
+    EXPECT_TRUE(d.props.value(prop::PosY).animated());
+    ASSERT_TRUE(applyMotionPresetRelative(d, "none", QSizeF(1920, 1080)));
+    EXPECT_FALSE(d.props.value(prop::PosY).animated());
+    EXPECT_NEAR(d.value(prop::PosY, S), -120.0, 1e-9);
+    EXPECT_NEAR(d.value(prop::ScaleX, S), 100.0, 1e-9);
+}
+
+TEST(TemplateWizard, RequestDrivesTheWholeAppFlow)
+{
+    const auto& tm = test::media();
+    const QVector<TemplateDef> templates = loadTemplates({});
+    TemplateWizard wizard(templates, nullptr, nullptr);
+    ASSERT_TRUE(wizard.selectTemplate("event-slideshow"));
+    EXPECT_FALSE(wizard.missingInputs().isEmpty()) << "photos are required";
+    wizard.setFiles("photos", {tm.png, tm.video, tm.svg});
+    wizard.setFiles("music", {musicFile()});
+    wizard.setText("title", "Test Gala");
+    EXPECT_TRUE(wizard.missingInputs().isEmpty()) << wizard.missingInputs().toStdString();
+
+    TemplateRequest req = wizard.request();
+    EXPECT_TRUE(req.newProject) << "no project open";
+    EXPECT_EQ(req.canvas, QSize(1920, 1080));
+    EXPECT_EQ(req.texts.value("title"), "Test Gala");
+    EXPECT_EQ(req.texts.value("details"), "July 12 · Colombo") << "untouched inputs keep the template default";
+    EXPECT_EQ(req.fileLists.value("photos").size(), 3);
+    req.projectName = "Gala Test";
+    req.canvas = QSize(1080, 1350); // portrait 4:5
+
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    QElapsedTimer timer;
+    timer.start();
+    ASSERT_TRUE(w.createFromTemplate(req)); // imports 4 files + analyses 40 s of music (no cache yet)
+    const qint64 ms = timer.elapsed();
+    std::cout << "[ perf ] template -> editable timeline (import + beats + build): " << ms << " ms" << std::endl;
+    EXPECT_LT(ms, 10000) << "Phase 6 exit criterion";
+    Project* p = w.project();
+    ASSERT_TRUE(p);
+    EXPECT_EQ(p->settings().width, 1080);
+    EXPECT_EQ(p->settings().height, 1350);
+    EXPECT_EQ(p->mediaCount(), 4) << "3 photos/clips + music imported";
+    const Flicks first = p->timeline()->duration();
+    EXPECT_GT(first, 9 * S);
+    EXPECT_EQ(w.engine()->duration(), first) << "engine updated at once, so playback can start immediately";
+
+    // The music's beats are known: markers + snap points on the timeline.
+    const MediaItem* music = p->findMediaByPath(musicFile());
+    ASSERT_TRUE(music);
+    const BeatInfo* beats = w.beatsFor(*music);
+    ASSERT_TRUE(beats);
+    EXPECT_NEAR(beats->bpm, 128, 1.5);
+    const QVector<Flicks> snaps = w.timelinePanel()->timeline()->beatSnapPoints();
+    EXPECT_GT(snaps.size(), 15);
+    for (Flicks t : snaps)
+        EXPECT_LE(t, first);
+
+    // Undo gives back the previous (empty) timeline; media stay imported.
+    p->undoStack()->undo();
+    EXPECT_EQ(p->timeline()->duration(), 0);
+    p->undoStack()->redo();
+    EXPECT_EQ(p->timeline()->duration(), first);
+
+    // Generating again into the same project reuses the library media.
+    req.newProject = false;
+    req.texts["title"] = "Second Take";
+    ASSERT_TRUE(w.createFromTemplate(req));
+    EXPECT_EQ(w.project(), p);
+    EXPECT_EQ(p->mediaCount(), 4) << "no duplicate imports";
+    bool found = false;
+    for (const Track& t : p->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            found = found || (c.kind == ClipKind::Text && TextStyle::fromJson(c.content).text == "Second Take");
+    EXPECT_TRUE(found);
+
+    // Missing required input: clear error, nothing changes.
+    TemplateRequest bad = req;
+    bad.fileLists["photos"] = {QStringLiteral("D:/definitely/not/here.png")};
+    const Flicks before = p->timeline()->duration();
+    EXPECT_FALSE(w.createFromTemplate(bad));
+    EXPECT_EQ(p->timeline()->duration(), before);
+}
+
+// Visual check of the real widgets (only when MF_SCREENSHOTS names a folder):
+// the wizard filled in, and the main window after generating a product ad.
+TEST(Screenshots, TemplateWizardAndGeneratedTimeline)
+{
+    const QString out = qEnvironmentVariable("MF_SCREENSHOTS");
+    if (out.isEmpty())
+        GTEST_SKIP() << "set MF_SCREENSHOTS=<folder> to capture screenshots";
+    QDir().mkpath(out);
+    applyDarkTheme(*qApp); // as in the app (this test only runs on request)
+    const auto& tm = test::media();
+    // Demo "product photos" (procedural images, 1920x1080).
+    QStringList photos;
+    const QStringList sources = {"mandelbrot=s=1920x1080:maxiter=200", "testsrc2=s=1920x1080",
+                                 "cellauto=s=1920x1080:rule=110", "smptehdbars=s=1920x1080"};
+    for (int i = 0; i < sources.size(); ++i) {
+        const QString f = QDir(tm.dir).filePath(QStringLiteral("demo_photo_%1.png").arg(i + 1));
+        if (!QFileInfo::exists(f)) {
+            QProcess p;
+            p.start(QStringLiteral(MF_TEST_FFMPEG_EXE), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                         sources[i], "-frames:v", "1", f});
+            p.waitForFinished(60000);
+        }
+        photos << f;
+    }
+
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    w.resize(1600, 940);
+    w.show();
+    const QVector<TemplateDef> templates = loadTemplates({});
+    TemplateWizard wizard(templates, nullptr, w.thumbnails(), &w);
+    ASSERT_TRUE(wizard.selectTemplate("product-ad"));
+    wizard.setFiles("products", photos);
+    wizard.setFiles("logo", {tm.svg});
+    wizard.setFiles("music", {musicFile()});
+    wizard.setText("headline", "Summer Collection 2026");
+    wizard.setText("captions", "Bold patterns\nBright colours\nMade to move\nClassic stripes");
+    wizard.setText("offer", "30% OFF");
+    wizard.show();
+    for (int i = 0; i < 20; ++i)
+        QCoreApplication::processEvents(), QTest::qWait(10);
+    wizard.grab().save(QDir(out).filePath("wizard.png"));
+    TemplateRequest req = wizard.request();
+    wizard.hide();
+
+    ASSERT_TRUE(w.createFromTemplate(req));
+    for (double sec : {1.2, 5.0}) {
+        QImage frame;
+        const Flicks target = Flicks(sec * S);
+        auto conn = QObject::connect(w.engine(), &PlaybackEngine::frameReady, &w, [&](const QImage& f, qint64 t) {
+            if (std::abs(t - target) < S / 20)
+                frame = f;
+        });
+        w.engine()->seek(target);
+        QElapsedTimer t;
+        t.start();
+        while (frame.isNull() && t.elapsed() < 5000)
+            QTest::qWait(20);
+        QObject::disconnect(conn);
+        EXPECT_FALSE(frame.isNull()) << "frame at " << sec << " s";
+        QTest::qWait(200);
+        w.grab().save(QDir(out).filePath(QStringLiteral("app_%1s.png").arg(sec)));
+    }
 }

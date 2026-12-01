@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 5 of 10 complete (effects, transitions, masks, blend modes, camera). See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 6 of 10 complete (automatic video generation: templates, beat sync, creation wizard). See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 
@@ -31,6 +31,8 @@ The app is `build\bin\MotionForge.exe`. It stores everything in `D:\MotionForge`
 | `src/media` | FFmpeg probing, thumbnails, importer, frame-accurate video/audio decoders, waveforms, proxies |
 | `src/effects` | Effects and transitions (CPU, multi-threaded), LUT loader |
 | `src/playback` | Compositor (layers, masks, mattes, blend modes, transitions, camera), audio mixer, audio output, playback engine |
+| `src/automation` | Template engine: turns a template + your media into an editable timeline (beat sync, text fitting, colour looks) |
+| `resources/templates` | Built-in templates (JSON). Format: [docs/templates.md](docs/templates.md) |
 | `third_party` | Vendored libraries (miniaudio) with license texts |
 | `src/app` | Qt Widgets UI |
 | `tests` | GoogleTest suite (generates its own media with FFmpeg) |
