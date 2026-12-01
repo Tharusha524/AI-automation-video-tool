@@ -5,16 +5,23 @@
 #include "Timeline.h"
 #include "UndoStack.h"
 
+#include <functional>
+
 namespace mf {
 
 class Project;
 
 class EditClipsCommand : public Command {
 public:
-    EditClipsCommand(Timeline* timeline, QString text, edit::ClipLists before, edit::ClipLists after);
+    // mergeKey: consecutive commands with the same non-empty key (e.g.
+    // "clipId/position.x") collapse into one undo step.
+    EditClipsCommand(Timeline* timeline, QString text, edit::ClipLists before, edit::ClipLists after,
+                     QString mergeKey = {});
     QString text() const override { return m_text; }
     void redo() override;
     void undo() override;
+    int mergeId() const override;
+    bool mergeWith(const Command& next) override;
 
 private:
     void apply(const edit::ClipLists& lists);
@@ -22,6 +29,7 @@ private:
     QString m_text;
     edit::ClipLists m_before;
     edit::ClipLists m_after;
+    QString m_mergeKey;
 };
 
 class AddTrackCommand : public Command {
@@ -81,6 +89,32 @@ bool deleteClips(Project& project, const QStringList& clipIds, bool ripple);
 bool splitAt(Project& project, const QStringList& clipIds, Flicks at);
 bool moveClips(Project& project, const QStringList& clipIds, Flicks delta, const QHash<QString, QString>& trackMap);
 bool trimClip(Project& project, const QString& clipId, edit::Edge edge, Flicks newEdgeTime, bool ripple);
+
+// Applies `mutate` to one clip as an undoable edit.
+bool updateClip(Project& project, const QString& clipId, const std::function<void(Clip&)>& mutate,
+                const QString& text, const QString& mergeKey = {});
+
+// Sets a property at timeline time t: a keyframe if the property is
+// animated, otherwise the static value.
+bool setProperty(Project& project, const QString& clipId, const QString& name, Flicks t, double value,
+                 bool merge = true);
+// Turns animation on (keyframe at t with the current value) or off (keeps
+// the value at t as the static value).
+bool setAnimated(Project& project, const QString& clipId, const QString& name, Flicks t, bool animated);
+// Adds or removes the keyframe at t.
+bool toggleKeyframe(Project& project, const QString& clipId, const QString& name, Flicks t);
+bool setKeyEasing(Project& project, const QString& clipId, const QString& name, int keyIndex, const Easing& e);
+bool moveKey(Project& project, const QString& clipId, const QString& name, int keyIndex, Flicks newSourceTime,
+             double newValue, bool merge = true);
+
+// Parenting: the child's transform is applied inside the parent's. Refuses
+// cycles and non-video clips.
+bool setParent(Project& project, const QString& clipId, const QString& parentId);
+
+// Adds a text / shape / solid layer at `start` on `trackId`, or on the
+// topmost video track with free space (a new track is added if needed).
+QString addGenerated(Project& project, ClipKind kind, const QJsonObject& content, Flicks start, Flicks duration,
+                     const QString& trackId = {});
 
 } // namespace timeline_ops
 

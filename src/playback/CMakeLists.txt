@@ -1,5 +1,6 @@
 add_library(mf_playback STATIC
     RenderContext.h RenderContext.cpp
+    Layers.h Layers.cpp
     Compositor.h Compositor.cpp
     AudioMixer.h AudioMixer.cpp
     AudioOutput.h AudioOutput.cpp

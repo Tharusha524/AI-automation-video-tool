@@ -17,6 +17,15 @@ void UndoStack::push(std::unique_ptr<Command> cmd)
         m_cleanIndex = -1;
 
     cmd->redo();
+    // Merge into the previous command when both edit the same thing.
+    const bool canMerge = !m_mergeBlocked && m_index > 0 && m_index == int(m_commands.size()) &&
+                          m_cleanIndex != m_index && cmd->mergeId() >= 0 &&
+                          m_commands.back()->mergeId() == cmd->mergeId();
+    m_mergeBlocked = false;
+    if (canMerge && m_commands.back()->mergeWith(*cmd)) {
+        notify(wasClean);
+        return;
+    }
     m_commands.push_back(std::move(cmd));
     ++m_index;
 
@@ -42,6 +51,7 @@ QString UndoStack::redoText() const
 
 void UndoStack::undo()
 {
+    m_mergeBlocked = true;
     if (!canUndo())
         return;
     const bool wasClean = isClean();

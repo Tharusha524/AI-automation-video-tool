@@ -20,6 +20,7 @@ add_executable(mf_tests
     test_timeline.cpp
     test_decoders.cpp
     test_playback.cpp
+    test_animation.cpp
 )
 target_link_libraries(mf_tests PRIVATE mf_ui Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE

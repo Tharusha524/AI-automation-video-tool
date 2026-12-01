@@ -43,7 +43,7 @@ struct ProjectHeader {
 
 class ProjectStore {
 public:
-    static constexpr int kSchemaVersion = 2; // 2: timeline tracks + clips
+    static constexpr int kSchemaVersion = 3; // 2: timeline; 3: layers, keyframes, parenting
     static constexpr const char* kFormatTag = "MotionForgeProject";
     static QString extension() { return QStringLiteral("mfproj"); }
 

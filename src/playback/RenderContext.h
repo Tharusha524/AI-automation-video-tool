@@ -19,6 +19,8 @@ struct MediaRef {
     QString proxyPath; // empty = no proxy available
     MediaType type = MediaType::Unknown;
     bool missing = false;
+    int width = 0;  // native display size (0 for audio)
+    int height = 0;
 };
 
 struct RenderContext {

@@ -1,5 +1,7 @@
 add_library(mf_core STATIC
     Flicks.h Flicks.cpp
+    Animation.h Animation.cpp
+    LayerContent.h LayerContent.cpp
     UndoStack.h UndoStack.cpp
     MediaItem.h MediaItem.cpp
     Project.h Project.cpp

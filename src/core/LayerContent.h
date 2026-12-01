@@ -1,0 +1,85 @@
+#pragma once
+// Content of generated layers (text, shapes, solid colours). Stored in the
+// clip as JSON so new options can be added without changing the file format.
+// Colours are 0xAARRGGBB (no GUI dependency in the core module).
+
+#include "Animation.h"
+
+#include <QJsonObject>
+#include <QString>
+
+namespace mf {
+
+enum class ClipKind { Media = 0, Text = 1, Shape = 2, Solid = 3 };
+
+QString clipKindName(ClipKind k);
+
+// Per-character / per-word / per-line text animation ("animator").
+struct TextAnimation {
+    enum class Type { None = 0, Fade, SlideUp, SlideDown, Pop, Typewriter, Tracking };
+    enum class Unit { Character = 0, Word, Line };
+    enum class Order { Forward = 0, Backward, FromCentre, Random };
+
+    Type type = Type::None;
+    Unit unit = Unit::Character;
+    Order order = Order::Forward;
+    double duration = 0.5;  // seconds each unit takes
+    double stagger = 0.04;  // seconds between consecutive units
+    Easing easing = Easing::easeOut();
+
+    // Seconds from the first unit starting to the last unit finishing.
+    double totalSeconds(int units) const { return duration + stagger * std::max(0, units - 1); }
+
+    QJsonObject toJson() const;
+    static TextAnimation fromJson(const QJsonObject& o);
+    static QString typeName(Type t);
+    friend bool operator==(const TextAnimation&, const TextAnimation&) = default;
+};
+
+struct TextStyle {
+    QString text = QStringLiteral("Your Title");
+    QString family = QStringLiteral("Segoe UI");
+    double size = 120.0;          // pixels (canvas)
+    int weight = 700;             // 100..900
+    bool italic = false;
+    quint32 fill = 0xFFFFFFFF;
+    quint32 stroke = 0x00000000;
+    double strokeWidth = 0.0;
+    double lineSpacing = 1.15;    // multiple of the font size
+    int align = 1;                // 0 left, 1 centre, 2 right
+    TextAnimation in;             // plays at the start of the clip
+    TextAnimation out;            // plays at the end of the clip
+
+    QJsonObject toJson() const;
+    static TextStyle fromJson(const QJsonObject& o);
+    friend bool operator==(const TextStyle&, const TextStyle&) = default;
+};
+
+struct ShapeStyle {
+    enum class Type { Rectangle = 0, Ellipse, Polygon, Star };
+    Type type = Type::Rectangle;
+    double width = 600.0;
+    double height = 300.0;
+    double corner = 0.0;          // rectangle corner radius (px)
+    int points = 5;               // polygon sides / star points
+    double innerRatio = 0.45;     // star inner radius / outer radius
+    quint32 fill = 0xFF3D8BFD;
+    quint32 stroke = 0x00000000;
+    double strokeWidth = 0.0;
+
+    QJsonObject toJson() const;
+    static ShapeStyle fromJson(const QJsonObject& o);
+    static QString typeName(Type t);
+    friend bool operator==(const ShapeStyle&, const ShapeStyle&) = default;
+};
+
+struct SolidStyle {
+    quint32 color = 0xFF202020;
+    QJsonObject toJson() const;
+    static SolidStyle fromJson(const QJsonObject& o);
+};
+
+QString colorToString(quint32 argb);
+quint32 colorFromString(const QString& s, quint32 fallback);
+
+} // namespace mf

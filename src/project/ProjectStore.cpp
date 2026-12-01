@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -114,8 +115,9 @@ const char* kSchemaSql[] = {
     "CREATE TABLE workspace(key TEXT PRIMARY KEY, value BLOB)",
     "CREATE TABLE tracks(id TEXT PRIMARY KEY, sort_index INTEGER NOT NULL, type INTEGER NOT NULL, name TEXT,"
     " muted INTEGER, hidden INTEGER, locked INTEGER)",
-    "CREATE TABLE clips(id TEXT PRIMARY KEY, track_id TEXT NOT NULL, media_id TEXT NOT NULL, start INTEGER NOT NULL,"
-    " duration INTEGER NOT NULL, source_in INTEGER NOT NULL, link_id TEXT, enabled INTEGER)",
+    "CREATE TABLE clips(id TEXT PRIMARY KEY, track_id TEXT NOT NULL, media_id TEXT, start INTEGER NOT NULL,"
+    " duration INTEGER NOT NULL, source_in INTEGER NOT NULL, link_id TEXT, enabled INTEGER,"
+    " kind INTEGER, content TEXT, props TEXT, parent_id TEXT)",
 };
 
 } // namespace
@@ -245,7 +247,8 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                     return false;
                 }
                 q.prepare(QStringLiteral("INSERT INTO clips(id, track_id, media_id, start, duration, source_in,"
-                                         " link_id, enabled) VALUES(?,?,?,?,?,?,?,?)"));
+                                         " link_id, enabled, kind, content, props, parent_id)"
+                                         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"));
                 for (const Clip& c : t.clips) {
                     q.addBindValue(c.id);
                     q.addBindValue(t.id);
@@ -255,6 +258,12 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                     q.addBindValue(qint64(c.sourceIn));
                     q.addBindValue(c.linkId);
                     q.addBindValue(c.enabled ? 1 : 0);
+                    q.addBindValue(int(c.kind));
+                    q.addBindValue(QString::fromUtf8(QJsonDocument(c.content).toJson(QJsonDocument::Compact)));
+                    q.addBindValue(c.props.isEmpty() ? QString()
+                                                     : QString::fromUtf8(QJsonDocument(propertiesToJson(c.props))
+                                                                             .toJson(QJsonDocument::Compact)));
+                    q.addBindValue(c.parentId);
                     if (!q.exec()) {
                         if (error)
                             *error = q.lastError().text();
@@ -455,8 +464,10 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 index.insert(t.id, int(tracks.size()));
                 tracks.push_back(t);
             }
-            if (!q.exec(QStringLiteral("SELECT id, track_id, media_id, start, duration, source_in, link_id, enabled"
-                                       " FROM clips ORDER BY start"))) {
+            const QString extra = header.schemaVersion >= 3 ? QStringLiteral(", kind, content, props, parent_id")
+                                                            : QStringLiteral(", 0, '', '', ''");
+            if (!q.exec(QStringLiteral("SELECT id, track_id, media_id, start, duration, source_in, link_id, enabled")
+                        + extra + QStringLiteral(" FROM clips ORDER BY start"))) {
                 r.error = q.lastError().text();
                 return r;
             }
@@ -473,7 +484,12 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 c.sourceIn = q.value(5).toLongLong();
                 c.linkId = q.value(6).toString();
                 c.enabled = q.value(7).toInt() != 0;
-                if (!index.contains(trackId) || !mediaIds.contains(c.mediaId) || c.duration <= 0) {
+                c.kind = ClipKind(std::clamp(q.value(8).toInt(), 0, int(ClipKind::Solid)));
+                c.content = QJsonDocument::fromJson(q.value(9).toString().toUtf8()).object();
+                c.props = propertiesFromJson(QJsonDocument::fromJson(q.value(10).toString().toUtf8()).object());
+                c.parentId = q.value(11).toString();
+                const bool mediaOk = c.kind != ClipKind::Media || mediaIds.contains(c.mediaId);
+                if (!index.contains(trackId) || !mediaOk || c.duration <= 0) {
                     ++r.droppedClips; // damaged reference: skip rather than fail
                     continue;
                 }

@@ -6,6 +6,7 @@
 // [sourceIn, sourceIn + duration) at timeline range [start, start + duration).
 
 #include "Flicks.h"
+#include "LayerContent.h"
 
 #include <QHash>
 #include <QObject>
@@ -18,15 +19,22 @@ enum class TrackType { Video = 0, Audio = 1 };
 
 struct Clip {
     QString id;
-    QString mediaId;
+    QString mediaId;    // empty for generated layers (text, shapes, solids)
     Flicks start = 0;
     Flicks duration = 0;
     Flicks sourceIn = 0;
     QString linkId;     // video+audio parts of one file share a linkId
     bool enabled = true;
+    ClipKind kind = ClipKind::Media;
+    QJsonObject content; // TextStyle / ShapeStyle / SolidStyle as JSON
+    PropertyMap props;   // animatable properties (transform, opacity, ...)
+    QString parentId;    // transform parent (another video clip), or empty
 
     Flicks end() const { return start + duration; }
     bool contains(Flicks t) const { return t >= start && t < end(); }
+    // Converts timeline time to this clip's source time (keyframe time base).
+    Flicks sourceTime(Flicks t) const { return t - start + sourceIn; }
+    double value(const QString& name, Flicks t) const { return propertyValue(props, name, sourceTime(t)); }
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

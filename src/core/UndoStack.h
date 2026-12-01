@@ -16,6 +16,11 @@ public:
     virtual QString text() const = 0;
     virtual void redo() = 0;
     virtual void undo() = 0;
+    // Commands with the same non-negative mergeId may be combined into one
+    // undo step (e.g. dragging a value). Return true if `next` was absorbed;
+    // `next` has already been executed when this is called.
+    virtual int mergeId() const { return -1; }
+    virtual bool mergeWith(const Command& next) { Q_UNUSED(next); return false; }
 };
 
 class UndoStack : public QObject {
@@ -26,6 +31,8 @@ public:
 
     // Executes cmd->redo() and records it. Discards any redo history.
     void push(std::unique_ptr<Command> cmd);
+    // Prevents the next push from merging with the current top command.
+    void breakMerge() { m_mergeBlocked = true; }
 
     bool canUndo() const { return m_index > 0; }
     bool canRedo() const { return m_index < int(m_commands.size()); }
@@ -55,6 +62,7 @@ private:
     int m_index = 0;      // number of applied commands
     int m_cleanIndex = 0; // -1 means the clean state is no longer reachable
     int m_limit = 500;
+    bool m_mergeBlocked = false;
 };
 
 } // namespace mf

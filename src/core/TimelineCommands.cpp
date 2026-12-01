@@ -1,15 +1,39 @@
 #include "TimelineCommands.h"
 
 #include "Project.h"
+#include "ProjectCommands.h"
+
+#include <limits>
 
 #include <QSet>
 
 namespace mf {
 
 // ---------------------------------------------------------- EditClips
-EditClipsCommand::EditClipsCommand(Timeline* timeline, QString text, edit::ClipLists before, edit::ClipLists after)
-    : m_timeline(timeline), m_text(std::move(text)), m_before(std::move(before)), m_after(std::move(after))
+EditClipsCommand::EditClipsCommand(Timeline* timeline, QString text, edit::ClipLists before, edit::ClipLists after,
+                                   QString mergeKey)
+    : m_timeline(timeline)
+    , m_text(std::move(text))
+    , m_before(std::move(before))
+    , m_after(std::move(after))
+    , m_mergeKey(std::move(mergeKey))
 {
+}
+
+int EditClipsCommand::mergeId() const
+{
+    return m_mergeKey.isEmpty() ? -1 : 1;
+}
+
+bool EditClipsCommand::mergeWith(const Command& next)
+{
+    const auto* n = dynamic_cast<const EditClipsCommand*>(&next);
+    if (!n || n->m_mergeKey != m_mergeKey || n->m_timeline != m_timeline)
+        return false;
+    // Keep our "before", take the newest "after".
+    for (auto it = n->m_after.cbegin(); it != n->m_after.cend(); ++it)
+        m_after.insert(it.key(), it.value());
+    return true;
 }
 
 void EditClipsCommand::apply(const edit::ClipLists& lists)
@@ -232,6 +256,207 @@ bool trimClip(Project& project, const QString& clipId, edit::Edge edge, Flicks n
         edit::trim(after[trackId], id, edge, target, mediaLength(project, c->mediaId), minLen, ripple);
     }
     return pushIfChanged(project, QStringLiteral("Trim"), before, after);
+}
+
+namespace {
+// Property of a clip, created with its proper default (e.g. scale = 100 %).
+Property& propRef(Clip& clip, const QString& name)
+{
+    auto it = clip.props.find(name);
+    if (it == clip.props.end()) {
+        Property p;
+        p.value = prop::defaultValue(name);
+        it = clip.props.insert(name, p);
+    }
+    return it.value();
+}
+} // namespace
+
+bool updateClip(Project& project, const QString& clipId, const std::function<void(Clip&)>& mutate,
+                const QString& text, const QString& mergeKey)
+{
+    const Timeline& tl = *project.timeline();
+    QString trackId;
+    if (!tl.findClip(clipId, &trackId) || tl.track(trackId)->locked)
+        return false;
+    const edit::ClipLists before = capture(tl, {trackId});
+    edit::ClipLists after = before;
+    for (Clip& c : after[trackId])
+        if (c.id == clipId)
+            mutate(c);
+    if (before == after)
+        return false;
+    project.undoStack()->push(
+        std::make_unique<EditClipsCommand>(project.timeline(), text, before, after, mergeKey));
+    return true;
+}
+
+bool setProperty(Project& project, const QString& clipId, const QString& name, Flicks t, double value, bool merge)
+{
+    const Clip* c = project.timeline()->findClip(clipId);
+    if (!c)
+        return false;
+    const Flicks st = c->sourceTime(t);
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            Property& p = propRef(clip, name);
+            if (p.animated())
+                p.setKey(st, value);
+            else
+                p.value = value;
+        },
+        QStringLiteral("Change %1").arg(prop::displayName(name)), merge ? clipId + QLatin1Char('/') + name : QString());
+}
+
+bool setAnimated(Project& project, const QString& clipId, const QString& name, Flicks t, bool animated)
+{
+    const Clip* c = project.timeline()->findClip(clipId);
+    if (!c)
+        return false;
+    const Flicks st = c->sourceTime(t);
+    const double current = c->value(name, t);
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            Property& p = propRef(clip, name);
+            if (animated && !p.animated()) {
+                p.setKey(st, current);
+            } else if (!animated) {
+                p.keys.clear();
+                p.value = current;
+            }
+        },
+        animated ? QStringLiteral("Animate %1").arg(prop::displayName(name))
+                 : QStringLiteral("Stop Animating %1").arg(prop::displayName(name)));
+}
+
+bool toggleKeyframe(Project& project, const QString& clipId, const QString& name, Flicks t)
+{
+    const Clip* c = project.timeline()->findClip(clipId);
+    if (!c)
+        return false;
+    const Flicks st = c->sourceTime(t);
+    const double current = c->value(name, t);
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            Property& p = propRef(clip, name);
+            if (!p.removeKeyAt(st)) {
+                if (!p.animated())
+                    p.value = current;
+                p.setKey(st, current);
+            }
+        },
+        QStringLiteral("Keyframe %1").arg(prop::displayName(name)));
+}
+
+bool setKeyEasing(Project& project, const QString& clipId, const QString& name, int keyIndex, const Easing& e)
+{
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            Property& p = propRef(clip, name);
+            if (keyIndex >= 0 && keyIndex < p.keys.size())
+                p.keys[keyIndex].out = e;
+        },
+        QStringLiteral("Set Easing (%1)").arg(e.name()));
+}
+
+bool moveKey(Project& project, const QString& clipId, const QString& name, int keyIndex, Flicks newSourceTime,
+             double newValue, bool merge)
+{
+    return updateClip(
+        project, clipId,
+        [&](Clip& clip) {
+            Property& p = propRef(clip, name);
+            if (keyIndex < 0 || keyIndex >= p.keys.size())
+                return;
+            // Keep keyframe order: a key can't pass its neighbours.
+            const Flicks lo = keyIndex > 0 ? p.keys[keyIndex - 1].time + 1 : std::numeric_limits<Flicks>::min() / 4;
+            const Flicks hi = keyIndex + 1 < p.keys.size() ? p.keys[keyIndex + 1].time - 1
+                                                           : std::numeric_limits<Flicks>::max() / 4;
+            p.keys[keyIndex].time = std::clamp(newSourceTime, lo, hi);
+            p.keys[keyIndex].value = newValue;
+        },
+        QStringLiteral("Move Keyframe"), merge ? QStringLiteral("key/") + clipId + name + QString::number(keyIndex) : QString());
+}
+
+bool setParent(Project& project, const QString& clipId, const QString& parentId)
+{
+    const Timeline& tl = *project.timeline();
+    QString trackId;
+    const Clip* c = tl.findClip(clipId, &trackId);
+    if (!c || tl.track(trackId)->type != TrackType::Video)
+        return false;
+    if (!parentId.isEmpty()) {
+        QString parentTrack;
+        if (parentId == clipId || !tl.findClip(parentId, &parentTrack) || tl.track(parentTrack)->type != TrackType::Video)
+            return false;
+        // Walk up from the new parent: reaching clipId would create a cycle.
+        QString cur = parentId;
+        for (int guard = 0; !cur.isEmpty() && guard < 256; ++guard) {
+            if (cur == clipId)
+                return false;
+            const Clip* pc = tl.findClip(cur);
+            cur = pc ? pc->parentId : QString();
+        }
+    }
+    return updateClip(project, clipId, [&](Clip& clip) { clip.parentId = parentId; },
+                      parentId.isEmpty() ? QStringLiteral("Remove Parent") : QStringLiteral("Set Parent"));
+}
+
+QString addGenerated(Project& project, ClipKind kind, const QJsonObject& content, Flicks start, Flicks duration,
+                     const QString& trackId)
+{
+    Timeline* tl = project.timeline();
+    Clip c;
+    c.id = Timeline::newId();
+    c.kind = kind;
+    c.content = content;
+    c.start = std::max<Flicks>(0, start);
+    c.duration = std::max<Flicks>(time::frameDuration(project.settings().frameRate), duration);
+
+    // Pick a track: the requested one, else the topmost unlocked video track
+    // that is free over the clip's range, else a new track on top.
+    QString target = trackId;
+    if (target.isEmpty()) {
+        const auto& tracks = tl->tracks();
+        for (int i = int(tracks.size()) - 1; i >= 0 && target.isEmpty(); --i) {
+            const Track& t = tracks[i];
+            if (t.type != TrackType::Video || t.locked)
+                continue;
+            bool free = true;
+            for (const Clip& o : t.clips)
+                if (o.start < c.end() && o.end() > c.start)
+                    free = false;
+            if (free)
+                target = t.id;
+        }
+    }
+    auto macro = std::make_unique<MacroCommand>(QStringLiteral("Add %1").arg(clipKindName(kind)));
+    edit::ClipLists before;
+    if (target.isEmpty()) {
+        // No free track: add one on top. Undo removes the track together
+        // with the clip (the clip edit has no "before" for this new track).
+        Track t;
+        t.id = Timeline::newId();
+        t.type = TrackType::Video;
+        t.name = QStringLiteral("V%1").arg(tl->trackIds(TrackType::Video).size() + 1);
+        int index = 0;
+        for (int i = 0; i < tl->tracks().size(); ++i)
+            if (tl->tracks()[i].type == TrackType::Video)
+                index = i + 1;
+        target = t.id;
+        macro->add(std::make_unique<AddTrackCommand>(tl, index, t));
+    } else {
+        before = capture(*tl, {target});
+    }
+    edit::ClipLists after = before;
+    edit::overwrite(after[target], c);
+    macro->add(std::make_unique<EditClipsCommand>(tl, QString(), before, after));
+    project.undoStack()->push(std::move(macro));
+    return c.id;
 }
 
 } // namespace timeline_ops

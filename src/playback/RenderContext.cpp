@@ -24,6 +24,8 @@ RenderContextPtr buildRenderContext(const Project& project,
         r.path = m.path;
         r.type = m.type;
         r.missing = m.missing;
+        r.width = m.info.width;
+        r.height = m.info.height;
         if (proxyPathFor) {
             const QString proxy = proxyPathFor(m);
             if (!proxy.isEmpty() && QFileInfo::exists(proxy))

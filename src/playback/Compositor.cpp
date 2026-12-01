@@ -1,9 +1,12 @@
 #include "Compositor.h"
 
+#include "Layers.h"
 #include "Thumbnailer.h"
 #include "VideoDecoder.h"
 
 #include <QPainter>
+
+#include <cmath>
 
 namespace mf {
 
@@ -74,40 +77,72 @@ QImage Compositor::render(const RenderContext& ctx, Flicks t, QSize outSize)
 {
     QImage frame(outSize, QImage::Format_RGB32);
     frame.fill(Qt::black);
+    if (ctx.canvas.isEmpty())
+        return frame;
     QPainter p(&frame);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+    const QTransform view = QTransform::fromScale(double(outSize.width()) / ctx.canvas.width(),
+                                                  double(outSize.height()) / ctx.canvas.height());
 
-    auto fitRect = [&](QSize content) {
-        const QSize s = content.scaled(outSize, Qt::KeepAspectRatio);
-        return QRect((outSize.width() - s.width()) / 2, (outSize.height() - s.height()) / 2, s.width(), s.height());
+    // Requested decode size: the layer's size on screen, rounded up to a
+    // 64 px step so small scale animations reuse cached images.
+    auto bucket = [](QSizeF s) {
+        auto up = [](double v) { return std::max(64, int(std::ceil(v / 64.0)) * 64); };
+        return QSize(up(s.width()), up(s.height()));
     };
 
-    for (const Track& track : ctx.timeline.tracks) {
-        if (track.type != TrackType::Video || track.hidden)
-            continue;
-        const Clip* clip = clipAt(track, t);
-        if (!clip || !clip->enabled)
-            continue;
-        const auto mit = ctx.media.constFind(clip->mediaId);
-        if (mit == ctx.media.constEnd())
-            continue;
-        const MediaRef& m = mit.value();
-        if (m.missing) {
-            p.fillRect(frame.rect(), QColor(0x5a, 0x10, 0x10));
-            p.setPen(Qt::white);
-            p.drawText(frame.rect(), Qt::AlignCenter, QStringLiteral("Media offline\n%1").arg(m.path.section('/', -1)));
-            continue;
+    for (const LayerState& L : evaluateLayers(ctx, t)) {
+        const Clip& c = *L.clip;
+        const QTransform toDevice = L.world * view;
+        p.save();
+        p.setTransform(toDevice);
+        p.setOpacity(L.opacity);
+        if (L.visible != L.content)
+            p.setClipRect(L.visible);
+
+        switch (c.kind) {
+        case ClipKind::Media: {
+            const auto mit = ctx.media.constFind(c.mediaId);
+            if (mit == ctx.media.constEnd())
+                break;
+            const MediaRef& m = mit.value();
+            if (m.missing) {
+                p.fillRect(L.content, QColor(0x5a, 0x10, 0x10));
+                p.setPen(Qt::white);
+                QFont f = p.font();
+                f.setPixelSize(std::max(12, int(L.content.height() / 14)));
+                p.setFont(f);
+                p.drawText(L.content, Qt::AlignCenter, QStringLiteral("Media offline\n%1").arg(m.path.section('/', -1)));
+                break;
+            }
+            const QSize want = bucket(toDevice.mapRect(L.content).size());
+            QImage img;
+            if (m.type == MediaType::Video) {
+                const bool proxy = ctx.useProxies && !m.proxyPath.isEmpty();
+                if (VideoDecoder* d = decoderFor(proxy ? m.proxyPath : m.path))
+                    img = d->frameAt(c.sourceTime(t), want);
+            } else if (m.type == MediaType::Image || m.type == MediaType::Vector) {
+                img = still(m, want);
+            }
+            if (!img.isNull())
+                p.drawImage(L.content, img);
+            break;
         }
-        QImage img;
-        if (m.type == MediaType::Video) {
-            const bool proxy = ctx.useProxies && !m.proxyPath.isEmpty();
-            if (VideoDecoder* d = decoderFor(proxy ? m.proxyPath : m.path))
-                img = d->frameAt(clip->sourceIn + (t - clip->start), outSize);
-        } else if (m.type == MediaType::Image || m.type == MediaType::Vector) {
-            img = still(m, outSize);
+        case ClipKind::Text: {
+            const TextStyle style = TextStyle::fromJson(c.content);
+            const double localSec = time::toSeconds(c.sourceTime(t));
+            const double clipSec = time::toSeconds(c.sourceIn + c.duration);
+            drawText(p, style, c.value(prop::Tracking, t), localSec, clipSec);
+            break;
         }
-        if (!img.isNull())
-            p.drawImage(fitRect(img.size()), img);
+        case ClipKind::Shape:
+            drawShape(p, ShapeStyle::fromJson(c.content), c.value(prop::TrimStart, t), c.value(prop::TrimEnd, t));
+            break;
+        case ClipKind::Solid:
+            p.fillRect(L.content, QColor::fromRgba(SolidStyle::fromJson(c.content).color));
+            break;
+        }
+        p.restore();
     }
     return frame;
 }
