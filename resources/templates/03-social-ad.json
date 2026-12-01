@@ -1,0 +1,62 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "social-ad",
+  "name": "Social Media Ad (Vertical)",
+  "category": "Social Media",
+  "description": "Fast, punchy 9:16 ad for Reels, Shorts and TikTok: a hook line on top, quick beat-synced cuts with zoom punches and energetic transitions, bold captions, and a call-to-action ending.",
+  "canvas": { "width": 1080, "height": 1920 },
+  "fps": 30,
+  "grade": "vibrant",
+  "gradeLayer": 0.5,
+  "slots": [
+    { "id": "clips", "type": "media-list", "label": "Clips / photos", "required": true, "min": 1 },
+    { "id": "hook", "type": "text", "label": "Hook (first line)", "default": "You need to see this 👀" },
+    { "id": "captions", "type": "text-list", "label": "Captions (one per clip, optional)" },
+    { "id": "cta", "type": "text", "label": "Call to action", "default": "Tap the link to order" },
+    { "id": "logo", "type": "image", "label": "Logo (optional)" },
+    { "id": "accent", "type": "color", "label": "Accent colour", "default": "#ffffc107" },
+    { "id": "music", "type": "audio", "label": "Music (recommended)" }
+  ],
+  "sections": [
+    {
+      "name": "clips",
+      "repeat": "clips",
+      "captions": "captions",
+      "sceneDuration": 1.6,
+      "transitions": ["zoom", "glitch", "push", "flash", "spin"],
+      "transitionDuration": 0.3,
+      "motions": ["zoom-punch"],
+      "layers": [
+        { "kind": "media", "layer": 0, "media": "{{item}}", "fit": "cover", "motion": "auto", "look": { "in": "auto" } },
+        { "kind": "text", "layer": 3, "if": "caption", "text": "{{caption}}", "start": 0.1,
+          "style": { "size": 82, "weight": 900, "fill": "#ffffffff", "stroke": "#ff000000", "strokeWidth": 7,
+                     "in": { "type": "Pop", "unit": "Word", "duration": 0.35, "stagger": 0.07, "easing": "backOut" } },
+          "props": { "position.y": 520 }, "maxWidth": 0.88 }
+      ]
+    },
+    {
+      "name": "end",
+      "duration": 2.6,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "#ff101010", "look": { "in": { "type": "zoom", "duration": 0.3 } } },
+        { "kind": "media", "layer": 2, "if": "logo", "media": "{{logo}}", "fit": "box", "box": [380, 380],
+          "props": { "position.y": -380 }, "motion": "pop-in" },
+        { "kind": "shape", "layer": 2, "start": 0.25,
+          "shape": { "type": "rectangle", "width": 900, "height": 190, "corner": 95, "fill": "{{accent}}" },
+          "props": { "position.y": 160 }, "motion": "pop-in" },
+        { "kind": "text", "layer": 3, "start": 0.35, "text": "{{cta}}",
+          "style": { "size": 62, "weight": 800, "fill": "#ff111111",
+                     "in": { "type": "Fade", "unit": "Word", "duration": 0.3, "stagger": 0.04 } },
+          "props": { "position.y": 160 }, "maxWidth": 0.78 }
+      ]
+    }
+  ],
+  "overlays": [
+    { "kind": "text", "layer": 4, "start": 0.0, "duration": 2.4, "text": "{{hook}}",
+      "style": { "size": 76, "weight": 900, "fill": "{{accent}}", "stroke": "#ff000000", "strokeWidth": 6,
+                 "in": { "type": "SlideDown", "unit": "Word", "duration": 0.4, "stagger": 0.06, "easing": "expoOut" },
+                 "out": { "type": "Fade", "unit": "Line", "duration": 0.3 } },
+      "props": { "position.y": -640 }, "maxWidth": 0.9 }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "product-ad",
+  "name": "Product Ad",
+  "category": "Advertising",
+  "description": "Headline intro, one scene per product photo or video (with optional captions, smooth camera moves and varied transitions, cut on the beat), then an offer and call-to-action ending. Length follows the number of products.",
+  "canvas": { "width": 1920, "height": 1080 },
+  "fps": 30,
+  "grade": "vibrant",
+  "gradeLayer": 0.5,
+  "slots": [
+    { "id": "products", "type": "media-list", "label": "Product photos / videos", "required": true, "min": 1 },
+    { "id": "headline", "type": "text", "label": "Headline", "default": "Introducing our new collection" },
+    { "id": "captions", "type": "text-list", "label": "Captions (one line per product, optional)" },
+    { "id": "offer", "type": "text", "label": "Offer", "default": "50% OFF" },
+    { "id": "cta", "type": "text", "label": "Call to action", "default": "Shop now · example.com" },
+    { "id": "logo", "type": "image", "label": "Logo (optional)" },
+    { "id": "accent", "type": "color", "label": "Accent colour", "default": "#ffff3d5a" },
+    { "id": "music", "type": "audio", "label": "Music (optional, cuts follow the beat)" }
+  ],
+  "sections": [
+    {
+      "name": "intro",
+      "duration": 2.5,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "#ff111318" },
+        { "kind": "text", "layer": 3, "start": 0.15, "text": "{{headline}}",
+          "style": { "size": 104, "weight": 900, "fill": "#ffffffff",
+                     "in": { "type": "SlideUp", "unit": "Word", "duration": 0.7, "stagger": 0.08, "easing": "expoOut" },
+                     "out": { "type": "Fade", "unit": "Line", "duration": 0.3 } },
+          "props": { "position.y": -20 } },
+        { "kind": "shape", "layer": 2, "start": 0.55,
+          "shape": { "type": "rectangle", "width": 360, "height": 12, "corner": 6, "fill": "{{accent}}" },
+          "props": { "position.y": 95, "shape.trimEnd": [[0, 0, "expoOut"], [0.7, 100]] } }
+      ]
+    },
+    {
+      "name": "products",
+      "repeat": "products",
+      "captions": "captions",
+      "sceneDuration": 2.4,
+      "transitions": ["push", "dissolve", "zoom", "slide", "wipe"],
+      "transitionDuration": 0.45,
+      "motions": ["kenburns-in", "pan-right", "kenburns-out", "pan-left"],
+      "layers": [
+        { "kind": "media", "layer": 0, "media": "{{item}}", "fit": "cover", "motion": "auto",
+          "look": { "in": "auto" } },
+        { "kind": "shape", "layer": 2, "if": "caption", "start": "beat:1",
+          "shape": { "type": "rectangle", "width": 1920, "height": 150, "fill": "#b0000000" },
+          "props": { "position.y": 400 }, "motion": "slide-left" },
+        { "kind": "text", "layer": 3, "if": "caption", "start": "beat:1", "text": "{{caption}}",
+          "style": { "size": 64, "weight": 700, "fill": "#ffffffff",
+                     "in": { "type": "SlideUp", "unit": "Word", "duration": 0.5, "stagger": 0.06, "easing": "expoOut" } },
+          "props": { "position.y": 400 } }
+      ]
+    },
+    {
+      "name": "outro",
+      "duration": 3.2,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "{{accent}}", "look": { "in": { "type": "flash", "duration": 0.3 } } },
+        { "kind": "media", "layer": 2, "if": "logo", "media": "{{logo}}", "fit": "box", "box": [260, 260],
+          "start": 0.2, "motion": "pop-in", "props": { "position.y": -300 } },
+        { "kind": "text", "layer": 3, "start": 0.3, "text": "{{offer}}",
+          "style": { "size": 190, "weight": 900, "fill": "#ffffffff", "stroke": "#40000000", "strokeWidth": 4,
+                     "in": { "type": "Pop", "unit": "Character", "duration": 0.45, "stagger": 0.05, "easing": "backOut" } } },
+        { "kind": "text", "layer": 4, "start": "beat:3", "text": "{{cta}}",
+          "style": { "size": 54, "weight": 600, "fill": "#ffffffff",
+                     "in": { "type": "Fade", "unit": "Word", "duration": 0.4, "stagger": 0.05 } },
+          "props": { "position.y": 190 } }
+      ]
+    }
+  ]
+}

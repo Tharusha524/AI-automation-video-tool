@@ -1,0 +1,53 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "youtube-intro",
+  "name": "YouTube Intro",
+  "category": "Intro",
+  "description": "Bold 5-second channel intro: coloured bars slide in, your logo pops, the channel name bounces in letter by letter with a quick RGB glitch, and everything zooms out.",
+  "canvas": { "width": 1920, "height": 1080 },
+  "fps": 30,
+  "grade": "none",
+  "slots": [
+    { "id": "channel", "type": "text", "label": "Channel name", "default": "MY CHANNEL" },
+    { "id": "subtitle", "type": "text", "label": "Subtitle", "default": "New videos every week" },
+    { "id": "logo", "type": "image", "label": "Logo (optional)" },
+    { "id": "accent", "type": "color", "label": "Accent colour", "default": "#ffe53935" },
+    { "id": "background", "type": "color", "label": "Background colour", "default": "#ff14161c" },
+    { "id": "music", "type": "audio", "label": "Music (optional)" }
+  ],
+  "sections": [
+    {
+      "name": "intro",
+      "duration": 5.0,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "{{background}}",
+          "effects": [ { "type": "gradient", "params": { "angle": 135, "opacity": 55 },
+                         "settings": { "color1": "{{accent}}", "color2": "{{background}}", "mode": "0" } } ] },
+        { "kind": "shape", "layer": 1, "start": 0.1,
+          "shape": { "type": "rectangle", "width": 2200, "height": 260, "fill": "{{accent}}" },
+          "props": { "rotation": -6, "position.y": -10 }, "motion": "slide-left",
+          "look": { "out": { "type": "slide", "duration": 0.4, "direction": "right" } } },
+        { "kind": "shape", "layer": 1.5, "start": 0.3,
+          "shape": { "type": "rectangle", "width": 2200, "height": 26, "fill": "#ccffffff" },
+          "props": { "rotation": -6, "position.y": 150 }, "motion": "slide-right",
+          "look": { "out": { "type": "slide", "duration": 0.4, "direction": "left" } } },
+        { "kind": "media", "layer": 2, "if": "logo", "media": "{{logo}}", "fit": "box", "box": [230, 230],
+          "start": 0.6, "motion": "pop-in", "props": { "position.x": -620, "position.y": -10 },
+          "look": { "out": { "type": "zoom", "duration": 0.4 } } },
+        { "kind": "text", "layer": 3, "start": 0.75, "text": "{{channel}}",
+          "style": { "size": 128, "weight": 900, "fill": "#ffffffff",
+                     "in": { "type": "Pop", "unit": "Character", "duration": 0.4, "stagger": 0.04, "order": "FromCentre", "easing": "backOut" } },
+          "props": { "position.y": -10 },
+          "look": { "out": { "type": "zoom", "duration": 0.4 } } },
+        { "kind": "text", "layer": 4, "start": 1.6, "text": "{{subtitle}}",
+          "style": { "size": 44, "weight": 600, "fill": "#ffffffff",
+                     "in": { "type": "SlideUp", "unit": "Word", "duration": 0.5, "stagger": 0.07, "easing": "expoOut" } },
+          "props": { "position.y": 230 },
+          "look": { "out": { "type": "dissolve", "duration": 0.4 } } },
+        { "kind": "adjustment", "layer": 5, "start": 0.75, "duration": 0.6,
+          "effects": [ { "type": "rgbsplit", "params": { "amount": [[0, 16, "easeOut"], [0.6, 0]] } } ] }
+      ]
+    }
+  ]
+}

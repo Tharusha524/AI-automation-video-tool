@@ -59,6 +59,24 @@ private:
     Track m_track;
 };
 
+// Replaces all tracks (used by the template generator: one undo step).
+class ReplaceTracksCommand : public Command {
+public:
+    ReplaceTracksCommand(Timeline* timeline, QString text, QVector<Track> after)
+        : m_timeline(timeline), m_text(std::move(text)), m_before(timeline->tracks()), m_after(std::move(after))
+    {
+    }
+    QString text() const override { return m_text; }
+    void redo() override { m_timeline->setTracks(m_after); }
+    void undo() override { m_timeline->setTracks(m_before); }
+
+private:
+    Timeline* m_timeline;
+    QString m_text;
+    QVector<Track> m_before;
+    QVector<Track> m_after;
+};
+
 class TrackStateCommand : public Command {
 public:
     TrackStateCommand(Timeline* timeline, QString trackId, bool muted, bool hidden, bool locked);

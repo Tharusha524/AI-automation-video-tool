@@ -1,0 +1,6 @@
+add_library(mf_automation STATIC
+    TemplateEngine.h TemplateEngine.cpp
+    ${CMAKE_SOURCE_DIR}/resources/templates.qrc
+)
+target_include_directories(mf_automation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mf_automation PUBLIC mf_core mf_media mf_playback mf_effects)

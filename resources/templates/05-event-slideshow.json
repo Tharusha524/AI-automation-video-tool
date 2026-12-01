@@ -1,0 +1,59 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "event-slideshow",
+  "name": "Event / Photo Slideshow",
+  "category": "Events",
+  "description": "Elegant slideshow for events, weddings and memories: a title card, gentle Ken Burns movement on every photo with soft dissolves (timed to the music), and a closing line. Warm colour look.",
+  "canvas": { "width": 1920, "height": 1080 },
+  "fps": 30,
+  "grade": "warm",
+  "gradeLayer": 0.5,
+  "slots": [
+    { "id": "photos", "type": "media-list", "label": "Photos / clips", "required": true, "min": 1 },
+    { "id": "title", "type": "text", "label": "Title", "default": "Summer Gala 2026" },
+    { "id": "details", "type": "text", "label": "Date / place", "default": "July 12 · Colombo" },
+    { "id": "closing", "type": "text", "label": "Closing line", "default": "Thank you for being part of it" },
+    { "id": "music", "type": "audio", "label": "Music (optional)" }
+  ],
+  "sections": [
+    {
+      "name": "title",
+      "duration": 3.5,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "#ff0d0d0f" },
+        { "kind": "text", "layer": 3, "start": 0.3, "text": "{{title}}",
+          "style": { "size": 110, "weight": 300, "fill": "#fff5efe6",
+                     "in": { "type": "Fade", "unit": "Character", "duration": 0.8, "stagger": 0.05 },
+                     "out": { "type": "Fade", "unit": "Line", "duration": 0.6 } },
+          "props": { "position.y": -30, "text.tracking": [[0, 30, "easeOut"], [3.0, 8]] } },
+        { "kind": "text", "layer": 4, "start": 1.3, "text": "{{details}}",
+          "style": { "size": 40, "weight": 400, "fill": "#ccf5efe6",
+                     "in": { "type": "SlideUp", "unit": "Word", "duration": 0.6, "stagger": 0.08, "easing": "expoOut" },
+                     "out": { "type": "Fade", "unit": "Line", "duration": 0.6 } },
+          "props": { "position.y": 80 } }
+      ]
+    },
+    {
+      "name": "photos",
+      "repeat": "photos",
+      "sceneDuration": 3.2,
+      "transitions": ["dissolve"],
+      "transitionDuration": 0.8,
+      "motions": ["kenburns-in", "pan-left", "kenburns-out", "pan-right"],
+      "layers": [
+        { "kind": "media", "layer": 0, "media": "{{item}}", "fit": "cover", "motion": "auto", "look": { "in": "auto" } }
+      ]
+    },
+    {
+      "name": "closing",
+      "duration": 3.0,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "#ff0d0d0f", "look": { "in": { "type": "dissolve", "duration": 0.8 } } },
+        { "kind": "text", "layer": 3, "start": 0.6, "text": "{{closing}}",
+          "style": { "size": 64, "weight": 300, "italic": true, "fill": "#fff5efe6",
+                     "in": { "type": "Fade", "unit": "Word", "duration": 0.7, "stagger": 0.12 } } }
+      ]
+    }
+  ]
+}

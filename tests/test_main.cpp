@@ -16,7 +16,10 @@ int main(int argc, char** argv)
     QDir().mkpath(QString::fromLocal8Bit(tmp));
     qputenv("TEMP", tmp);
     qputenv("TMP", tmp);
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Use the real Windows platform (windows are created but never shown) so
+    // fonts and text measurements match what users see. The "offscreen"
+    // platform has no real fonts on Windows and measures every character as
+    // a square, which made text-fitting results unrealistic.
 
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("MotionForgeTests"));

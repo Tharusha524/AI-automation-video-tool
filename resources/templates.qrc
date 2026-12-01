@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/templates">
+        <file alias="01-logo-reveal.json">templates/01-logo-reveal.json</file>
+        <file alias="02-product-ad.json">templates/02-product-ad.json</file>
+        <file alias="03-social-ad.json">templates/03-social-ad.json</file>
+        <file alias="04-youtube-intro.json">templates/04-youtube-intro.json</file>
+        <file alias="05-event-slideshow.json">templates/05-event-slideshow.json</file>
+    </qresource>
+</RCC>

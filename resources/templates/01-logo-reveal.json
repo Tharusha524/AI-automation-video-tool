@@ -1,0 +1,46 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-reveal",
+  "name": "Logo Reveal",
+  "category": "Logo",
+  "description": "Cinematic reveal: a light sweep crosses the screen, your logo grows in with a soft glow and light rays, then your tagline types in letter by letter. 6 seconds.",
+  "canvas": { "width": 1920, "height": 1080 },
+  "fps": 30,
+  "grade": "none",
+  "slots": [
+    { "id": "logo", "type": "image", "label": "Logo", "hint": "PNG or SVG with a transparent background works best", "required": true },
+    { "id": "tagline", "type": "text", "label": "Tagline", "default": "Crafted with passion" },
+    { "id": "accent", "type": "color", "label": "Accent colour", "default": "#ff3d8bfd" },
+    { "id": "background", "type": "color", "label": "Background colour", "default": "#ff0b0e16" },
+    { "id": "music", "type": "audio", "label": "Music (optional)" }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 6.0,
+      "layers": [
+        { "kind": "solid", "layer": 0, "color": "{{background}}",
+          "effects": [ { "type": "vignette", "params": { "amount": 65, "size": 55 } } ] },
+        { "kind": "shape", "layer": 1, "start": 0.15, "duration": 1.6,
+          "shape": { "type": "rectangle", "width": 2600, "height": 10, "fill": "{{accent}}" },
+          "props": { "rotation": -14, "position.x": [[0, -1500], [1.6, 1500, "easeInOut"]] },
+          "look": { "blend": "Add" },
+          "effects": [ { "type": "glow", "params": { "threshold": 0, "radius": 30, "intensity": 220 } } ] },
+        { "kind": "media", "layer": 2, "media": "{{logo}}", "start": 0.7, "fit": "box", "box": [760, 420],
+          "props": { "scale.x": [[0, 55, "expoOut"], [1.4, 100]], "scale.y": [[0, 55, "expoOut"], [1.4, 100]],
+                     "opacity": [[0, 0, "easeOut"], [0.5, 100]] },
+          "look": { "out": { "type": "dissolve", "duration": 0.6 } },
+          "effects": [ { "type": "glow", "params": { "threshold": 55, "radius": 22, "intensity": 90 } } ] },
+        { "kind": "adjustment", "layer": 3, "start": 0.7, "duration": 2.4,
+          "props": { "opacity": [[0, 0, "easeOut"], [0.5, 100, "easeIn"], [-0.6, 100], [-0.01, 0]] },
+          "effects": [ { "type": "rays", "params": { "threshold": 45, "length": 55, "intensity": 110 } } ] },
+        { "kind": "text", "layer": 4, "start": 1.9, "text": "{{tagline}}",
+          "style": { "size": 54, "weight": 500, "fill": "#ffe8eaf0",
+                     "in": { "type": "Typewriter", "unit": "Character", "duration": 0.05, "stagger": 0.045 },
+                     "out": { "type": "Fade", "unit": "Line", "duration": 0.5 } },
+          "props": { "position.y": 300, "text.tracking": [[0, 18, "easeOut"], [2.5, 6]] } }
+      ]
+    }
+  ]
+}

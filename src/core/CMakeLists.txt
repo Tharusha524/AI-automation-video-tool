@@ -8,6 +8,7 @@ add_library(mf_core STATIC
     ProjectCommands.h ProjectCommands.cpp
     Timeline.h Timeline.cpp
     TimelineCommands.h TimelineCommands.cpp
+    MotionPresets.h MotionPresets.cpp
     AppPaths.h AppPaths.cpp
     AppSettings.h AppSettings.cpp
     Logger.h Logger.cpp
