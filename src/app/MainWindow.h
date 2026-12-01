@@ -26,6 +26,7 @@ class AutosaveManager;
 class HomePage;
 class InspectorPanel;
 class ClipInspector;
+class EffectsPanel;
 class KeyframeEditor;
 class MonitorPanel;
 class PlaybackEngine;
@@ -73,6 +74,7 @@ public:
     void splitAtPlayhead();
     void rebuildRenderContext();
     void addLayer(ClipKind kind, const QJsonObject& content);
+    void applyEffectTo(const QString& clipId, const QString& kind, const QString& id, bool nearEnd);
     ClipInspector* clipInspector() const { return m_clipInspector; }
     MediaLibraryPanel* library() const { return m_library; }
     SessionGuard& session() { return m_session; }
@@ -95,6 +97,7 @@ private:
     void showHome();
     void showWorkspace();
     void applyDefaultLayout();
+    void ensureDocks();
     void updateTitle();
     void updateActions();
     void rebuildRecentMenu();
@@ -150,6 +153,8 @@ private:
     QStackedWidget* m_inspectorStack = nullptr;
     KeyframeEditor* m_keyframes = nullptr;
     QDockWidget* m_animDock = nullptr;
+    EffectsPanel* m_effectsPanel = nullptr;
+    QDockWidget* m_effectsDock = nullptr;
     struct GizmoDrag {
         QString clipId;
         double posX = 0, posY = 0, scaleX = 100, scaleY = 100, rotation = 0;
@@ -198,6 +203,8 @@ private:
     QAction* m_actAddStar = nullptr;
     QAction* m_actAddPolygon = nullptr;
     QAction* m_actAddSolid = nullptr;
+    QAction* m_actAddAdjustment = nullptr;
+    QAction* m_actAddCamera = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;
     QMenu* m_windowMenu = nullptr;

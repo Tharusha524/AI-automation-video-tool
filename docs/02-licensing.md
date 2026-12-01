@@ -10,6 +10,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | Qt 6.8.3 (Core, Gui, Widgets, OpenGL, OpenGLWidgets, Svg, Sql, Concurrent) | LGPL v3 | **Dynamic linking only** (DLLs next to the exe) | 🔎 |
 | FFmpeg 8.1 (BtbN `lgpl-shared` build) | **LGPL v3** (`--enable-version3`), x264/x265 excluded | Dynamic linking (`avcodec-*.dll`, etc.) | ✅ Checked with `ffmpeg -L` and the build configuration |
 | SQLite (bundled with Qt Sql) | Public domain | Project files | 🔎 |
+| Effects, transitions, LUT loader | Our own code (no third-party code) | Phase 5 | ✅ |
 | OpenGL | Industry API (no license) | Rendering | ✅ |
 | Mesa llvmpipe (`opengl32sw.dll`, ships with Qt) | MIT | Software OpenGL fallback | 🔎 |
 | GoogleTest | BSD-3-Clause | Tests only, never shipped | 🔎 |

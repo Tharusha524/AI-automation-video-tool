@@ -54,6 +54,9 @@ signals:
     void seekRequested(qint64 time);
     void selectionChanged();
     void viewChanged(); // zoom or scroll changed
+    // An effect ("fx") or transition ("tr") was dropped on a clip.
+    // nearEnd: dropped on the right half of the clip (transitions -> Out).
+    void effectDropped(const QString& clipId, const QString& kind, const QString& id, bool nearEnd);
 
 protected:
     void paintEvent(QPaintEvent* e) override;

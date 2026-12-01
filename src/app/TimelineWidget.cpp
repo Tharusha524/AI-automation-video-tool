@@ -1,5 +1,6 @@
 #include "TimelineWidget.h"
 
+#include "EffectsPanel.h"
 #include "MediaListModel.h"
 #include "Project.h"
 #include "ThumbnailCache.h"
@@ -483,9 +484,11 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
     const QRect r = clipRect(row, c, offset);
     const bool selected = m_selection.contains(c.id);
     const bool generated = c.kind != ClipKind::Media;
-    QColor base = generated ? (c.kind == ClipKind::Text    ? QColor(0xb8, 0x6b, 0x1e)
-                               : c.kind == ClipKind::Shape ? QColor(0x1f, 0x8a, 0x86)
-                                                           : QColor(0x5a, 0x5c, 0x63))
+    QColor base = generated ? (c.kind == ClipKind::Text         ? QColor(0xb8, 0x6b, 0x1e)
+                               : c.kind == ClipKind::Shape      ? QColor(0x1f, 0x8a, 0x86)
+                               : c.kind == ClipKind::Adjustment ? QColor(0x6d, 0x3f, 0x9e)
+                               : c.kind == ClipKind::Camera     ? QColor(0x8a, 0x7a, 0x2a)
+                                                                : QColor(0x5a, 0x5c, 0x63))
                   : m && !m->missing ? clipColour(row.type == TrackType::Audio ? MediaType::Audio : m->type)
                                      : QColor(0x7a, 0x20, 0x20);
     if (!c.enabled)
@@ -556,6 +559,13 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
             name = ShapeStyle::typeName(ShapeStyle::fromJson(c.content).type);
         else if (c.kind == ClipKind::Solid)
             name = tr("Solid Colour");
+        else if (c.kind == ClipKind::Adjustment)
+            name = tr("Adjustment Layer");
+        else if (c.kind == ClipKind::Camera)
+            name = tr("Camera");
+        if (c.speed != 1.0 || c.reversed)
+            name += QStringLiteral("  [%1%2]").arg(c.reversed ? QStringLiteral("◀ ") : QString())
+                        .arg(QString::number(c.speed * 100, 'f', 0) + QLatin1Char('%'));
         else if (m && m->missing)
             name = tr("OFFLINE · ") + name;
         if (!c.parentId.isEmpty())
@@ -564,6 +574,37 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                    QFontMetrics(small).elidedText(name, Qt::ElideRight, r.width() - 8));
         p.setFont(font());
     }
+    // Transition markers (triangles at the clip edges) and "fx" badge.
+    if (!ghost && r.width() > 16) {
+        const LayerLook look = LayerLook::fromJson(c.look);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 150));
+        if (look.in.active()) {
+            const int w = std::max(6, std::min(r.width() / 2, xFor(c.start + look.in.duration) - xFor(c.start)));
+            const QPointF tri[3] = {{double(r.left()), double(r.bottom())}, {double(r.left() + w), double(r.bottom())},
+                                    {double(r.left()), double(r.top() + 14)}};
+            p.drawPolygon(tri, 3);
+        }
+        if (look.out.active()) {
+            const int w = std::max(6, std::min(r.width() / 2, xFor(c.end()) - xFor(c.end() - look.out.duration)));
+            const QPointF tri[3] = {{double(r.right()), double(r.bottom())}, {double(r.right() - w), double(r.bottom())},
+                                    {double(r.right()), double(r.top() + 14)}};
+            p.drawPolygon(tri, 3);
+        }
+        if (!look.effects.isEmpty() || !look.masks.isEmpty()) {
+            const QRect badge(r.right() - 22, r.top() + 1, 20, 12);
+            p.setBrush(QColor(0x9c, 0x27, 0xb0));
+            p.drawRoundedRect(badge, 3, 3);
+            p.setPen(Qt::white);
+            QFont f = font();
+            f.setPointSizeF(f.pointSizeF() * 0.7);
+            f.setBold(true);
+            p.setFont(f);
+            p.drawText(badge, Qt::AlignCenter, QStringLiteral("fx"));
+            p.setFont(font());
+        }
+    }
+
     // Keyframe markers (all animated properties) along the bottom edge.
     if (!ghost && r.width() > 6) {
         QSet<Flicks> times;
@@ -897,12 +938,25 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e)
 // ============================================================= drag & drop
 void TimelineWidget::dragEnterEvent(QDragEnterEvent* e)
 {
-    if (m_project && !mediaIdsFromMime(e->mimeData()).isEmpty())
+    if (m_project && (!mediaIdsFromMime(e->mimeData()).isEmpty() ||
+                      e->mimeData()->hasFormat(QString::fromLatin1(kEffectMimeType))))
         e->acceptProposedAction();
 }
 
 void TimelineWidget::dragMoveEvent(QDragMoveEvent* e)
 {
+    if (e->mimeData()->hasFormat(QString::fromLatin1(kEffectMimeType))) {
+        // Effects/transitions are dropped onto an existing clip.
+        const Hit h = hitTest(e->position().toPoint());
+        if (h.clipId.isEmpty()) {
+            e->ignore();
+        } else {
+            e->acceptProposedAction();
+            if (!m_selection.contains(h.clipId))
+                selectClips({h.clipId});
+        }
+        return;
+    }
     const Row* r = rowAt(int(e->position().y()));
     if (!m_project || !r || e->position().x() < kHeaderWidth) {
         m_dropTime = -1;
@@ -924,6 +978,17 @@ void TimelineWidget::dragLeaveEvent(QDragLeaveEvent*)
 
 void TimelineWidget::dropEvent(QDropEvent* e)
 {
+    if (e->mimeData()->hasFormat(QString::fromLatin1(kEffectMimeType))) {
+        const Hit h = hitTest(e->position().toPoint());
+        const QString key = QString::fromUtf8(e->mimeData()->data(QString::fromLatin1(kEffectMimeType)));
+        if (!h.clipId.isEmpty() && m_project) {
+            const Clip* c = m_project->timeline()->findClip(h.clipId);
+            const bool nearEnd = c && timeAt(int(e->position().x())) > c->start + c->duration / 2;
+            e->acceptProposedAction();
+            emit effectDropped(h.clipId, key.section(':', 0, 0), key.section(':', 1), nearEnd);
+        }
+        return;
+    }
     const QStringList ids = mediaIdsFromMime(e->mimeData());
     const Row* r = rowFor(m_dropTrack);
     const Flicks at = m_dropTime;

@@ -150,7 +150,7 @@ void ClipInspector::setClip(Project* project, const QString& clipId)
             if (!clip()) {
                 m_clipId.clear();
                 rebuild();
-            } else if (int(clip()->kind) != m_builtKind) {
+            } else if (int(clip()->kind) != m_builtKind || structureSignature(*clip()) != m_builtSignature) {
                 rebuild();
             } else {
                 refresh();
@@ -176,10 +176,10 @@ void ClipInspector::setTime(Flicks t)
 }
 
 PropertyRow* ClipInspector::addRow(QFormLayout* form, const QString& property, double min, double max, double step,
-                                   const QString& suffix)
+                                   const QString& suffix, const QString& label)
 {
     auto* row = new PropertyRow(property, min, max, step, suffix, m_body);
-    form->addRow(prop::displayName(property), row);
+    form->addRow(label.isEmpty() ? prop::displayName(property) : label, row);
     m_rows.push_back(row);
     connect(row, &PropertyRow::edited, this, [this](const QString& p, double v) {
         if (!m_refreshing && m_project)
@@ -263,6 +263,7 @@ void ClipInspector::rebuild()
         return;
     }
     m_builtKind = int(c->kind);
+    m_builtSignature = structureSignature(*c);
     QString name = clipKindName(c->kind);
     if (c->kind == ClipKind::Media)
         if (const MediaItem* m = m_project->findMedia(c->mediaId))
@@ -281,6 +282,12 @@ void ClipInspector::rebuild()
         return;
     }
 
+    if (c->kind == ClipKind::Camera) {
+        buildCameraSection();
+        m_layout->addStretch(1);
+        refresh();
+        return;
+    }
     if (c->kind == ClipKind::Text)
         buildTextSection();
     if (c->kind == ClipKind::Shape)
@@ -306,7 +313,14 @@ void ClipInspector::rebuild()
         for (const QString& p : {prop::CropL, prop::CropR, prop::CropT, prop::CropB})
             addRow(cf, p, 0, 100, 0.5, QStringLiteral(" %"));
         m_layout->addWidget(cg);
+        buildTimeSection();
     }
+    const bool adjustment = c->kind == ClipKind::Adjustment;
+    buildCompositingSection(adjustment);
+    if (!adjustment)
+        buildTransitionsSection();
+    buildMasksSection();
+    buildEffectsSection();
 
     // Parent
     auto* pg = group(tr("Parent"), m_body);
@@ -356,6 +370,15 @@ void ClipInspector::rebuild()
             w->setFocusPolicy(Qt::StrongFocus);
             w->installEventFilter(this);
         }
+        // Drop-downs shrink to the panel instead of widening it (content
+        // wider than the panel would be cut off on the right).
+        if (auto* cb = qobject_cast<QComboBox*>(w)) {
+            cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            cb->setMinimumContentsLength(4);
+            cb->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        }
+        if (auto* sb = qobject_cast<QAbstractSpinBox*>(w))
+            sb->setMinimumWidth(60);
     }
     refresh();
 }

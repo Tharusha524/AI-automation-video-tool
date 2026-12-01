@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-01 (end of Phase 4)_
+_Last updated: 2026-12-02 (end of Phase 5)_
 
 ## Completed
 
@@ -70,15 +70,35 @@ _Last updated: 2026-12-01 (end of Phase 4)_
 | On-canvas handles in the Program monitor: click to select, drag to move, corners to scale, handle to rotate (Shift snaps 15°); respects parents | `MonitorPanel.*`, `MainWindow::onTransformDrag` | integration test + manual |
 | Layer menu: Add Text (T), Shapes, Solid Colour; keyframe markers on timeline clips | `MainWindow`, `TimelineWidget` | manual |
 
+### Phase 5: Visual effects (v0.5.0)
+| Feature | Where | Verified by |
+|---|---|---|
+| Clip speed 10 %–1000 % and reverse (video and audio; audio pitch follows speed); split/trim/overwrite/keyframes correct at any speed and direction | `Timeline.*`, `AudioMixer.cpp` | 7 tests (exact frames at 2× and reversed) |
+| 15 effects: Gaussian blur, directional blur, sharpen, glow, bloom, light rays, vignette, film grain, noise, RGB split, gradient overlay, drop shadow, colour correction (exposure, contrast, brightness, gamma, saturation, temperature, tint, hue), .cube LUT, wave warp. All parameters keyframeable | `src/effects/*` | golden image per effect + behaviour tests |
+| 12 transitions: cross dissolve, dip to black, flash (white), zoom, slide, push, wipe, blur, spin, glitch, light leak, iris; In (from the previous clip or from nothing) and Out | `Transitions.cpp`, `Compositor.cpp` | golden images, start/end checks, compositing test |
+| Blend modes (13) | `Compositor.cpp` | pixel test |
+| Masks: rectangle/ellipse, add/subtract/intersect, feather, invert, opacity; all keyframeable | `Compositor::buildMask` | pixel tests |
+| Track mattes: alpha / luma, normal / inverted (layer above) | `Compositor.cpp` | pixel test |
+| Adjustment layers (effects on everything below, maskable) | `Compositor.cpp` | pixel test |
+| Layer motion blur (shutter-sampled transform) | `Compositor::renderLayer` | test |
+| 2.5D camera: pan, dolly, zoom, depth (Z) on 3D layers, parallax, depth of field | `Layers.cpp` (`evaluateClip`) | test (half size at double depth, parallax, focus blur) |
+| Effects & Transitions panel (categories, search, descriptions, double-click/Apply, drag onto a timeline clip) | `EffectsPanel.*` | manual |
+| Inspector: Time, Compositing, Transitions, Masks, Effects (enable/reorder/remove, colours, LUT file, choices), Camera | `ClipInspectorFx.cpp` | integration test + manual |
+| Timeline: fx badge, transition markers, speed label; Layer → Add Adjustment Layer / Add Camera | `TimelineWidget.cpp`, `MainWindow.cpp` | manual |
+| Project format 4 (speed, reverse, look) | `ProjectStore.cpp` | round-trip tests |
+
 ## In progress
-- None. Phase 4 is complete; waiting for approval to start Phase 5.
+- None. Phase 5 is complete; waiting for approval to start Phase 6.
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
 |---|---|
-| Clip speed change and reverse playback (time remapping) | Phase 5, together with transitions |
-| Clip grouping beyond video+audio links, rubber-band multi-selection | Phase 5 |
-| Masks, blend modes, motion blur, motion paths, particles | Phase 5 (masks, blend modes, motion blur) and Phase 8 (paths, particles), as planned |
+| Clip grouping beyond video+audio links, rubber-band multi-selection | Phase 9 (polish) |
+| Free-form (Bezier) masks; masks drawn directly in the monitor | Phase 8 |
+| Motion paths, particles | Phase 8, as planned |
+| Speed ramps (animated speed); audio time-stretch without pitch change | Later (speed is constant per clip; audio pitch follows speed) |
+| 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
+| GPU-accelerated effects | Phase 9, only if exports with many heavy effects prove too slow |
 | Advanced typography: gradient fill, shadow, glow, 3D look, glitch, text on a path, animatable line spacing | Phase 8, as planned |
 | Confirming that text animation renders identically in preview and **export** | Preview and export share one compositor, so they will match by design. The export check happens when export exists (Phase 7). |
 | Variable-frame-rate sources: decoding is timestamp-based and works; a "conform to constant rate" option is not built yet | Phase 7 |
@@ -118,7 +138,16 @@ _Last updated: 2026-12-01 (end of Phase 4)_
 6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
 7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
 
-## Test results (2026-12-01)
+### Bugs found and fixed during Phase 5
+1. **Crash in parallel effects:** Qt images share pixel data until written (copy-on-write); writing the same image from 8 threads made them all un-share at once. Found by the golden-image test; every parallel write now un-shares first.
+2. Reversed clips showed each frame one frame late. Caught by a frame-exact test.
+3. Masks never became fully opaque (254 instead of 255 from rounding), so layers under masks showed through slightly.
+4. Out-transitions moved in the opposite direction from the one chosen.
+5. Effects ran 2–3× slower than necessary: MSVC's RelWithDebInfo default `/Ob1` blocks inlining. Now `/Ob2`.
+6. New panels (Effects, Animation Curves) were missing or badly placed when an older saved layout (in settings or inside a project) was restored, and showed on the home screen.
+7. Inspector rows were wider than the panel (cut off). Drop-downs now shrink to fit; transition settings use two lines.
+
+## Test results (2026-12-02)
 | Suite | Tests | Result |
 |---|---|---|
 | Time (flicks, timecode, fps) | 6 | ✅ |
@@ -134,9 +163,20 @@ _Last updated: 2026-12-01 (end of Phase 4)_
 | Compositor, mixer, audio ring, playback engine | 11 | ✅ |
 | Easing, keyframes, layer operations, format 3, layer rendering, text, shapes | 15 | ✅ |
 | MainWindow layers + on-canvas handles | 1 | ✅ |
-| **Total** | **97** | **✅ all pass** (≈40 s) |
+| Speed & reverse | 7 | ✅ |
+| Effects & transitions (golden images, behaviour, LUT, speed) | 6 | ✅ |
+| Compositing (blend, masks, adjustment, matte, transitions, motion blur, camera, speed criterion) | 8 | ✅ |
+| MainWindow effects/masks/transitions/camera through the UI | 1 | ✅ |
+| **Total** | **119** | **✅ all pass** (≈60 s) |
+
+Golden images live in `tests/golden/` (26 files). They were reviewed visually as a contact sheet before being committed. To re-create them after an intended change: run the tests with `MF_UPDATE_GOLDEN=1`, review, commit.
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Manual verification on the real app (Phase 5)
+- Effects panel tabbed next to the Media Library; double-clicked Vignette and RGB Split onto a clip → visible in the monitor, "fx" badge on the clip ✅
+- Inspector shows Time, Compositing, Transitions, Masks and the effect stack (On, reorder, remove, keyframeable parameters) ✅
+- Searched "dissolve", dragged Cross Dissolve onto the clip → "set as In transition", marker on the clip, picture fading in at 0.32 s ✅
 
 ### Manual verification on the real app (Phase 4)
 - T → text layer with slide-up animation; played back; dragged it in the monitor ✅
@@ -168,6 +208,8 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | 25 fps playback, small clip | 25/25 frames shown, 0 dropped |
 | 6-layer motion graphics frame at 960×540 (video + image + 2 animated outlined texts + 2 trim-path shapes) | **5–10 ms** (limit 33 ms) |
 | Time for `play()` to return (UI responsiveness) | < 1 ms (was ~300 ms before fix 5) |
+| Gaussian blur (10 px) / glow, 8 threads | 10 / 11 ms at 960×540 · 13 / 28 ms at 1920×1080 |
+| **5 layers + 2 effects at ½ preview** (Phase 5 criterion: responsive) | **18–27 ms per frame** (varies with system load) |
 
 ## License verification status
 See [02-licensing.md](02-licensing.md). New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

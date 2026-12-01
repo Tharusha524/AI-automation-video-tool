@@ -62,6 +62,13 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D24 | **One easing model: cubic Bezier per segment** (the CSS model), plus Hold and Linear | Presets (Ease In/Out/In-Out, Back overshoot, Expo) and custom curves use the same code. Checked against the browser reference value for CSS `ease`. |
 | D25 | **Generated layers (text, shapes, solids) are clips with JSON content**; animatable values live in a property map | New options can be added without changing the project format. Every property gets keyframes, undo and save/load for free. |
 | D26 | **Text is laid out by grapheme cluster, word and line** (Qt/HarfBuzz) | Per-character animation never splits a Sinhala/Tamil letter from its vowel signs. |
+| D27 | **Effects run on the CPU, multi-threaded, for now; no GPU renderer yet** | Measured on this PC (8 threads): blur 10 ms at preview size and 13 ms at 1080p; glow 11 / 28 ms; 5 layers + 2 effects render in 18–27 ms per frame at half resolution (target < 33 ms). Results are pixel-identical on every PC (golden-image tests) and work even if the graphics driver fails. Revisit GPU effects in Phase 9 if exports with many heavy effects are too slow. |
+| D28 | **Blur = 3 box passes (Gaussian approximation) on a reduced copy for large radii** | Cost doesn't grow with the radius; above 10 px the blur works at 1/2 or 1/4 size with no visible difference. Blur is the base of glow, bloom, shadow, sharpen, depth of field and the blur transition. |
+| D29 | **A layer's look (effects, masks, matte, blend, transitions, 3D, motion blur) is stored as JSON on the clip; effect/mask numbers are ordinary properties** (`fx.<uid>.<param>`, `mask.<uid>.<param>`) | Every effect parameter gets keyframes, undo, saving, Inspector rows and the curve editor with no extra code. |
+| D30 | **Plain layers are drawn straight into the frame; only layers that need it are rendered separately** (effects, masks, matte, blend mode, motion blur, depth blur, transitions) | Keeps simple projects as fast as before. |
+| D31 | **Transitions belong to the incoming clip** ("In", from the previous adjacent clip or from nothing) plus an optional "Out" to nothing | No overlapping clips are needed. The outgoing clip continues into its unused source (or holds its last frame). |
+| D32 | **Clip timing: `sourceIn` = source time at the clip's first frame; forward clips count up, reversed clips count down** | One rule makes split, trim, overwrite and keyframes correct for any speed and direction. |
+| D33 | **MSVC builds use full inlining (`/Ob2`) in RelWithDebInfo** | The default `/Ob1` made per-pixel code 2–3× slower. |
 
 ## 3. Source layout
 

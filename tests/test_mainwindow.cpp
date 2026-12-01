@@ -5,6 +5,8 @@
 #include "MainWindow.h"
 #include "MediaImporter.h"
 #include "ClipInspector.h"
+#include "Effects.h"
+#include "LayerOps.h"
 #include "MonitorPanel.h"
 #include "PlaybackEngine.h"
 #include "TimelineWidget.h"
@@ -301,4 +303,57 @@ TEST(MainWindow, LayersAndOnCanvasTransformHandles)
         }
     EXPECT_EQ(texts, 1);
     EXPECT_EQ(solids, 1);
+}
+
+TEST(MainWindow, EffectsMasksTransitionsThroughTheUi)
+{
+    QTemporaryDir dir;
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Fx")), QDir(dir.path()).filePath(QStringLiteral("Fx.mfproj"))));
+    w.addLayer(ClipKind::Solid, SolidStyle().toJson());
+    const QString id = w.timelinePanel()->timeline()->selectedClips().value(0);
+    ASSERT_FALSE(id.isEmpty());
+
+    w.applyEffectTo(id, "fx", "blur", false);
+    w.applyEffectTo(id, "fx", "vignette", false);
+    w.applyEffectTo(id, "tr", "dissolve", false); // In
+    w.applyEffectTo(id, "tr", "slide", true);     // Out
+    const auto look = [&] { return LayerLook::fromJson(w.project()->timeline()->findClip(id)->look); };
+    ASSERT_EQ(look().effects.size(), 2);
+    EXPECT_EQ(look().effects[0].type, QStringLiteral("blur"));
+    EXPECT_EQ(look().in.type, QStringLiteral("dissolve"));
+    EXPECT_EQ(look().out.type, QStringLiteral("slide"));
+    // Defaults were stored so the inspector shows what is rendered.
+    const QString radius = effectPropertyName(look().effects[0].uid, "radius");
+    EXPECT_EQ(w.project()->timeline()->findClip(id)->value(radius, 0), 10.0);
+
+    layer_ops::addMask(*w.project(), id, MaskRef::Shape::Ellipse, QSizeF(400, 300));
+    layer_ops::removeEffect(*w.project(), id, look().effects[0].uid);
+    EXPECT_EQ(look().effects.size(), 1);
+    EXPECT_FALSE(w.project()->timeline()->findClip(id)->props.contains(radius)) << "effect parameters removed too";
+    w.project()->undoStack()->undo(); // effect back, with its parameters
+    EXPECT_EQ(look().effects.size(), 2);
+    EXPECT_TRUE(w.project()->timeline()->findClip(id)->props.contains(radius));
+
+    w.addLayer(ClipKind::Camera, {});
+    w.addLayer(ClipKind::Adjustment, {});
+    ASSERT_TRUE(w.saveProject());
+    const QString file = w.project()->filePath();
+    ASSERT_TRUE(w.closeProject());
+    ASSERT_TRUE(w.openProject(file));
+    const Clip* c = w.project()->timeline()->findClip(id);
+    ASSERT_TRUE(c);
+    const LayerLook back = LayerLook::fromJson(c->look);
+    EXPECT_EQ(back.effects.size(), 2);
+    EXPECT_EQ(back.masks.size(), 1);
+    EXPECT_EQ(back.in.type, QStringLiteral("dissolve"));
+    int cameras = 0, adjustments = 0;
+    for (const Track& t : w.project()->timeline()->tracks())
+        for (const Clip& k : t.clips) {
+            cameras += k.kind == ClipKind::Camera;
+            adjustments += k.kind == ClipKind::Adjustment;
+        }
+    EXPECT_EQ(cameras, 1);
+    EXPECT_EQ(adjustments, 1);
 }

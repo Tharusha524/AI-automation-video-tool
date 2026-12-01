@@ -66,17 +66,26 @@ private:
     void refresh();
     const Clip* clip() const;
     PropertyRow* addRow(QFormLayout* form, const QString& property, double min, double max, double step,
-                        const QString& suffix);
+                        const QString& suffix, const QString& label = {});
     void editContent(const QString& field, const std::function<void(QJsonObject&)>& change, bool merge = true);
     QToolButton* colourButton(const QString& field);
     void buildTextSection();
     void buildShapeSection();
     void buildSolidSection();
     void buildAnimationBox(const QString& field, const QString& title);
+    // Phase 5 sections (ClipInspectorFx.cpp)
+    void buildTimeSection();
+    void buildCompositingSection(bool adjustment);
+    void buildTransitionsSection();
+    void buildMasksSection();
+    void buildEffectsSection();
+    void buildCameraSection();
+    static QString structureSignature(const Clip& c);
 
     QPointer<Project> m_project;
     QString m_clipId;
     int m_builtKind = -1;
+    QString m_builtSignature; // rebuild when effects/masks/3D change
     Flicks m_time = 0;
     QVBoxLayout* m_layout = nullptr;
     QScrollArea* m_scroll = nullptr;

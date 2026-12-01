@@ -10,6 +10,9 @@
 #include "MediaProbe.h"
 #include "MediaRelinker.h"
 #include "ClipInspector.h"
+#include "Effects.h"
+#include "EffectsPanel.h"
+#include "LayerOps.h"
 #include "KeyframeEditor.h"
 #include "Layers.h"
 #include "MonitorPanel.h"
@@ -148,6 +151,15 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     FrameView* view = m_monitor->view();
     connect(view, &FrameView::layerPicked, this, &MainWindow::onLayerPicked);
     connect(view, &FrameView::transformDrag, this, &MainWindow::onTransformDrag);
+    connect(m_effectsPanel, &EffectsPanel::applyRequested, this, [this](const QString& kind, const QString& id) {
+        const QStringList sel = m_timelinePanel->timeline()->selectedClips();
+        for (const QString& clipId : sel)
+            applyEffectTo(clipId, kind, id, false);
+    });
+    connect(tl, &TimelineWidget::effectDropped, this,
+            [this](const QString& clipId, const QString& kind, const QString& id, bool nearEnd) {
+                applyEffectTo(clipId, kind, id, nearEnd);
+            });
     connect(m_monitor, &MonitorPanel::previewScaleChanged, m_engine, &PlaybackEngine::setPreviewScale);
     connect(m_monitor, &MonitorPanel::useProxiesChanged, this, [this] { m_contextTimer.start(); });
     connect(m_proxies, &ProxyManager::progress, this, [this](const QString& id, double f) {
@@ -270,6 +282,8 @@ void MainWindow::createActions()
         addLayer(ClipKind::Shape, s.toJson());
     });
     m_actAddSolid = make(tr("Add Solid Colour"), QKeySequence(), [this] { addLayer(ClipKind::Solid, SolidStyle().toJson()); });
+    m_actAddAdjustment = make(tr("Add Adjustment Layer"), QKeySequence(), [this] { addLayer(ClipKind::Adjustment, {}); });
+    m_actAddCamera = make(tr("Add Camera"), QKeySequence(), [this] { addLayer(ClipKind::Camera, {}); });
 }
 
 void MainWindow::createDocks()
@@ -279,6 +293,14 @@ void MainWindow::createDocks()
     m_libraryDock->setObjectName(QStringLiteral("dock.mediaLibrary"));
     m_libraryDock->setWidget(m_library);
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
+
+    m_effectsPanel = new EffectsPanel(this);
+    m_effectsDock = new QDockWidget(tr("Effects"), this);
+    m_effectsDock->setObjectName(QStringLiteral("dock.effects"));
+    m_effectsDock->setWidget(m_effectsPanel);
+    addDockWidget(Qt::LeftDockWidgetArea, m_effectsDock);
+    tabifyDockWidget(m_libraryDock, m_effectsDock);
+    m_libraryDock->raise();
 
     m_inspector = new InspectorPanel(this);
     m_clipInspector = new ClipInspector(this);
@@ -393,12 +415,16 @@ void MainWindow::createMenus()
     shapes->addAction(m_actAddStar);
     shapes->addAction(m_actAddPolygon);
     layerMenu->addAction(m_actAddSolid);
+    layerMenu->addSeparator();
+    layerMenu->addAction(m_actAddAdjustment);
+    layerMenu->addAction(m_actAddCamera);
 
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
     m_windowMenu->addAction(m_libraryDock->toggleViewAction());
     m_windowMenu->addAction(m_inspectorDock->toggleViewAction());
     m_windowMenu->addAction(m_timelineDock->toggleViewAction());
     m_windowMenu->addAction(m_animDock->toggleViewAction());
+    m_windowMenu->addAction(m_effectsDock->toggleViewAction());
     m_windowMenu->addSeparator();
     m_workspaceMenu = m_windowMenu->addMenu(tr("&Workspaces"));
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildWorkspaceMenu);
@@ -476,6 +502,35 @@ void MainWindow::addLayer(ClipKind kind, const QJsonObject& content)
                                  .arg(clipKindName(kind)), 6000);
 }
 
+void MainWindow::applyEffectTo(const QString& clipId, const QString& kind, const QString& id, bool nearEnd)
+{
+    if (!m_project)
+        return;
+    QString trackId;
+    const Clip* c = m_project->timeline()->findClip(clipId, &trackId);
+    if (!c || m_project->timeline()->track(trackId)->type != TrackType::Video) {
+        statusBar()->showMessage(tr("Effects and transitions apply to video-track clips."), 4000);
+        return;
+    }
+    if (kind == QLatin1String("fx")) {
+        if (c->kind == ClipKind::Camera)
+            return;
+        layer_ops::addEffect(*m_project, clipId, id);
+        if (const EffectDef* d = findEffect(id))
+            statusBar()->showMessage(tr("%1 added. Adjust it in the Inspector.").arg(d->name), 5000);
+    } else {
+        TransitionRef t;
+        t.type = id;
+        t.duration = std::min<Flicks>(kFlicksPerSecond * 3 / 4, c->duration / 2);
+        t.direction = 1;
+        layer_ops::setTransition(*m_project, clipId, !nearEnd, t);
+        if (const TransitionDef* d = findTransition(id))
+            statusBar()->showMessage(tr("%1 set as %2 transition.").arg(d->name, nearEnd ? tr("Out") : tr("In")), 5000);
+    }
+    m_timelinePanel->timeline()->selectClips({clipId});
+    m_inspectorStack->setCurrentWidget(m_clipInspector);
+}
+
 void MainWindow::onTimelineSelectionChanged()
 {
     const QStringList sel = m_timelinePanel->timeline()->selectedClips();
@@ -483,6 +538,7 @@ void MainWindow::onTimelineSelectionChanged()
     m_clipInspector->setClip(m_project.get(), id);
     m_clipInspector->setTime(m_engine->position());
     m_keyframes->setClip(m_project.get(), id);
+    m_effectsPanel->setApplyEnabled(!sel.isEmpty());
     if (!id.isEmpty())
         m_inspectorStack->setCurrentWidget(m_clipInspector);
     updateGizmo();
@@ -675,8 +731,10 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
         connect(p, &Project::mediaChanged, &m_contextTimer, qOverload<>(&QTimer::start));
         connect(p, &Project::settingsChanged, &m_contextTimer, qOverload<>(&QTimer::start));
         showWorkspace();
-        if (!p->workspaceState().isEmpty())
+        if (!p->workspaceState().isEmpty()) {
             restoreState(p->workspaceState());
+            ensureDocks();
+        }
     } else {
         showHome();
     }
@@ -1079,7 +1137,10 @@ void MainWindow::rebuildWorkspaceMenu()
     m_workspaceMenu->clear();
     const QStringList names = m_settings.workspaceNames();
     for (const QString& name : names) {
-        m_workspaceMenu->addAction(name, this, [this, name] { restoreState(m_settings.workspace(name)); })
+        m_workspaceMenu->addAction(name, this, [this, name] {
+            restoreState(m_settings.workspace(name));
+            ensureDocks();
+        })
             ->setEnabled(m_workspaceVisible);
     }
     if (!names.isEmpty())
@@ -1121,9 +1182,8 @@ void MainWindow::showHome()
     if (m_workspaceVisible)
         m_workspaceLayout = saveState();
     m_workspaceVisible = false;
-    m_libraryDock->hide();
-    m_inspectorDock->hide();
-    m_timelineDock->hide();
+    for (QDockWidget* d : {m_libraryDock, m_inspectorDock, m_timelineDock, m_animDock, m_effectsDock})
+        d->hide();
     m_central->setCurrentWidget(m_home);
     m_home->refresh();
 }
@@ -1140,12 +1200,28 @@ void MainWindow::showWorkspace()
             m_libraryDock->show();
             m_inspectorDock->show();
         }
+        ensureDocks();
         // Layouts saved before the timeline existed (Phase 2) lack its dock.
         if (m_timelineDock->isHidden() || dockWidgetArea(m_timelineDock) == Qt::NoDockWidgetArea) {
             addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
             m_timelineDock->show();
             resizeDocks({m_timelineDock}, {std::max(height(), 700) * 38 / 100}, Qt::Vertical);
         }
+    }
+}
+
+void MainWindow::ensureDocks()
+{
+    // Panels added in later versions are missing from older saved layouts
+    // (in settings or inside project files): place them sensibly.
+    if (!tabifiedDockWidgets(m_libraryDock).contains(m_effectsDock)) {
+        tabifyDockWidget(m_libraryDock, m_effectsDock); // share space with the Media Library
+        m_effectsDock->show();
+        m_libraryDock->raise();
+    }
+    if (m_animDock->isHidden() || dockWidgetArea(m_animDock) == Qt::NoDockWidgetArea) {
+        splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
+        m_animDock->show();
     }
 }
 
@@ -1161,6 +1237,10 @@ void MainWindow::applyDefaultLayout()
     m_timelineDock->show();
     addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
+    m_effectsDock->setFloating(false);
+    m_effectsDock->show();
+    tabifyDockWidget(m_libraryDock, m_effectsDock);
+    m_libraryDock->raise();
     addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
     const int w = std::max(width(), 1024);
     const int h = std::max(height(), 700);
@@ -1193,7 +1273,8 @@ void MainWindow::updateActions()
     m_actFindMissing->setEnabled(has);
     for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
                        m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit, m_actAddText, m_actAddRect,
-                       m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid})
+                       m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid, m_actAddAdjustment,
+                       m_actAddCamera})
         a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
