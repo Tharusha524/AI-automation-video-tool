@@ -117,7 +117,7 @@ const char* kSchemaSql[] = {
     " muted INTEGER, hidden INTEGER, locked INTEGER)",
     "CREATE TABLE clips(id TEXT PRIMARY KEY, track_id TEXT NOT NULL, media_id TEXT, start INTEGER NOT NULL,"
     " duration INTEGER NOT NULL, source_in INTEGER NOT NULL, link_id TEXT, enabled INTEGER,"
-    " kind INTEGER, content TEXT, props TEXT, parent_id TEXT)",
+    " kind INTEGER, content TEXT, props TEXT, parent_id TEXT, speed REAL, reversed INTEGER, look TEXT)",
 };
 
 } // namespace
@@ -247,8 +247,8 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                     return false;
                 }
                 q.prepare(QStringLiteral("INSERT INTO clips(id, track_id, media_id, start, duration, source_in,"
-                                         " link_id, enabled, kind, content, props, parent_id)"
-                                         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"));
+                                         " link_id, enabled, kind, content, props, parent_id, speed, reversed, look)"
+                                         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
                 for (const Clip& c : t.clips) {
                     q.addBindValue(c.id);
                     q.addBindValue(t.id);
@@ -264,6 +264,10 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                                                      : QString::fromUtf8(QJsonDocument(propertiesToJson(c.props))
                                                                              .toJson(QJsonDocument::Compact)));
                     q.addBindValue(c.parentId);
+                    q.addBindValue(c.speed);
+                    q.addBindValue(c.reversed ? 1 : 0);
+                    q.addBindValue(c.look.isEmpty() ? QString()
+                                                    : QString::fromUtf8(QJsonDocument(c.look).toJson(QJsonDocument::Compact)));
                     if (!q.exec()) {
                         if (error)
                             *error = q.lastError().text();
@@ -464,8 +468,9 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 index.insert(t.id, int(tracks.size()));
                 tracks.push_back(t);
             }
-            const QString extra = header.schemaVersion >= 3 ? QStringLiteral(", kind, content, props, parent_id")
-                                                            : QStringLiteral(", 0, '', '', ''");
+            const QString extra = header.schemaVersion >= 4   ? QStringLiteral(", kind, content, props, parent_id, speed, reversed, look")
+                                  : header.schemaVersion >= 3 ? QStringLiteral(", kind, content, props, parent_id, 1.0, 0, ''")
+                                                              : QStringLiteral(", 0, '', '', '', 1.0, 0, ''");
             if (!q.exec(QStringLiteral("SELECT id, track_id, media_id, start, duration, source_in, link_id, enabled")
                         + extra + QStringLiteral(" FROM clips ORDER BY start"))) {
                 r.error = q.lastError().text();
@@ -488,6 +493,9 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 c.content = QJsonDocument::fromJson(q.value(9).toString().toUtf8()).object();
                 c.props = propertiesFromJson(QJsonDocument::fromJson(q.value(10).toString().toUtf8()).object());
                 c.parentId = q.value(11).toString();
+                c.speed = std::clamp(q.value(12).toDouble(), 0.1, 10.0);
+                c.reversed = q.value(13).toInt() != 0;
+                c.look = QJsonDocument::fromJson(q.value(14).toString().toUtf8()).object();
                 const bool mediaOk = c.kind != ClipKind::Media || mediaIds.contains(c.mediaId);
                 if (!index.contains(trackId) || !mediaOk || c.duration <= 0) {
                     ++r.droppedClips; // damaged reference: skip rather than fail

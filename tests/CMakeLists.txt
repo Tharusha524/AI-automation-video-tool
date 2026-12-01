@@ -21,11 +21,14 @@ add_executable(mf_tests
     test_decoders.cpp
     test_playback.cpp
     test_animation.cpp
+    test_speed.cpp
+    test_effects.cpp
 )
-target_link_libraries(mf_tests PRIVATE mf_ui Qt6::Test GTest::gtest)
+target_link_libraries(mf_tests PRIVATE mf_ui mf_effects Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE
     MF_TEST_FFMPEG_EXE="${MF_FFMPEG_EXE}"
-    MF_TEST_MEDIA_DIR="${CMAKE_BINARY_DIR}/test-media")
+    MF_TEST_MEDIA_DIR="${CMAKE_BINARY_DIR}/test-media"
+    MF_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 # Tests reuse the Qt runtime deployed next to MotionForge.exe.
 add_dependencies(mf_tests MotionForge)
 

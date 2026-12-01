@@ -29,11 +29,33 @@ struct Clip {
     QJsonObject content; // TextStyle / ShapeStyle / SolidStyle as JSON
     PropertyMap props;   // animatable properties (transform, opacity, ...)
     QString parentId;    // transform parent (another video clip), or empty
+    double speed = 1.0;  // playback rate (0.1 .. 10); 2 = twice as fast
+    bool reversed = false;
+    QJsonObject look;    // blend mode, effects, masks, matte, transitions, 3D, motion blur
 
     Flicks end() const { return start + duration; }
     bool contains(Flicks t) const { return t >= start && t < end(); }
-    // Converts timeline time to this clip's source time (keyframe time base).
-    Flicks sourceTime(Flicks t) const { return t - start + sourceIn; }
+    // Source time shown at timeline time t. sourceIn is the source time at
+    // the clip's first frame; forward clips count up from it, reversed clips
+    // count down. Keyframes use the same time base, so they stay attached to
+    // the content when the clip is moved, trimmed or split.
+    Flicks sourceTime(Flicks t) const
+    {
+        const Flicks d = Flicks(double(t - start) * speed);
+        return reversed ? sourceIn - d : sourceIn + d;
+    }
+    // Source time of the media frame to show at t. A reversed clip covers
+    // the source range that *ends* at sourceIn, so it shows the frame just
+    // before the mapped time (otherwise it would be one frame late).
+    Flicks mediaTime(Flicks t) const { return reversed ? sourceTime(t) - 1 : sourceTime(t); }
+    // Amount of source material covered by the clip.
+    Flicks sourceSpan() const { return Flicks(double(duration) * speed); }
+    // Inverse of sourceTime(): timeline time at which source time st is shown.
+    Flicks timelineTime(Flicks st) const
+    {
+        const double d = double(reversed ? sourceIn - st : st - sourceIn) / (speed > 0 ? speed : 1.0);
+        return start + Flicks(d);
+    }
     double value(const QString& name, Flicks t) const { return propertyValue(props, name, sourceTime(t)); }
     friend bool operator==(const Clip&, const Clip&) = default;
 };
@@ -117,6 +139,12 @@ QStringList split(ClipLists& lists, const QStringList& clipIds, Flicks at);
 // Moves clips by `delta` (clamped so nothing starts before 0) and optionally
 // to other tracks (trackMap: old trackId -> new trackId). Overwrites targets.
 void move(ClipLists& lists, const QStringList& clipIds, Flicks delta, const QHash<QString, QString>& trackMap = {});
+
+// Changes a clip's speed keeping its start and content (the duration
+// changes); limited by the next clip (content beyond it is trimmed).
+void setSpeed(QVector<Clip>& clips, const QString& clipId, double speed, Flicks frame);
+// Reverses a clip in place (same timeline range, content played backwards).
+void setReversed(QVector<Clip>& clips, const QString& clipId, bool reversed);
 
 // Trims one edge of a clip. `mediaDuration` 0 = unlimited (images).
 // The edge is clamped by the media bounds, a minimum length and (unless

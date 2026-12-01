@@ -120,7 +120,7 @@ QImage Compositor::render(const RenderContext& ctx, Flicks t, QSize outSize)
             if (m.type == MediaType::Video) {
                 const bool proxy = ctx.useProxies && !m.proxyPath.isEmpty();
                 if (VideoDecoder* d = decoderFor(proxy ? m.proxyPath : m.path))
-                    img = d->frameAt(c.sourceTime(t), want);
+                    img = d->frameAt(c.mediaTime(t), want);
             } else if (m.type == MediaType::Image || m.type == MediaType::Vector) {
                 img = still(m, want);
             }
@@ -131,7 +131,7 @@ QImage Compositor::render(const RenderContext& ctx, Flicks t, QSize outSize)
         case ClipKind::Text: {
             const TextStyle style = TextStyle::fromJson(c.content);
             const double localSec = time::toSeconds(c.sourceTime(t));
-            const double clipSec = time::toSeconds(c.sourceIn + c.duration);
+            const double clipSec = time::toSeconds(c.sourceTime(c.end()));
             drawText(p, style, c.value(prop::Tracking, t), localSec, clipSec);
             break;
         }

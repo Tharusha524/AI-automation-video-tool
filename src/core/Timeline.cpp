@@ -181,9 +181,8 @@ void overwrite(QVector<Clip>& clips, const Clip& clip)
         // Right remainder (new id if the clip was split in two)
         if (c.end() > e) {
             Clip right = c;
-            const Flicks cut = e - c.start;
             right.start = e;
-            right.sourceIn = c.sourceIn + cut;
+            right.sourceIn = c.sourceTime(e);
             right.duration = c.end() - e;
             if (c.start < s) {
                 right.id = Timeline::newId();
@@ -238,7 +237,7 @@ QStringList split(ClipLists& lists, const QStringList& clipIds, Flicks at)
             Clip right = c;
             right.id = Timeline::newId();
             right.start = at;
-            right.sourceIn = c.sourceIn + (at - c.start);
+            right.sourceIn = c.sourceTime(at);
             right.duration = c.end() - at;
             if (!c.linkId.isEmpty()) {
                 if (!newLinks.contains(c.linkId))
@@ -293,23 +292,32 @@ Flicks trim(QVector<Clip>& clips, const QString& clipId, Edge edge, Flicks t, Fl
     Clip& c = clips[idx];
     minDuration = std::max<Flicks>(1, minDuration);
 
+    const double speed = c.speed > 0 ? c.speed : 1.0;
     if (edge == Edge::Start) {
-        Flicks lo = c.start - c.sourceIn;                        // can't reveal before media start
-        if (mediaDuration <= 0)
-            lo = std::numeric_limits<Flicks>::min() / 4;         // images: unlimited
+        // Moving the start left reveals earlier source (later when reversed);
+        // it can't go past the media's first (last) frame.
+        Flicks lo = std::numeric_limits<Flicks>::min() / 4; // images: unlimited
+        if (mediaDuration > 0) {
+            const Flicks room = c.reversed ? mediaDuration - c.sourceIn : c.sourceIn;
+            lo = c.start - Flicks(double(std::max<Flicks>(0, room)) / speed);
+        }
         lo = std::max<Flicks>(lo, 0);
         if (idx > 0)
             lo = std::max(lo, clips[idx - 1].end());
         const Flicks hi = c.end() - minDuration;
         t = std::clamp(t, lo, hi);
         const Flicks d = t - c.start;
+        c.sourceIn = c.sourceTime(t);
         c.start += d;
-        c.sourceIn += d;
         c.duration -= d;
         return t;
     }
 
-    Flicks hi = mediaDuration > 0 ? c.start + (mediaDuration - c.sourceIn) : std::numeric_limits<Flicks>::max() / 4;
+    Flicks hi = std::numeric_limits<Flicks>::max() / 4;
+    if (mediaDuration > 0) {
+        const Flicks room = c.reversed ? c.sourceIn : mediaDuration - c.sourceIn;
+        hi = c.start + Flicks(double(std::max<Flicks>(0, room)) / speed);
+    }
     if (!ripple && idx + 1 < clips.size())
         hi = std::min(hi, clips[idx + 1].start);
     const Flicks lo = c.start + minDuration;
@@ -320,6 +328,37 @@ Flicks trim(QVector<Clip>& clips, const QString& clipId, Edge edge, Flicks t, Fl
         for (int i = idx + 1; i < clips.size(); ++i)
             clips[i].start += change;
     return t;
+}
+
+void setSpeed(QVector<Clip>& clips, const QString& clipId, double speed, Flicks frame)
+{
+    speed = std::clamp(speed, 0.1, 10.0);
+    for (int i = 0; i < clips.size(); ++i) {
+        Clip& c = clips[i];
+        if (c.id != clipId)
+            continue;
+        const Flicks span = c.sourceSpan();
+        Flicks dur = Flicks(double(span) / speed);
+        if (frame > 0)
+            dur = std::max(frame, Flicks(std::llround(double(dur) / double(frame))) * frame);
+        if (i + 1 < clips.size())
+            dur = std::min(dur, clips[i + 1].start - c.start); // never overwrite the next clip
+        c.speed = speed;
+        c.duration = std::max<Flicks>(1, dur);
+        return;
+    }
+}
+
+void setReversed(QVector<Clip>& clips, const QString& clipId, bool reversed)
+{
+    for (Clip& c : clips) {
+        if (c.id != clipId || c.reversed == reversed)
+            continue;
+        // Keep the same source range: the first frame becomes the other end.
+        const Flicks span = c.sourceSpan();
+        c.sourceIn = reversed ? c.sourceIn + span : c.sourceIn - span;
+        c.reversed = reversed;
+    }
 }
 
 Flicks snap(Flicks t, const QVector<Flicks>& points, Flicks tolerance, bool* snapped)

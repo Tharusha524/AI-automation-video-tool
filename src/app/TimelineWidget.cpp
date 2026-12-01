@@ -350,8 +350,8 @@ void TimelineWidget::paintEvent(QPaintEvent*)
             Clip g = *c;
             if (m_drag == Drag::TrimStart) {
                 const Flicks d = m_dragOffset - g.start;
+                g.sourceIn = g.sourceTime(m_dragOffset);
                 g.start += d;
-                g.sourceIn += d;
                 g.duration -= d;
             } else {
                 g.duration = m_dragOffset - g.start;
@@ -522,10 +522,10 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                 const int x1 = std::min(r.right(), width());
                 const double peaksPerFlick = double(WaveformData::kPeaksPerSecond) / double(S);
                 for (int x = x0; x <= x1; ++x) {
-                    const Flicks t0 = timeAt(x) - (c.start + offset) + c.sourceIn;
-                    const Flicks t1 = timeAt(x + 1) - (c.start + offset) + c.sourceIn;
-                    int i0 = int(double(t0) * peaksPerFlick);
-                    int i1 = std::max(i0 + 1, int(double(t1) * peaksPerFlick));
+                    const Flicks ta = c.sourceTime(timeAt(x) - offset);
+                    const Flicks tb = c.sourceTime(timeAt(x + 1) - offset);
+                    int i0 = int(double(std::min(ta, tb)) * peaksPerFlick);
+                    int i1 = std::max(i0 + 1, int(double(std::max(ta, tb)) * peaksPerFlick));
                     i0 = std::clamp(i0, 0, w->count());
                     i1 = std::clamp(i1, 0, w->count());
                     float lo = 0, hi = 0;
@@ -573,7 +573,7 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
         p.setPen(Qt::NoPen);
         p.setBrush(selected ? QColor(0xff, 0xd5, 0x4f) : QColor(0xff, 0xa7, 0x26, 200));
         for (Flicks kt : times) {
-            const int x = xFor(c.start + offset + (kt - c.sourceIn));
+            const int x = xFor(c.timelineTime(kt) + offset);
             if (x < r.left() || x > r.right())
                 continue;
             const int y = r.bottom() - 5;

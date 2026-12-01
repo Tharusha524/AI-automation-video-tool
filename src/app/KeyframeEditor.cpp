@@ -74,8 +74,8 @@ void CurveView::computeRange()
     if (!c)
         return;
     // Time: the clip's source range.
-    m_t0 = c->sourceIn;
-    m_t1 = c->sourceIn + std::max<Flicks>(1, c->duration);
+    m_t0 = std::min(c->sourceTime(c->start), c->sourceTime(c->end()));
+    m_t1 = std::max(m_t0 + 1, std::max(c->sourceTime(c->start), c->sourceTime(c->end())));
     if (m_rangeFrozen)
         return; // keep the value scale stable while dragging
     // Value: min/max of the sampled curve with 10 % padding.
@@ -254,7 +254,7 @@ void CurveView::mousePressEvent(QMouseEvent* e)
     // Empty area: move the playhead there.
     selectKey(-1);
     m_drag = Drag::Playhead;
-    emit seekRequested(c->start + (timeAt(e->position().x()) - c->sourceIn));
+    emit seekRequested(c->timelineTime(timeAt(e->position().x())));
 }
 
 void CurveView::mouseMoveEvent(QMouseEvent* e)
@@ -264,7 +264,7 @@ void CurveView::mouseMoveEvent(QMouseEvent* e)
     if (!c || m_drag == Drag::None)
         return;
     if (m_drag == Drag::Playhead) {
-        emit seekRequested(c->start + (timeAt(e->position().x()) - c->sourceIn));
+        emit seekRequested(c->timelineTime(timeAt(e->position().x())));
         return;
     }
     if (!pr || m_selected < 0 || m_selected >= pr->keys.size())

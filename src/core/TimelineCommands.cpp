@@ -403,6 +403,58 @@ bool moveKey(Project& project, const QString& clipId, const QString& name, int k
         QStringLiteral("Move Keyframe"), merge ? QStringLiteral("key/") + clipId + name + QString::number(keyIndex) : QString());
 }
 
+bool setSpeed(Project& project, const QString& clipId, double speed)
+{
+    const Timeline& tl = *project.timeline();
+    const QStringList group = editable(tl, tl.withLinked({clipId}));
+    if (group.isEmpty())
+        return false;
+    const Flicks frame = time::frameDuration(project.settings().frameRate);
+    const edit::ClipLists before = capture(tl);
+    edit::ClipLists after = before;
+    for (auto it = after.begin(); it != after.end(); ++it)
+        for (const QString& id : group)
+            edit::setSpeed(it.value(), id, speed, frame);
+    // Linked clips must end together: use the shortest result.
+    Flicks shortest = std::numeric_limits<Flicks>::max();
+    for (const auto& list : std::as_const(after))
+        for (const Clip& c : list)
+            if (group.contains(c.id))
+                shortest = std::min(shortest, c.duration);
+    for (auto& list : after)
+        for (Clip& c : list)
+            if (group.contains(c.id))
+                c.duration = shortest;
+    return pushIfChanged(project, QStringLiteral("Change Speed"), before, after);
+}
+
+bool setReversed(Project& project, const QString& clipId, bool reversed)
+{
+    const Timeline& tl = *project.timeline();
+    const QStringList group = editable(tl, tl.withLinked({clipId}));
+    if (group.isEmpty())
+        return false;
+    const edit::ClipLists before = capture(tl);
+    edit::ClipLists after = before;
+    for (auto it = after.begin(); it != after.end(); ++it)
+        for (const QString& id : group)
+            edit::setReversed(it.value(), id, reversed);
+    return pushIfChanged(project, reversed ? QStringLiteral("Reverse") : QStringLiteral("Play Forward"), before, after);
+}
+
+bool updateLook(Project& project, const QString& clipId, const std::function<void(QJsonObject&)>& change,
+                const QString& text, const QString& mergeKey)
+{
+    return updateClip(
+        project, clipId,
+        [&](Clip& c) {
+            QJsonObject o = c.look;
+            change(o);
+            c.look = o;
+        },
+        text, mergeKey);
+}
+
 bool setParent(Project& project, const QString& clipId, const QString& parentId)
 {
     const Timeline& tl = *project.timeline();

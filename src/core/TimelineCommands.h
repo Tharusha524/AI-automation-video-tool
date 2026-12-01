@@ -110,6 +110,14 @@ bool setKeyEasing(Project& project, const QString& clipId, const QString& name, 
 bool moveKey(Project& project, const QString& clipId, const QString& name, int keyIndex, Flicks newSourceTime,
              double newValue, bool merge = true);
 
+// Speed (percent stays content-preserving: the duration changes) and
+// reverse; both apply to the linked video+audio pair.
+bool setSpeed(Project& project, const QString& clipId, double speed);
+bool setReversed(Project& project, const QString& clipId, bool reversed);
+// Edits the clip's look (effects, masks, blend, transitions...) as JSON.
+bool updateLook(Project& project, const QString& clipId, const std::function<void(QJsonObject&)>& change,
+                const QString& text, const QString& mergeKey = {});
+
 // Parenting: the child's transform is applied inside the parent's. Refuses
 // cycles and non-video clips.
 bool setParent(Project& project, const QString& clipId, const QString& parentId);
