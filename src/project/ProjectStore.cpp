@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -111,6 +112,10 @@ const char* kSchemaSql[] = {
     " container TEXT, video_codec TEXT, audio_codec TEXT, pixel_format TEXT,"
     " sample_rate INTEGER, channels INTEGER, bit_rate INTEGER, has_video INTEGER, has_audio INTEGER)",
     "CREATE TABLE workspace(key TEXT PRIMARY KEY, value BLOB)",
+    "CREATE TABLE tracks(id TEXT PRIMARY KEY, sort_index INTEGER NOT NULL, type INTEGER NOT NULL, name TEXT,"
+    " muted INTEGER, hidden INTEGER, locked INTEGER)",
+    "CREATE TABLE clips(id TEXT PRIMARY KEY, track_id TEXT NOT NULL, media_id TEXT NOT NULL, start INTEGER NOT NULL,"
+    " duration INTEGER NOT NULL, source_in INTEGER NOT NULL, link_id TEXT, enabled INTEGER)",
 };
 
 } // namespace
@@ -223,6 +228,41 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                 }
             }
 
+            int trackIndex = 0;
+            for (const Track& t : project.timeline()->tracks()) {
+                q.prepare(QStringLiteral("INSERT INTO tracks(id, sort_index, type, name, muted, hidden, locked)"
+                                         " VALUES(?,?,?,?,?,?,?)"));
+                q.addBindValue(t.id);
+                q.addBindValue(trackIndex++);
+                q.addBindValue(int(t.type));
+                q.addBindValue(t.name);
+                q.addBindValue(t.muted ? 1 : 0);
+                q.addBindValue(t.hidden ? 1 : 0);
+                q.addBindValue(t.locked ? 1 : 0);
+                if (!q.exec()) {
+                    if (error)
+                        *error = q.lastError().text();
+                    return false;
+                }
+                q.prepare(QStringLiteral("INSERT INTO clips(id, track_id, media_id, start, duration, source_in,"
+                                         " link_id, enabled) VALUES(?,?,?,?,?,?,?,?)"));
+                for (const Clip& c : t.clips) {
+                    q.addBindValue(c.id);
+                    q.addBindValue(t.id);
+                    q.addBindValue(c.mediaId);
+                    q.addBindValue(qint64(c.start));
+                    q.addBindValue(qint64(c.duration));
+                    q.addBindValue(qint64(c.sourceIn));
+                    q.addBindValue(c.linkId);
+                    q.addBindValue(c.enabled ? 1 : 0);
+                    if (!q.exec()) {
+                        if (error)
+                            *error = q.lastError().text();
+                        return false;
+                    }
+                }
+            }
+
             q.prepare(QStringLiteral("INSERT INTO workspace(key, value) VALUES('layout', ?)"));
             q.addBindValue(project.workspaceState());
             if (!q.exec()) {
@@ -305,7 +345,7 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                       .arg(header.schemaVersion);
         return r;
     }
-    // Future: run migrations here for header.schemaVersion < kSchemaVersion.
+    // Older formats are read field-by-field below (missing tables -> defaults).
 
     r.originPath = header.originPath;
     // Relative media paths are resolved against the project file's current
@@ -396,6 +436,54 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
         if (q.exec(QStringLiteral("SELECT value FROM workspace WHERE key='layout'")) && q.next())
             workspace = q.value(0).toByteArray();
 
+        // Timeline (format 2+). Format-1 projects get the default empty tracks.
+        QVector<Track> tracks;
+        if (header.schemaVersion >= 2) {
+            if (!q.exec(QStringLiteral("SELECT id, type, name, muted, hidden, locked FROM tracks ORDER BY sort_index"))) {
+                r.error = q.lastError().text();
+                return r;
+            }
+            QHash<QString, int> index;
+            while (q.next()) {
+                Track t;
+                t.id = q.value(0).toString();
+                t.type = q.value(1).toInt() == 1 ? TrackType::Audio : TrackType::Video;
+                t.name = q.value(2).toString();
+                t.muted = q.value(3).toInt() != 0;
+                t.hidden = q.value(4).toInt() != 0;
+                t.locked = q.value(5).toInt() != 0;
+                index.insert(t.id, int(tracks.size()));
+                tracks.push_back(t);
+            }
+            if (!q.exec(QStringLiteral("SELECT id, track_id, media_id, start, duration, source_in, link_id, enabled"
+                                       " FROM clips ORDER BY start"))) {
+                r.error = q.lastError().text();
+                return r;
+            }
+            QSet<QString> mediaIds;
+            for (const MediaItem& m : media)
+                mediaIds.insert(m.id);
+            while (q.next()) {
+                Clip c;
+                c.id = q.value(0).toString();
+                const QString trackId = q.value(1).toString();
+                c.mediaId = q.value(2).toString();
+                c.start = q.value(3).toLongLong();
+                c.duration = q.value(4).toLongLong();
+                c.sourceIn = q.value(5).toLongLong();
+                c.linkId = q.value(6).toString();
+                c.enabled = q.value(7).toInt() != 0;
+                if (!index.contains(trackId) || !mediaIds.contains(c.mediaId) || c.duration <= 0) {
+                    ++r.droppedClips; // damaged reference: skip rather than fail
+                    continue;
+                }
+                tracks[index.value(trackId)].clips.push_back(c);
+            }
+        }
+        if (tracks.isEmpty())
+            tracks = Timeline::defaultTracks();
+        r.upgradedFromSchema = header.schemaVersion < kSchemaVersion ? header.schemaVersion : 0;
+
         project.setId(header.projectId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : header.projectId);
         project.setSettings(s);
         if (created.isValid())
@@ -403,6 +491,7 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
         for (const MediaItem& m : media)
             project.insertMedia(project.mediaCount(), m);
         project.setWorkspaceState(workspace);
+        project.timeline()->setTracks(tracks);
     }
 
     project.setFilePath(absPath);

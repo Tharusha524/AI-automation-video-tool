@@ -76,13 +76,24 @@ Qt::ItemFlags MediaListModel::flags(const QModelIndex& index) const
 {
     Qt::ItemFlags f = Qt::ItemIsDropEnabled;
     if (index.isValid())
-        f |= Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+        f |= Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
     return f;
 }
 
 QStringList MediaListModel::mimeTypes() const
 {
     return {QStringLiteral("text/uri-list")};
+}
+
+QMimeData* MediaListModel::mimeData(const QModelIndexList& indexes) const
+{
+    QStringList ids;
+    for (const QModelIndex& i : indexes)
+        if (i.isValid())
+            ids << i.data(IdRole).toString();
+    auto* md = new QMimeData;
+    md->setData(QString::fromLatin1(kMediaMimeType), ids.join(QLatin1Char('\n')).toUtf8());
+    return md;
 }
 
 Qt::DropActions MediaListModel::supportedDropActions() const

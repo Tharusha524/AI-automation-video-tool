@@ -13,7 +13,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | OpenGL | Industry API (no license) | Rendering | ✅ |
 | Mesa llvmpipe (`opengl32sw.dll`, ships with Qt) | MIT | Software OpenGL fallback | 🔎 |
 | GoogleTest | BSD-3-Clause | Tests only, never shipped | 🔎 |
-| miniaudio (planned) | Public domain / MIT-0 | Audio playback | 🔎 |
+| miniaudio 0.11.21 | Public domain / MIT-0 (license text in `third_party/miniaudio/LICENSE.txt`) | Audio playback (vendored, compiled in) | ✅ License text checked; SHA-256 recorded in `third_party/README.md` |
 | KISS FFT or PocketFFT (planned) | BSD-3-Clause | Waveforms and beat detection | 🔎 |
 
 ### Rules for LGPL components (Qt and FFmpeg)

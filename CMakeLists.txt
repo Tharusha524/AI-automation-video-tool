@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MotionForge VERSION 0.2.0 LANGUAGES CXX)
+project(MotionForge VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ include(cmake/FFmpeg.cmake)
 
 add_compile_definitions(MF_VERSION="${PROJECT_VERSION}")
 
+add_subdirectory(third_party/miniaudio)
 add_subdirectory(src)
 
 if(MF_BUILD_TESTS)

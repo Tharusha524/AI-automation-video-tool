@@ -52,6 +52,11 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D14 | **Audio playback: miniaudio. Analysis: FFT plus spectral-flux beat detection** | Tiny, public domain, no Qt Multimedia needed (it isn't installed). |
 | D15 | **AI lives in a separate optional DLL** | The main app never loads ONNX Runtime or models unless you turn AI on. |
 | D16 | **All writable paths are configurable and default to D:** | `D:\MotionForge\{Projects,Cache,Proxies,Renders,Autosave,Models,Logs}` |
+| D17 | **Software video decoding** (FFmpeg, 2–4 threads), no D3D11VA | Measured on this PC: 1080p H.264 at ~540 fps in software vs ~66 fps with hardware decoding (2022 driver). Re-check after a driver update. |
+| D18 | **Proxies are MJPEG (540p) in Matroska** | Every frame is a keyframe, so scrubbing is instant. Cheap to decode, no codec patents. Timestamps match the original, so proxies can be switched on and off at any time. |
+| D19 | **Phase 3 compositor runs on the CPU (QPainter)**, behind an interface the GPU compositor will replace in Phases 4–5 | Stacking clips needs no GPU. Measured 5 ms/frame for 1080p→540p preview. Effects and transforms will need OpenGL. |
+| D20 | **Audio is the master clock** during playback (miniaudio/WASAPI; a ring buffer filled by its own thread) | Picture follows sound, so there's no lip-sync drift. The real-time callback never decodes, so no audio glitches. |
+| D21 | **Timeline edits are pure functions plus before/after snapshot commands** | Overwrite, move, trim, split and ripple are easy to test, and undo always restores the exact state. |
 
 ## 3. Source layout
 
@@ -63,7 +68,8 @@ d:\ai video genarator\
 │   ├── core\                 time, math, easing, keyframes, model, commands (no Qt GUI)
 │   ├── project\              SQLite store, autosave, recovery, relink, packaging
 │   ├── media\                FFmpeg probe/decode, hw-decode, proxies, thumbnails, waveforms
-│   ├── audio\                mixer, EQ/compressor/limiter, beat detection, playback
+│   ├── playback\             compositor, audio mixer, audio output, real-time playback engine
+│   ├── audio\                (Phase 6+) EQ/compressor/limiter, beat detection
 │   ├── render\               GL context, compositor, shader effects, transitions, text, camera
 │   ├── graphics\             layers, shapes, paths, masks, particles
 │   ├── automation\           templates, composition engine, beat sync

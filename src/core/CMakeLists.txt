@@ -4,6 +4,8 @@ add_library(mf_core STATIC
     MediaItem.h MediaItem.cpp
     Project.h Project.cpp
     ProjectCommands.h ProjectCommands.cpp
+    Timeline.h Timeline.cpp
+    TimelineCommands.h TimelineCommands.cpp
     AppPaths.h AppPaths.cpp
     AppSettings.h AppSettings.cpp
     Logger.h Logger.cpp

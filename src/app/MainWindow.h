@@ -4,6 +4,7 @@
 #include "SessionGuard.h"
 
 #include <QMainWindow>
+#include <QTimer>
 
 #include <memory>
 
@@ -13,6 +14,7 @@ class QLabel;
 class QMenu;
 class QProgressBar;
 class QStackedWidget;
+class QTabWidget;
 class QToolButton;
 
 namespace mf {
@@ -21,6 +23,11 @@ class AppSettings;
 class AutosaveManager;
 class HomePage;
 class InspectorPanel;
+class MonitorPanel;
+class PlaybackEngine;
+class ProxyManager;
+class TimelinePanel;
+class WaveformCache;
 class MediaImporter;
 class MediaLibraryPanel;
 class ThumbnailCache;
@@ -54,6 +61,13 @@ public:
     MediaImporter* importer() const { return m_importer; }
     AutosaveManager* autosave() const { return m_autosave; }
     ThumbnailCache* thumbnails() const { return m_thumbs; }
+    PlaybackEngine* engine() const { return m_engine; }
+    TimelinePanel* timelinePanel() const { return m_timelinePanel; }
+    MonitorPanel* monitor() const { return m_monitor; }
+    ProxyManager* proxies() const { return m_proxies; }
+    void appendToTimeline(const QStringList& mediaIds);
+    void splitAtPlayhead();
+    void rebuildRenderContext();
     MediaLibraryPanel* library() const { return m_library; }
     SessionGuard& session() { return m_session; }
 
@@ -107,10 +121,19 @@ private:
     ThumbnailCache* m_thumbs = nullptr;
     MediaImporter* m_importer = nullptr;
     AutosaveManager* m_autosave = nullptr;
+    WaveformCache* m_waves = nullptr;
+    ProxyManager* m_proxies = nullptr;
+    PlaybackEngine* m_engine = nullptr;
+    QTimer m_contextTimer;
 
     QStackedWidget* m_central = nullptr;
     HomePage* m_home = nullptr;
     ViewerPanel* m_viewer = nullptr;
+    QTabWidget* m_monitorTabs = nullptr;
+    MonitorPanel* m_monitor = nullptr;
+    TimelinePanel* m_timelinePanel = nullptr;
+    QDockWidget* m_timelineDock = nullptr;
+    QMenu* m_timelineMenu = nullptr;
     MediaLibraryPanel* m_library = nullptr;
     InspectorPanel* m_inspector = nullptr;
     QDockWidget* m_libraryDock = nullptr;
@@ -134,6 +157,18 @@ private:
     QAction* m_actRemove = nullptr;
     QAction* m_actFindMissing = nullptr;
     QAction* m_actSettings = nullptr;
+    QAction* m_actPlay = nullptr;
+    QAction* m_actSplit = nullptr;
+    QAction* m_actDeleteClips = nullptr;
+    QAction* m_actRippleDelete = nullptr;
+    QAction* m_actPrevFrame = nullptr;
+    QAction* m_actNextFrame = nullptr;
+    QAction* m_actHome = nullptr;
+    QAction* m_actEnd = nullptr;
+    QAction* m_actSnap = nullptr;
+    QAction* m_actZoomIn = nullptr;
+    QAction* m_actZoomOut = nullptr;
+    QAction* m_actZoomFit = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;
     QMenu* m_windowMenu = nullptr;

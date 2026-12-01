@@ -4,6 +4,7 @@
 
 #include "MediaItem.h"
 #include "Flicks.h"
+#include "Timeline.h"
 #include "UndoStack.h"
 
 #include <QByteArray>
@@ -58,6 +59,8 @@ public:
     void setWorkspaceState(const QByteArray& state) { m_workspaceState = state; }
 
     UndoStack* undoStack() { return &m_undo; }
+    Timeline* timeline() { return &m_timeline; }
+    const Timeline* timeline() const { return &m_timeline; }
 
     // Revision increases on every content change; used by autosave and the
     // "modified" indicator.
@@ -86,6 +89,7 @@ private:
     QVector<MediaItem> m_media;
     QByteArray m_workspaceState;
     UndoStack m_undo;
+    Timeline m_timeline;
     quint64 m_revision = 0;
     quint64 m_savedRevision = 0;
 };

@@ -11,6 +11,9 @@ Project::Project(QObject* parent)
     , m_id(QUuid::createUuid().toString(QUuid::WithoutBraces))
     , m_created(QDateTime::currentDateTimeUtc())
 {
+    m_timeline.setTracks(Timeline::defaultTracks());
+    connect(&m_timeline, &Timeline::changed, this, [this] { touch(); });
+    m_savedRevision = m_revision; // a fresh project is not "modified"
 }
 
 Project::~Project() = default;

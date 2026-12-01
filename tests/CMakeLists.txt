@@ -17,6 +17,9 @@ add_executable(mf_tests
     test_media.cpp
     test_relink.cpp
     test_mainwindow.cpp
+    test_timeline.cpp
+    test_decoders.cpp
+    test_playback.cpp
 )
 target_link_libraries(mf_tests PRIVATE mf_ui Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE

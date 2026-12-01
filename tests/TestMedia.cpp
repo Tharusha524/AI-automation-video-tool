@@ -42,6 +42,9 @@ Media build()
     m.corrupt = d.filePath("corrupt.mp4");
     m.unicode = d.filePath(QStringLiteral("සිංහල වීඩියෝ.mp4"));
     m.textFile = d.filePath("notes.txt");
+    m.numbered = d.filePath("numbered.mp4");
+    m.hd = d.filePath("hd1080p30.mp4");
+    m.loudWav = d.filePath("left_sine.wav");
 
     runFfmpeg({"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=2", "-f", "lavfi", "-i",
                "sine=frequency=440:duration=2:sample_rate=48000", "-c:v", "libopenh264", "-b:v", "400k",
@@ -59,6 +62,15 @@ Media build()
     runFfmpeg({"-f", "lavfi", "-i", "sine=frequency=550:duration=1.5:sample_rate=44100", "-c:a", "libmp3lame",
                "-b:a", "96k"},
               m.mp3);
+
+    runFfmpeg({"-f", "lavfi", "-i",
+               "nullsrc=s=64x64:r=25:d=6,format=rgb24,geq=r='mod(N,16)*16+8':g='floor(N/16)*16+8':b=0",
+               "-c:v", "libopenh264", "-b:v", "2M", "-g", "25", "-pix_fmt", "yuv420p"},
+              m.numbered);
+    runFfmpeg({"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=4,noise=alls=8:allf=t", "-c:v",
+               "libopenh264", "-b:v", "10M", "-g", "60", "-pix_fmt", "yuv420p"},
+              m.hd);
+    runFfmpeg({"-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*440*t)|0:s=48000:d=2", "-c:a", "pcm_s16le"}, m.loudWav);
 
     if (!QFileInfo::exists(m.png)) {
         QImage img(640, 360, QImage::Format_RGB32);
@@ -88,6 +100,16 @@ const Media& media()
 {
     static const Media m = build();
     return m;
+}
+
+int frameIndexFromColour(const QImage& img)
+{
+    if (img.isNull())
+        return -1;
+    const QColor c = img.pixelColor(img.width() / 2, img.height() / 2);
+    const int lo = c.red() / 16; // values are k*16+8, so this rounds to k
+    const int hi = c.green() / 16;
+    return hi * 16 + lo;
 }
 
 QStringList makeBulkSet(const QString& dir, int count)

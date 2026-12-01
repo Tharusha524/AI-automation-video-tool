@@ -1,5 +1,6 @@
 #include "MediaLibraryPanel.h"
 
+#include "MediaItem.h"
 #include "MediaListModel.h"
 #include "Project.h"
 #include "ThumbnailCache.h"
@@ -87,7 +88,8 @@ MediaLibraryPanel::MediaLibraryPanel(ThumbnailCache* thumbs, QWidget* parent)
     m_view->setMouseTracking(true);
     m_view->setSpacing(0);
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_view->setDragDropMode(QAbstractItemView::DropOnly);
+    m_view->setDragDropMode(QAbstractItemView::DragDrop); // drag to the timeline, drop files from Explorer
+    m_view->setDefaultDropAction(Qt::CopyAction);
     m_view->setAcceptDrops(true);
     m_view->setDropIndicatorShown(false);
     m_view->setLayoutMode(QListView::Batched); // stays fast with thousands of items
@@ -172,6 +174,13 @@ void MediaLibraryPanel::showContextMenu(const QPoint& pos)
     if (idx.isValid()) {
         const QString id = idx.data(MediaListModel::IdRole).toString();
         const bool missing = idx.data(MediaListModel::MissingRole).toBool();
+        menu.addAction(tr("Append to Timeline"), this, [this] { emit appendToTimelineRequested(selectedIds()); })
+            ->setEnabled(!missing);
+        if (idx.data(MediaListModel::TypeRole).toInt() == int(MediaType::Video)) {
+            menu.addAction(tr("Create Proxy (540p)"), this, [this, id] { emit proxyRequested(id, true); })->setEnabled(!missing);
+            menu.addAction(tr("Delete Proxy"), this, [this, id] { emit proxyRequested(id, false); });
+        }
+        menu.addSeparator();
         menu.addAction(tr("Show in Explorer"), this, [this, id] { emit revealRequested(id); })->setEnabled(!missing);
         menu.addAction(missing ? tr("Relink Missing File…") : tr("Replace File…"), this,
                        [this, id] { emit relinkRequested(id); });

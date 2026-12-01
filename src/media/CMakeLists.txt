@@ -4,6 +4,10 @@ add_library(mf_media STATIC
     Thumbnailer.h Thumbnailer.cpp
     ThumbnailCache.h ThumbnailCache.cpp
     MediaImporter.h MediaImporter.cpp
+    VideoDecoder.h VideoDecoder.cpp
+    AudioDecoder.h AudioDecoder.cpp
+    Waveform.h Waveform.cpp
+    Proxy.h Proxy.cpp
 )
 target_include_directories(mf_media PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mf_media PUBLIC mf_core Qt6::Gui Qt6::Svg Qt6::Concurrent PRIVATE mf_ffmpeg)

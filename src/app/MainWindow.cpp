@@ -9,6 +9,13 @@
 #include "MediaLibraryPanel.h"
 #include "MediaProbe.h"
 #include "MediaRelinker.h"
+#include "MonitorPanel.h"
+#include "PlaybackEngine.h"
+#include "Proxy.h"
+#include "TimelineCommands.h"
+#include "TimelinePanel.h"
+#include "TimelineWidget.h"
+#include "Waveform.h"
 #include "NewProjectDialog.h"
 #include "ProjectCommands.h"
 #include "ProjectStore.h"
@@ -35,6 +42,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QTime>
 #include <QToolButton>
 #include <QUrl>
@@ -68,13 +76,25 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     m_thumbs = new ThumbnailCache(settings.folder(Folder::Cache), this);
     m_importer = new MediaImporter(m_thumbs, this);
     m_autosave = new AutosaveManager(settings.folder(Folder::Autosave), this);
+    m_waves = new WaveformCache(settings.folder(Folder::Cache), this);
+    m_proxies = new ProxyManager(settings.folder(Folder::Proxies), this);
+    m_engine = new PlaybackEngine(this);
 
     m_central = new QStackedWidget(this);
     m_home = new HomePage(settings, m_central);
-    m_viewer = new ViewerPanel(m_central);
+    m_monitorTabs = new QTabWidget(m_central);
+    m_monitorTabs->setDocumentMode(true);
+    m_monitor = new MonitorPanel(m_engine, m_monitorTabs);
+    m_viewer = new ViewerPanel(m_monitorTabs);
+    m_monitorTabs->addTab(m_monitor, tr("Program"));
+    m_monitorTabs->addTab(m_viewer, tr("Source"));
     m_central->addWidget(m_home);
-    m_central->addWidget(m_viewer);
+    m_central->addWidget(m_monitorTabs);
     setCentralWidget(m_central);
+
+    m_contextTimer.setSingleShot(true);
+    m_contextTimer.setInterval(15); // coalesce bursts of edits into one rebuild
+    connect(&m_contextTimer, &QTimer::timeout, this, &MainWindow::rebuildRenderContext);
 
     createActions();
     createDocks();
@@ -101,6 +121,40 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     connect(m_autosave, &AutosaveManager::autosaveFailed, this,
             [this](const QString& e) { statusBar()->showMessage(tr("Autosave failed: %1").arg(e), 8000); });
 
+    // Playback <-> timeline <-> monitor
+    TimelineWidget* tl = m_timelinePanel->timeline();
+    connect(tl, &TimelineWidget::seekRequested, this, [this](qint64 t) {
+        m_monitorTabs->setCurrentWidget(m_monitor);
+        m_engine->seek(t);
+    });
+    connect(m_engine, &PlaybackEngine::positionChanged, tl, [tl](qint64 t) { tl->setPlayhead(t); });
+    connect(m_engine, &PlaybackEngine::playingChanged, this, [this](bool playing) {
+        if (playing)
+            m_monitorTabs->setCurrentWidget(m_monitor);
+        m_actPlay->setText(playing ? tr("Pause") : tr("Play"));
+    });
+    connect(tl, &TimelineWidget::selectionChanged, this, [this, tl] {
+        const QStringList sel = tl->selectedClips();
+        if (m_project && sel.size() == 1)
+            if (const Clip* c = m_project->timeline()->findClip(sel.first()))
+                m_inspector->showMedia(c->mediaId);
+    });
+    connect(m_monitor, &MonitorPanel::previewScaleChanged, m_engine, &PlaybackEngine::setPreviewScale);
+    connect(m_monitor, &MonitorPanel::useProxiesChanged, this, [this] { m_contextTimer.start(); });
+    connect(m_proxies, &ProxyManager::progress, this, [this](const QString& id, double f) {
+        const MediaItem* m = m_project ? m_project->findMedia(id) : nullptr;
+        if (m)
+            statusBar()->showMessage(tr("Creating proxy for %1: %2%").arg(m->displayName()).arg(int(f * 100)), 2000);
+    });
+    connect(m_proxies, &ProxyManager::finished, this, [this](const QString& id, bool ok, const QString& err) {
+        const MediaItem* m = m_project ? m_project->findMedia(id) : nullptr;
+        if (m)
+            statusBar()->showMessage(ok ? tr("Proxy ready: %1").arg(m->displayName())
+                                        : tr("Proxy failed for %1: %2").arg(m->displayName(), err),
+                                     6000);
+        m_contextTimer.start();
+    });
+
     m_session.begin();
     applySettings();
     showHome();
@@ -109,6 +163,8 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    m_engine->pause();
+    m_proxies->cancelAll();
     m_importer->cancel();
     m_autosave->setProject(nullptr);
     m_library->setProject(nullptr);
@@ -146,6 +202,29 @@ void MainWindow::createActions()
                        [this] { onRemoveMedia(m_library->selectedIds()); });
     m_actFindMissing = make(tr("Find Missing Media…"), QKeySequence(), &MainWindow::onFindMissing);
     m_actSettings = make(tr("Se&ttings…"), QKeySequence(Qt::CTRL | Qt::Key_Comma), &MainWindow::onSettings);
+
+    // Timeline & playback
+    m_actPlay = make(tr("Play"), QKeySequence(Qt::Key_Space), [this] { m_engine->togglePlay(); });
+    m_actSplit = make(tr("Split at Playhead"), QKeySequence(Qt::Key_S), [this] { splitAtPlayhead(); });
+    m_actSplit->setShortcuts({QKeySequence(Qt::Key_S), QKeySequence(Qt::CTRL | Qt::Key_K)});
+    m_actDeleteClips = make(tr("Delete Clips"), QKeySequence::Delete, [this] {
+        if (m_project)
+            timeline_ops::deleteClips(*m_project, m_timelinePanel->timeline()->selectedClips(), false);
+    });
+    m_actRippleDelete = make(tr("Ripple Delete"), QKeySequence(Qt::SHIFT | Qt::Key_Delete), [this] {
+        if (m_project)
+            timeline_ops::deleteClips(*m_project, m_timelinePanel->timeline()->selectedClips(), true);
+    });
+    m_actPrevFrame = make(tr("Previous Frame"), QKeySequence(Qt::Key_Left), [this] { m_engine->stepFrames(-1); });
+    m_actNextFrame = make(tr("Next Frame"), QKeySequence(Qt::Key_Right), [this] { m_engine->stepFrames(1); });
+    m_actHome = make(tr("Go to Start"), QKeySequence(Qt::Key_Home), [this] { m_engine->seek(0); });
+    m_actEnd = make(tr("Go to End"), QKeySequence(Qt::Key_End), [this] { m_engine->seek(m_engine->duration()); });
+    m_actSnap = make(tr("Snapping"), QKeySequence(Qt::Key_N), [this](bool on) { m_timelinePanel->timeline()->setSnapping(on); });
+    m_actSnap->setCheckable(true);
+    m_actSnap->setChecked(true);
+    m_actZoomIn = make(tr("Zoom In"), QKeySequence(Qt::Key_Equal), [this] { m_timelinePanel->timeline()->zoomIn(); });
+    m_actZoomOut = make(tr("Zoom Out"), QKeySequence(Qt::Key_Minus), [this] { m_timelinePanel->timeline()->zoomOut(); });
+    m_actZoomFit = make(tr("Zoom to Fit"), QKeySequence(Qt::SHIFT | Qt::Key_Z), [this] { m_timelinePanel->timeline()->zoomToFit(); });
 }
 
 void MainWindow::createDocks()
@@ -162,7 +241,25 @@ void MainWindow::createDocks()
     m_inspectorDock->setWidget(m_inspector);
     addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
 
+    m_timelinePanel = new TimelinePanel(m_thumbs, m_waves, this);
+    m_timelineDock = new QDockWidget(tr("Timeline"), this);
+    m_timelineDock->setObjectName(QStringLiteral("dock.timeline"));
+    m_timelineDock->setWidget(m_timelinePanel);
+    addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
+
     resizeDocks({m_libraryDock, m_inspectorDock}, {420, 320}, Qt::Horizontal);
+
+    // Editing keys act on the timeline only while it (or the monitor) has focus,
+    // so Delete in the library still removes media and typing in fields works.
+    for (QAction* a : {m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame, m_actHome, m_actEnd,
+                       m_actZoomIn, m_actZoomOut, m_actZoomFit}) {
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        m_timelinePanel->addAction(a);
+    }
+    for (QAction* a : {m_actPrevFrame, m_actNextFrame, m_actHome, m_actEnd})
+        m_monitor->addAction(a);
+    m_monitor->setFocusPolicy(Qt::ClickFocus);
+    m_timelinePanel->timeline()->setSnapping(true);
 
     // Delete key works only while the library has focus (not in text fields elsewhere).
     m_actRemove->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -175,6 +272,19 @@ void MainWindow::createDocks()
     connect(m_library, &MediaLibraryPanel::relinkRequested, this, &MainWindow::onRelinkMedia);
     connect(m_library, &MediaLibraryPanel::findMissingRequested, this, &MainWindow::onFindMissing);
     connect(m_library, &MediaLibraryPanel::revealRequested, this, &MainWindow::onRevealMedia);
+    connect(m_library, &MediaLibraryPanel::appendToTimelineRequested, this, &MainWindow::appendToTimeline);
+    connect(m_library, &MediaLibraryPanel::proxyRequested, this, [this](const QString& id, bool create) {
+        const MediaItem* m = m_project ? m_project->findMedia(id) : nullptr;
+        if (!m)
+            return;
+        if (create) {
+            m_proxies->request(*m);
+            statusBar()->showMessage(tr("Creating proxy for %1 in the background…").arg(m->displayName()), 4000);
+        } else {
+            m_proxies->remove(*m);
+            m_contextTimer.start();
+        }
+    });
 }
 
 void MainWindow::createMenus()
@@ -202,9 +312,27 @@ void MainWindow::createMenus()
     edit->addSeparator();
     edit->addAction(m_actSettings);
 
+    QMenu* tlMenu = menuBar()->addMenu(tr("&Timeline"));
+    tlMenu->addAction(m_actPlay);
+    tlMenu->addAction(m_actHome);
+    tlMenu->addAction(m_actEnd);
+    tlMenu->addAction(m_actPrevFrame);
+    tlMenu->addAction(m_actNextFrame);
+    tlMenu->addSeparator();
+    tlMenu->addAction(m_actSplit);
+    tlMenu->addAction(m_actDeleteClips);
+    tlMenu->addAction(m_actRippleDelete);
+    tlMenu->addSeparator();
+    tlMenu->addAction(m_actSnap);
+    tlMenu->addAction(m_actZoomIn);
+    tlMenu->addAction(m_actZoomOut);
+    tlMenu->addAction(m_actZoomFit);
+    m_timelineMenu = tlMenu;
+
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
     m_windowMenu->addAction(m_libraryDock->toggleViewAction());
     m_windowMenu->addAction(m_inspectorDock->toggleViewAction());
+    m_windowMenu->addAction(m_timelineDock->toggleViewAction());
     m_windowMenu->addSeparator();
     m_workspaceMenu = m_windowMenu->addMenu(tr("&Workspaces"));
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildWorkspaceMenu);
@@ -243,17 +371,80 @@ void MainWindow::applySettings()
     m_autosave->setKeep(m_settings.autosaveKeep());
     m_autosave->setAutosaveRoot(m_settings.folder(Folder::Autosave));
     m_importer->setThreadCount(m_settings.importThreads());
+    m_engine->setCacheLimit(m_settings.memoryCacheBytes());
+    const double scale = m_settings.profile() == PerformanceProfile::Performance ? 0.25
+                         : m_settings.profile() == PerformanceProfile::Quality   ? 1.0
+                                                                                 : 0.5;
+    m_engine->setPreviewScale(scale);
+    m_monitor->setPreviewScale(scale);
+}
+
+// ============================================================ timeline glue
+void MainWindow::rebuildRenderContext()
+{
+    if (!m_project) {
+        m_engine->setContext(nullptr);
+        m_monitor->setTimelineEmpty(true);
+        return;
+    }
+    ProxyManager* proxies = m_proxies;
+    m_engine->setContext(buildRenderContext(
+        *m_project, [proxies](const MediaItem& m) { return proxies->hasProxy(m) ? proxies->proxyPathFor(m) : QString(); },
+        m_monitor->useProxies()));
+    m_monitor->setTimelineEmpty(m_project->timeline()->duration() == 0);
+}
+
+void MainWindow::splitAtPlayhead()
+{
+    if (!m_project)
+        return;
+    QStringList ids = m_timelinePanel->timeline()->selectedClips();
+    const Flicks at = m_engine->position();
+    if (ids.isEmpty()) {
+        // Nothing selected: split every clip under the playhead.
+        for (const Track& t : m_project->timeline()->tracks())
+            for (const Clip& c : t.clips)
+                if (at > c.start && at < c.end())
+                    ids << c.id;
+    }
+    if (!timeline_ops::splitAt(*m_project, ids, at))
+        statusBar()->showMessage(tr("Nothing to split at the playhead."), 3000);
+}
+
+void MainWindow::appendToTimeline(const QStringList& mediaIds)
+{
+    if (!m_project)
+        return;
+    const Timeline* tl = m_project->timeline();
+    const QString v = tl->trackIds(TrackType::Video).value(0);
+    const QString a = tl->trackIds(TrackType::Audio).value(0);
+    QStringList created;
+    for (const QString& id : mediaIds) {
+        Flicks end = 0;
+        for (const QString& trackId : {v, a})
+            if (const Track* t = tl->track(trackId); t && !t->clips.isEmpty())
+                end = std::max(end, t->clips.last().end());
+        created << timeline_ops::addMedia(*m_project, id, v, a, end, 5 * kFlicksPerSecond);
+    }
+    if (!created.isEmpty()) {
+        m_timelinePanel->timeline()->selectClips(created);
+        m_monitorTabs->setCurrentWidget(m_monitor);
+    }
 }
 
 // ======================================================= project lifecycle
 void MainWindow::setProject(std::unique_ptr<Project> project)
 {
     m_importer->cancel();
+    m_engine->pause();
     m_autosave->setProject(nullptr);
     m_library->setProject(nullptr);
     m_inspector->setProject(nullptr);
+    m_timelinePanel->setProject(nullptr);
     m_viewer->showMedia(nullptr);
     m_project = std::move(project);
+    m_contextTimer.stop();
+    m_engine->seek(0);
 
     if (m_project) {
         Project* p = m_project.get();
@@ -263,6 +454,12 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
         m_library->setProject(p);
         m_inspector->setProject(p);
         m_autosave->setProject(p);
+        m_timelinePanel->setProject(p);
+        connect(p->timeline(), &Timeline::changed, &m_contextTimer, qOverload<>(&QTimer::start));
+        connect(p, &Project::mediaInserted, &m_contextTimer, qOverload<>(&QTimer::start));
+        connect(p, &Project::mediaRemoved, &m_contextTimer, qOverload<>(&QTimer::start));
+        connect(p, &Project::mediaChanged, &m_contextTimer, qOverload<>(&QTimer::start));
+        connect(p, &Project::settingsChanged, &m_contextTimer, qOverload<>(&QTimer::start));
         showWorkspace();
         if (!p->workspaceState().isEmpty())
             restoreState(p->workspaceState());
@@ -270,6 +467,8 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
         showHome();
     }
     m_autosaveLabel->clear();
+    rebuildRenderContext();
+    m_engine->seek(0);
     updateTitle();
     updateActions();
     updateSession();
@@ -473,6 +672,13 @@ void MainWindow::onImportFinished(const ImportBatchResult& result)
                 fresh.push_back(m);
         if (!fresh.isEmpty())
             m_project->undoStack()->push(std::make_unique<AddMediaCommand>(m_project.get(), fresh));
+        // Background proxies for heavy footage (policy depends on the profile).
+        const PerformanceProfile prof = m_settings.profile();
+        for (const MediaItem& m : fresh)
+            if (m.type == MediaType::Video &&
+                (prof == PerformanceProfile::Performance ? m.info.height > 720
+                                                         : prof == PerformanceProfile::Balanced && proxyRecommended(m)))
+                m_proxies->request(m);
     }
     QString msg = result.canceled ? tr("Import canceled.") : tr("Imported %n file(s).", nullptr, int(result.imported.size()));
     if (!result.skipped.isEmpty())
@@ -489,6 +695,8 @@ void MainWindow::onImportFinished(const ImportBatchResult& result)
 void MainWindow::onCurrentMediaChanged(const QString& id)
 {
     m_inspector->showMedia(id);
+    if (!id.isEmpty() && !m_engine->isPlaying())
+        m_monitorTabs->setCurrentWidget(m_viewer);
     m_viewer->showMedia(m_project && !id.isEmpty() ? m_project->findMedia(id) : nullptr);
 }
 
@@ -699,13 +907,14 @@ void MainWindow::showHome()
     m_workspaceVisible = false;
     m_libraryDock->hide();
     m_inspectorDock->hide();
+    m_timelineDock->hide();
     m_central->setCurrentWidget(m_home);
     m_home->refresh();
 }
 
 void MainWindow::showWorkspace()
 {
-    m_central->setCurrentWidget(m_viewer);
+    m_central->setCurrentWidget(m_monitorTabs);
     if (!m_workspaceVisible) {
         m_workspaceVisible = true;
         if (m_workspaceLayout.isEmpty() || !restoreState(m_workspaceLayout))
@@ -714,6 +923,12 @@ void MainWindow::showWorkspace()
         if (m_libraryDock->isHidden() && m_inspectorDock->isHidden()) {
             m_libraryDock->show();
             m_inspectorDock->show();
+        }
+        // Layouts saved before the timeline existed (Phase 2) lack its dock.
+        if (m_timelineDock->isHidden() || dockWidgetArea(m_timelineDock) == Qt::NoDockWidgetArea) {
+            addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
+            m_timelineDock->show();
+            resizeDocks({m_timelineDock}, {std::max(height(), 700) * 38 / 100}, Qt::Vertical);
         }
     }
 }
@@ -726,10 +941,15 @@ void MainWindow::applyDefaultLayout()
         d->setFloating(false);
         d->show();
     }
+    m_timelineDock->setFloating(false);
+    m_timelineDock->show();
+    addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
     addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
     const int w = std::max(width(), 1024);
-    resizeDocks({m_libraryDock, m_inspectorDock}, {w * 30 / 100, w * 22 / 100}, Qt::Horizontal);
+    const int h = std::max(height(), 700);
+    resizeDocks({m_libraryDock, m_inspectorDock}, {w * 24 / 100, w * 20 / 100}, Qt::Horizontal);
+    resizeDocks({m_timelineDock}, {h * 38 / 100}, Qt::Vertical);
 }
 
 void MainWindow::updateTitle()
@@ -751,6 +971,9 @@ void MainWindow::updateActions()
     m_actClose->setEnabled(has);
     m_actRemove->setEnabled(has);
     m_actFindMissing->setEnabled(has);
+    for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
+                       m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit})
+        a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
     m_actRedo->setEnabled(s && s->canRedo());

@@ -6,6 +6,9 @@
 
 namespace mf {
 
+// Drag-and-drop format for media items (newline-separated media ids).
+inline constexpr const char* kMediaMimeType = "application/x-motionforge-media";
+
 class Project;
 class ThumbnailCache;
 
@@ -26,6 +29,8 @@ public:
 
     // External file drops (Explorer -> library).
     QStringList mimeTypes() const override;
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
+    Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
     Qt::DropActions supportedDropActions() const override;
     bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
                          const QModelIndex& parent) const override;

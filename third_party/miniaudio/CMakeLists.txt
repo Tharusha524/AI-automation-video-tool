@@ -1,0 +1,5 @@
+add_library(mf_miniaudio STATIC miniaudio.cpp miniaudio.h)
+target_include_directories(mf_miniaudio SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(MSVC)
+    target_compile_options(mf_miniaudio PRIVATE /W0)
+endif()

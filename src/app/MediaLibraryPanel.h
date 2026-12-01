@@ -35,6 +35,8 @@ signals:
     void relinkRequested(const QString& id);
     void findMissingRequested();
     void revealRequested(const QString& id);
+    void appendToTimelineRequested(const QStringList& ids);
+    void proxyRequested(const QString& id, bool create);
 
 private:
     void updateEmptyState();

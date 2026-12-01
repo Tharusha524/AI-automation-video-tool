@@ -4,6 +4,9 @@
 #include "AutosaveManager.h"
 #include "MainWindow.h"
 #include "MediaImporter.h"
+#include "PlaybackEngine.h"
+#include "TimelineWidget.h"
+#include "TimelinePanel.h"
 #include "ProjectStore.h"
 #include "SessionGuard.h"
 #include "TestMedia.h"
@@ -190,4 +193,55 @@ TEST(MainWindow, UiStaysResponsiveWhileImporting20Files)
     EXPECT_EQ(w.project()->mediaCount(), 20);
     std::cout << "[ perf ] imported 20 files in " << clock.elapsed() << " ms; longest UI stall " << worst << " ms\n";
     EXPECT_LT(worst, 100) << "UI thread was blocked during import (100 ms is the perceptible limit)";
+}
+
+TEST(MainWindow, TimelineEditPlaybackSaveReopen)
+{
+    QTemporaryDir dir;
+    const auto& tm = test::media();
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("Edit.mfproj"));
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.newProject(settingsNamed(QStringLiteral("Edit")), file));
+    w.importFiles({tm.numbered, tm.loudWav});
+    ASSERT_TRUE(waitForImport(w));
+    ASSERT_EQ(w.project()->mediaCount(), 2);
+
+    QString numberedId;
+    for (const MediaItem& m : w.project()->media())
+        if (m.path.endsWith(QStringLiteral("numbered.mp4")))
+            numberedId = m.id;
+    w.appendToTimeline({numberedId});
+    const Timeline* tl = w.project()->timeline();
+    EXPECT_EQ(tl->duration(), 6 * kFlicksPerSecond);
+
+    // Seek the program monitor to frame 40 (project is 30 fps; the clip is 25 fps).
+    w.rebuildRenderContext();
+    QSignalSpy frames(w.engine(), &PlaybackEngine::frameReady);
+    const Flicks at = time::frameToFlicks(40, {25, 1});
+    w.engine()->seek(at);
+    QElapsedTimer t;
+    t.start();
+    int shown = -1;
+    while (t.elapsed() < 5000 && shown != 40) {
+        frames.wait(100);
+        if (!frames.isEmpty()) {
+            const QImage img = frames.last().at(0).value<QImage>();
+            shown = test::frameIndexFromColour(img.copy(img.width() / 2 - 8, img.height() / 2 - 8, 16, 16));
+        }
+    }
+    EXPECT_EQ(shown, 40);
+
+    // Split at the playhead (nothing selected -> everything under the playhead).
+    w.timelinePanel()->timeline()->clearSelection();
+    w.splitAtPlayhead();
+    const QString v1 = tl->trackIds(TrackType::Video)[0];
+    ASSERT_EQ(tl->track(v1)->clips.size(), 2);
+
+    ASSERT_TRUE(w.saveProject());
+    ASSERT_TRUE(w.closeProject());
+    ASSERT_TRUE(w.openProject(file));
+    const Timeline* reopened = w.project()->timeline();
+    EXPECT_EQ(reopened->track(reopened->trackIds(TrackType::Video)[0])->clips.size(), 2);
+    EXPECT_EQ(reopened->duration(), 6 * kFlicksPerSecond);
 }

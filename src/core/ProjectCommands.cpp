@@ -1,5 +1,7 @@
 #include "ProjectCommands.h"
 
+#include <QSet>
+
 #include <algorithm>
 
 namespace mf {
@@ -44,6 +46,21 @@ QString RemoveMediaCommand::text() const
 
 void RemoveMediaCommand::redo()
 {
+    // Remove timeline clips that use the media first (restored on undo).
+    m_clipsBefore.clear();
+    Timeline* tl = m_project->timeline();
+    const QSet<QString> mediaIds(m_ids.begin(), m_ids.end());
+    for (const Track& t : tl->tracks()) {
+        QVector<Clip> kept;
+        for (const Clip& c : t.clips)
+            if (!mediaIds.contains(c.mediaId))
+                kept.push_back(c);
+        if (kept.size() != t.clips.size()) {
+            m_clipsBefore.insert(t.id, t.clips);
+            tl->replaceTrackClips(t.id, kept);
+        }
+    }
+
     m_removed.clear();
     QVector<int> indices;
     for (const QString& id : m_ids) {
@@ -63,6 +80,8 @@ void RemoveMediaCommand::undo()
 {
     for (const auto& [index, item] : m_removed)
         m_project->insertMedia(index, item);
+    for (auto it = m_clipsBefore.cbegin(); it != m_clipsBefore.cend(); ++it)
+        m_project->timeline()->replaceTrackClips(it.key(), it.value());
 }
 
 // -------------------------------------------------------------- RelinkMedia

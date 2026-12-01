@@ -26,6 +26,8 @@ struct LoadResult {
     int schemaVersion = 0;
     int missingCount = 0;
     int relinkedFromRelative = 0;
+    int droppedClips = 0;        // clips with broken references (skipped)
+    int upgradedFromSchema = 0;  // non-zero when an older format was upgraded
 };
 
 struct ProjectHeader {
@@ -41,7 +43,7 @@ struct ProjectHeader {
 
 class ProjectStore {
 public:
-    static constexpr int kSchemaVersion = 1;
+    static constexpr int kSchemaVersion = 2; // 2: timeline tracks + clips
     static constexpr const char* kFormatTag = "MotionForgeProject";
     static QString extension() { return QStringLiteral("mfproj"); }
 

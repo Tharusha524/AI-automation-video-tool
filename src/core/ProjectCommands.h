@@ -2,6 +2,7 @@
 
 #include "Project.h"
 
+#include <QHash>
 #include <QStringList>
 #include <QVector>
 
@@ -32,6 +33,7 @@ private:
     Project* m_project;
     QStringList m_ids;
     QVector<std::pair<int, MediaItem>> m_removed; // ascending index order
+    QHash<QString, QVector<Clip>> m_clipsBefore;  // timeline clips using the media
 };
 
 // Groups several commands into one undo step.

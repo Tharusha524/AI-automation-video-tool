@@ -167,9 +167,10 @@ QWidget* SettingsDialog::createPerformanceTab()
     m_profileInfo = noteLabel(performanceProfileDescription(m_settings.profile()));
     pf->addWidget(m_profile);
     pf->addWidget(m_profileInfo);
-    pf->addWidget(noteLabel(tr("In this version the profile controls background import threads. "
-                               "Preview resolution and frame-cache size take effect when the timeline "
-                               "preview arrives (Phase 3).")));
+    pf->addWidget(noteLabel(tr("The profile sets the default preview resolution, the frame-cache size, "
+                               "background import threads and which videos get proxies automatically "
+                               "(Performance: all above 720p; Balanced: 4K, HEVC and 10-bit; Quality: none). "
+                               "Export is always full quality.")));
     v->addWidget(profileGroup);
     connect(m_profile, &QComboBox::currentIndexChanged, this, [this](int i) {
         m_profileInfo->setText(performanceProfileDescription(PerformanceProfile(i)));

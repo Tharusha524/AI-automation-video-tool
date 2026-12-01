@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 2 of 10 complete (application foundation). See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 3 of 10 complete (timeline editing and real-time playback). See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 
@@ -26,9 +26,11 @@ The app is `build\bin\MotionForge.exe`. It stores everything in `D:\MotionForge`
 
 | Folder | Contents |
 |---|---|
-| `src/core` | Time (flicks), undo/redo, project model, settings, paths, logging. No GUI. |
+| `src/core` | Time (flicks), undo/redo, project and timeline model, edit operations, settings, paths, logging. No GUI. |
 | `src/project` | `.mfproj` storage (SQLite), autosave, crash recovery, media relinking |
-| `src/media` | FFmpeg probing, thumbnails, background importer |
+| `src/media` | FFmpeg probing, thumbnails, importer, frame-accurate video/audio decoders, waveforms, proxies |
+| `src/playback` | Compositor, audio mixer, audio output, real-time playback engine |
+| `third_party` | Vendored libraries (miniaudio) with license texts |
 | `src/app` | Qt Widgets UI |
 | `tests` | GoogleTest suite (generates its own media with FFmpeg) |
 | `docs` | Architecture, licensing, roadmap, progress report |
