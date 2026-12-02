@@ -34,6 +34,8 @@ const QVector<AiModelInfo>& aiModels()
          "Translates subtitles between 100 languages (English, Sinhala, Tamil, Hindi...)."},
         {"clip", "CLIP ViT-B/32 (smart clip choice)", "understand", "vision_model_quantized.onnx", "clip", 150,
          "MIT (OpenAI CLIP)", true, "Understands what clips show: best shot first, similar shots together, skips duplicates."},
+        {"yunet", "YuNet face detector", "faces", "face_detection_yunet_2023mar.onnx", "yunet", 0.23,
+         "MIT (Shiqi Yu, OpenCV Zoo)", true, "Finds faces: shots with people and smiles are preferred, crops keep faces in view."},
         {"voice-si-roshan", "Sinhala voice: Roshan (male)", "voice", "model.onnx", "voice-si-roshan", 109,
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
         {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
@@ -65,7 +67,7 @@ QHash<QString, QString> findAiModels(const QString& folder)
             if (found.contains(m.id) || QFileInfo(d).fileName().compare(m.folderHint, Qt::CaseInsensitive) != 0)
                 continue;
             const QString f = QDir(d).filePath(m.fileName);
-            if (QFileInfo(f).isFile() && QFileInfo(f).size() > 1024 * 1024)
+            if (QFileInfo(f).isFile() && QFileInfo(f).size() > 100 * 1024) // (the face detector is 0.23 MB)
                 found[m.id] = QDir::cleanPath(f);
         }
     return found;
@@ -313,6 +315,106 @@ QVector<float> AiService::clipTextEmbedding(const QString& clipDir, const QStrin
     }
     out.resize(size_t(std::min(n, int(out.size()))));
     return unitLength(out);
+}
+
+QVector<DetectedFace> AiService::detectFaces(const QString& modelPath, const QImage& image, float threshold,
+                                             QString* error)
+{
+    QVector<DetectedFace> faces;
+    if (!supportsClip() || !m_api->runModelOutputs) { // version 2 plugin
+        if (error) *error = available() ? QObject::tr("The AI plugin is too old. Please update it.") : m_error;
+        return faces;
+    }
+    if (image.isNull())
+        return faces;
+    // The model sees a 640x640 picture: scale to fit, pad right / bottom.
+    constexpr int S = 640;
+    const double scale = std::min(double(S) / image.width(), double(S) / image.height());
+    const QImage scaled = image.scaled(std::max(1, int(image.width() * scale)), std::max(1, int(image.height() * scale)),
+                                       Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                              .convertToFormat(QImage::Format_RGB32);
+    std::vector<float> input(size_t(3) * S * S, 0.0f);
+    for (int y = 0; y < scaled.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(scaled.constScanLine(y));
+        for (int x = 0; x < scaled.width(); ++x) { // BGR, 0..255 (as OpenCV feeds it)
+            input[size_t(y) * S + x] = float(qBlue(row[x]));
+            input[size_t(S) * S + size_t(y) * S + x] = float(qGreen(row[x]));
+            input[size_t(2) * S * S + size_t(y) * S + x] = float(qRed(row[x]));
+        }
+    }
+    QHash<QString, std::vector<float>> out;
+    const long long dims[4] = {1, 3, S, S};
+    char err[512] = {};
+    const QByteArray model = QDir::toNativeSeparators(modelPath).toUtf8();
+    if (m_api->runModelOutputs(
+            model.constData(), input.data(), dims, 4,
+            [](const char* name, const float* d, int n, void* u) {
+                (*static_cast<QHash<QString, std::vector<float>>*>(u))[QString::fromUtf8(name)].assign(d, d + n);
+            },
+            &out, std::max(1, QThread::idealThreadCount() / 2), err, int(sizeof(err))) != 0) {
+        if (error) *error = QString::fromUtf8(err);
+        return faces;
+    }
+    // Decode (as OpenCV's FaceDetectorYN): per grid cell of strides 8/16/32,
+    // score = sqrt(class * objectness), box centre / size, 5 landmarks.
+    QVector<DetectedFace> cand;
+    for (int stride : {8, 16, 32}) {
+        const std::vector<float> cls = out.value(QStringLiteral("cls_%1").arg(stride));
+        const std::vector<float> obj = out.value(QStringLiteral("obj_%1").arg(stride));
+        const std::vector<float> bbox = out.value(QStringLiteral("bbox_%1").arg(stride));
+        const std::vector<float> kps = out.value(QStringLiteral("kps_%1").arg(stride));
+        const int cols = S / stride, rows = S / stride;
+        const size_t cells = size_t(cols) * rows;
+        if (cls.size() < cells || obj.size() < cells || bbox.size() < cells * 4 || kps.size() < cells * 10)
+            continue;
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c) {
+                const size_t i = size_t(r) * cols + c;
+                const float score = std::sqrt(std::clamp(cls[i], 0.0f, 1.0f) * std::clamp(obj[i], 0.0f, 1.0f));
+                if (score < threshold)
+                    continue;
+                const float cx = (c + bbox[i * 4]) * stride, cy = (r + bbox[i * 4 + 1]) * stride;
+                const float w = std::exp(bbox[i * 4 + 2]) * stride, h = std::exp(bbox[i * 4 + 3]) * stride;
+                DetectedFace f;
+                f.box = QRectF((cx - w / 2) / scale, (cy - h / 2) / scale, w / scale, h / scale);
+                for (int k = 0; k < 5; ++k)
+                    f.landmarks[k] = QPointF((kps[i * 10 + 2 * k] + c) * stride / scale,
+                                             (kps[i * 10 + 2 * k + 1] + r) * stride / scale);
+                f.score = score;
+                cand << f;
+            }
+    }
+    // Overlapping detections of the same face: keep the best (IoU > 0.3).
+    std::sort(cand.begin(), cand.end(), [](const DetectedFace& a, const DetectedFace& b) { return a.score > b.score; });
+    for (const DetectedFace& f : cand) {
+        bool keep = true;
+        for (const DetectedFace& k : faces) {
+            const QRectF inter = f.box.intersected(k.box);
+            const double ia = inter.width() * inter.height();
+            const double iou = ia / std::max(1e-9, f.box.width() * f.box.height() + k.box.width() * k.box.height() - ia);
+            keep = keep && iou <= 0.3;
+        }
+        if (keep)
+            faces << f;
+    }
+    return faces;
+}
+
+double AiService::smileScore(const QString& clipDir, const QImage& face)
+{
+    const QVector<float> img = clipImageEmbedding(clipDir, face);
+    if (img.isEmpty())
+        return 0;
+    if (m_smileText.size() != 2 || m_smileDir != clipDir) {
+        m_smileText = {clipTextEmbedding(clipDir, QStringLiteral("a photo of a smiling face")),
+                       clipTextEmbedding(clipDir, QStringLiteral("a photo of a face with a neutral expression"))};
+        m_smileDir = clipDir;
+    }
+    double d[2] = {0, 0};
+    for (int i = 0; i < 2; ++i)
+        for (qsizetype k = 0; k < img.size() && k < m_smileText[i].size(); ++k)
+            d[i] += double(img[k]) * m_smileText[i][k];
+    return 1.0 / (1.0 + std::exp(-100.0 * (d[0] - d[1])));
 }
 
 bool AiService::supportsTranslation() { return available() && m_api->version >= 2 && m_api->generate; }

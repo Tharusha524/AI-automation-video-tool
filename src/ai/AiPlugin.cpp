@@ -420,6 +420,49 @@ int runModel(const char* modelPath, int dtype, const void* data, const long long
     }
 }
 
+Ort::Session* runSession(const char* modelPath, int threads)
+{
+    for (auto& [p, sess] : g_runSessions)
+        if (p == modelPath)
+            return sess.get();
+    if (g_runSessions.size() >= 3)
+        g_runSessions.erase(g_runSessions.begin());
+    g_runSessions.emplace_back(modelPath, openSession(modelPath, threads));
+    return g_runSessions.back().second.get();
+}
+
+int runModelOutputs(const char* modelPath, const float* data, const long long* dims, int ndims, MfAiTensorFn onOutput,
+                    void* user, int threads, char* err, int errLen)
+{
+    try {
+        std::lock_guard lk(g_runMutex);
+        Ort::Session* s = runSession(modelPath, threads);
+        std::vector<int64_t> shape(dims, dims + ndims);
+        size_t count = 1;
+        for (int64_t d : shape)
+            count *= size_t(std::max<int64_t>(0, d));
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::Value input = Ort::Value::CreateTensor<float>(mem, const_cast<float*>(data), count, shape.data(), shape.size());
+        Ort::AllocatorWithDefaultOptions alloc;
+        const auto inName = s->GetInputNameAllocated(0, alloc);
+        std::vector<Ort::AllocatedStringPtr> outNamesOwned;
+        std::vector<const char*> outNames;
+        for (size_t i = 0; i < s->GetOutputCount(); ++i) {
+            outNamesOwned.push_back(s->GetOutputNameAllocated(i, alloc));
+            outNames.push_back(outNamesOwned.back().get());
+        }
+        const char* inNames[] = {inName.get()};
+        auto res = s->Run(Ort::RunOptions{nullptr}, inNames, &input, 1, outNames.data(), outNames.size());
+        for (size_t i = 0; i < res.size(); ++i)
+            if (onOutput)
+                onOutput(outNames[i], res[i].GetTensorData<float>(), int(res[i].GetTensorTypeAndShapeInfo().GetElementCount()), user);
+        return 0;
+    } catch (const std::exception& e) {
+        setError(err, errLen, std::string("The model could not run: ") + e.what());
+        return 1;
+    }
+}
+
 void release()
 {
     {
@@ -451,7 +494,7 @@ void release()
     }
 }
 
-const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release, runModel};
+const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release, runModel, runModelOutputs};
 
 } // namespace
 

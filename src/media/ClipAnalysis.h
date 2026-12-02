@@ -15,6 +15,7 @@
 
 #include <QImage>
 #include <QJsonObject>
+#include <QRectF>
 #include <QString>
 #include <QVector>
 
@@ -33,6 +34,14 @@ struct MomentSample {
     float score = 0;        // combined 0..1
 };
 
+// Faces in one analysed frame (AI, optional).
+struct FrameFaces {
+    Flicks time = 0;
+    int count = 0;
+    QRectF main;      // the biggest face, as a fraction of the frame (0..1)
+    float smile = 0;  // 0..1, how much the main face smiles (a ranking hint)
+};
+
 struct ClipAnalysis {
     bool valid = false;
     Flicks duration = 0;
@@ -47,6 +56,11 @@ struct ClipAnalysis {
     // How well each sample matches what the user looks for (0..1), filled in
     // per request (not saved). Empty = choose by picture quality only.
     QVector<float> relevance;
+    QVector<FrameFaces> faces;  // one entry per described frame (empty without the face model)
+    bool facesDone = false;
+
+    // The faces nearest to source time t (nullptr when none were analysed).
+    const FrameFaces* facesAt(Flicks t) const;
 
     // Score of one sample as used for choosing: picture quality, or with a
     // wish: relevance, but only on usable pictures (blurry / dark ones can't win).

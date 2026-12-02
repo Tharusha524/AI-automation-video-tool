@@ -171,6 +171,7 @@ Built before the release so nothing from the feature list is missing.
 | **Speed changes keep the pitch** (Signalsmith Stretch, MIT): normal-sounding voices at any speed and in speed ramps; "Keep the pitch" checkbox (off = tape style) | `AudioMixer::stretchClip` | pitch, timing, seek and smoothness tests; 2.5 % CPU per clip |
 | **3D layers in depth order**: nearer 3D layers are drawn in front whatever the track order | `evaluateLayers` | compositing test |
 | **Story order** (CLIP): opening wide shot, people, action, reactions, details, ending; important shots get longer scenes; the order can be changed in a dialog before the video is made | `planStory`, `MainWindow::planClipStory`, `StoryDialog` | planner, scene-length and real-photo tests |
+| **Faces and smiles** (YuNet + CLIP, optional): "Prefer shots with people and smiles", story roles from faces, face-centred crops for vertical videos | `AiService::detectFaces`, `applyPeople`, generator | matches OpenCV's YuNet on reference photos; 14–26 ms per 1080p frame |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress

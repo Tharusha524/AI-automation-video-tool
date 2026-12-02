@@ -2036,11 +2036,14 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
         return out;
     const auto freeModels = qScopeGuard([this] { releaseAiModels(); });
     // CLIP (optional): describes what each clip shows.
-    QString clipDir;
+    QString clipDir, faceModel;
     if (withAi) {
         const QString model = configuredModel(m_settings, QStringLiteral("understand"));
         if (!model.isEmpty() && ai().supportsClip())
             clipDir = QFileInfo(model).absolutePath();
+        faceModel = configuredModel(m_settings, QStringLiteral("faces"));
+        if (!ai().supportsClip())
+            faceModel.clear();
     }
     const QDir cacheDir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("clip-analysis")));
     QDir().mkpath(cacheDir.path());
@@ -2074,7 +2077,8 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
     QVector<int> todo;
     for (int i = 0; i < jobs.size(); ++i)
         if (!jobs[i].result.valid || (!clipDir.isEmpty() && jobs[i].result.embedding.isEmpty()) ||
-            (!clipDir.isEmpty() && frameDescriptions && jobs[i].result.frameEmbeddings.isEmpty()))
+            (!clipDir.isEmpty() && frameDescriptions && jobs[i].result.frameEmbeddings.isEmpty()) ||
+            (!faceModel.isEmpty() && !jobs[i].result.facesDone))
             todo << i;
     if (!todo.isEmpty()) {
         QVector<float> good, bad;
@@ -2135,6 +2139,43 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
                         j.result.frameTimes << 0;
                         j.result.frameEmbeddings << j.result.embedding;
                     }
+                }
+                // Faces once per second (and how much the main face smiles).
+                if (!faceModel.isEmpty() && j.result.valid && !j.result.facesDone && !cancel) {
+                    auto facesIn = [&](const QImage& frame, Flicks at) {
+                        FrameFaces ff;
+                        ff.time = at;
+                        if (frame.isNull())
+                            return ff;
+                        const QVector<DetectedFace> found = ai().detectFaces(faceModel, frame);
+                        ff.count = int(found.size());
+                        const DetectedFace* main = nullptr;
+                        for (const DetectedFace& f : found)
+                            if (!main || f.box.width() * f.box.height() > main->box.width() * main->box.height())
+                                main = &f;
+                        if (main) {
+                            ff.main = QRectF(main->box.x() / frame.width(), main->box.y() / frame.height(),
+                                             main->box.width() / frame.width(), main->box.height() / frame.height());
+                            if (!clipDir.isEmpty()) {
+                                const QRectF crop = main->box.adjusted(-main->box.width() * 0.25, -main->box.height() * 0.25,
+                                                                       main->box.width() * 0.25, main->box.height() * 0.25);
+                                ff.smile = float(ai().smileScore(clipDir, frame.copy(crop.toAlignedRect())));
+                            }
+                        }
+                        return ff;
+                    };
+                    if (j.video) {
+                        VideoDecoder dec;
+                        if (dec.open(j.path, 2)) {
+                            const Flicks step = j.result.duration > 600 * kFlicksPerSecond ? 3 * kFlicksPerSecond
+                                                                                           : kFlicksPerSecond;
+                            for (Flicks t = step / 2; t < j.result.duration && !cancel; t += step)
+                                j.result.faces << facesIn(dec.frameAt(t, QSize(960, 960)), t);
+                        }
+                    } else {
+                        j.result.faces << facesIn(QImage(j.path), 0);
+                    }
+                    j.result.facesDone = !cancel;
                 }
                 progress = (n + 1) * 100;
             }
@@ -2329,7 +2370,7 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     // 2b. Smart clip choice: best moments of each video, smart order.
     QStringList smartNotes;
     const bool lookFor = !req.lookFor.trimmed().isEmpty();
-    if (req.bestMoments || req.smartOrder || lookFor || req.storyOrder) {
+    if (req.bestMoments || req.smartOrder || lookFor || req.storyOrder || req.preferPeople) {
         QStringList ids;
         for (const QString& id : in.media)
             ids << id;
@@ -2337,7 +2378,7 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
             ids << l;
         bool cancelled = false;
         QHash<QString, ClipAnalysis> moments =
-            analyseClips(ids, req.smartOrder || lookFor || req.storyOrder, &cancelled, lookFor);
+            analyseClips(ids, req.smartOrder || lookFor || req.storyOrder || req.preferPeople, &cancelled, lookFor);
         if (cancelled) {
             statusBar()->showMessage(tr("Video creation cancelled."), 5000);
             return false;
@@ -2346,7 +2387,16 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
             smartNotes << tr("\"Look for\" needs the CLIP model (Tools → AI Model Manager); clips were chosen by picture quality.");
         else if (lookFor)
             qInfo().noquote() << "Look for:" << req.lookFor;
-        if (req.bestMoments || lookFor)
+        if (req.preferPeople) {
+            bool anyFaces = false;
+            for (ClipAnalysis& a : moments) {
+                anyFaces = anyFaces || a.facesDone;
+                applyPeople(a);
+            }
+            if (!anyFaces)
+                smartNotes << tr("\"Prefer people\" needs the face model (Tools → AI Model Manager).");
+        }
+        if (req.bestMoments || lookFor || req.preferPeople || req.storyOrder)
             in.moments = moments;
         if (req.smartOrder || req.storyOrder)
             for (auto it = in.lists.begin(); it != in.lists.end(); ++it) {

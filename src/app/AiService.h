@@ -8,6 +8,7 @@
 #include "TextTokenizers.h"
 
 #include <QImage>
+#include <QRectF>
 #include <QLibrary>
 #include <QString>
 #include <QVector>
@@ -22,6 +23,12 @@ struct MfAiApi;
 namespace mf {
 
 class AppSettings;
+
+struct DetectedFace {
+    QRectF box;            // image pixels
+    QPointF landmarks[5];  // eyes, nose tip, mouth corners
+    float score = 0;
+};
 
 struct AiModelInfo {
     QString id;
@@ -98,6 +105,11 @@ public:
     QVector<float> clipImageEmbedding(const QString& clipDir, const QImage& image, QString* error = nullptr);
     QVector<float> clipTextEmbedding(const QString& clipDir, const QString& text, QString* error = nullptr);
     bool supportsClip();
+    // Faces (YuNet face_detection_yunet_2023mar.onnx).
+    QVector<DetectedFace> detectFaces(const QString& modelPath, const QImage& image, float threshold = 0.6f,
+                                      QString* error = nullptr);
+    // How much a face (crop) smiles, 0..1 (CLIP; a ranking hint, not a reading of feelings).
+    double smileScore(const QString& clipDir, const QImage& faceCrop);
     bool supportsTranslation(); // plugin version 2 or newer
     bool supportsSpeech();
 
@@ -106,6 +118,8 @@ private:
     QString m_tokenizerPath;
     std::unique_ptr<VitsVoice> m_voice;
     std::unique_ptr<ClipBpe> m_clipTokenizer;
+    QVector<QVector<float>> m_smileText;
+    QString m_smileDir;
     QString m_clipTokenizerDir;
     QString m_voicePath;
 

@@ -137,6 +137,21 @@ StoryPlan planStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& 
         const QVector<double> rs = roleScores.value(id);
         for (int r = 0; r < kStoryRoles; ++r)
             it.score[r] = r < rs.size() ? rs[r] : 1.0 / kStoryRoles;
+        // Faces: big faces introduce people, smiles are reactions, no faces
+        // suits places and details.
+        if (a != analysis.constEnd() && a->facesDone) {
+            double size = 0, smile = 0, withFaces = 0;
+            for (const FrameFaces& f : a->faces)
+                if (f.count > 0) {
+                    size = std::max(size, std::sqrt(f.main.width() * f.main.height()));
+                    smile = std::max(smile, double(f.smile));
+                    withFaces += 1;
+                }
+            const double share = a->faces.isEmpty() ? 0 : withFaces / a->faces.size();
+            it.score[int(StoryRole::Introduction)] += 0.3 * std::clamp(size * 3.0, 0.0, 1.0) * share;
+            it.score[int(StoryRole::Reaction)] += 0.3 * smile * share;
+            it.score[int(StoryRole::Establishing)] -= 0.1 * share;
+        }
         // Motion: moving shots are action, still shots establish or show details.
         it.score[int(StoryRole::Action)] += 0.25 * (it.activity - 0.3);
         it.score[int(StoryRole::Establishing)] += 0.1 * (0.3 - it.activity);
@@ -188,6 +203,30 @@ StoryPlan planStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& 
             plan.clips << c;
         }
     return plan;
+}
+
+double peopleScore(const FrameFaces& f)
+{
+    if (f.count <= 0)
+        return 0;
+    const double area = f.main.width() * f.main.height();
+    return std::clamp(std::sqrt(area) * 4.0, 0.0, 1.0) * (0.6 + 0.4 * std::clamp(double(f.smile), 0.0, 1.0));
+}
+
+void applyPeople(ClipAnalysis& a)
+{
+    if (a.faces.isEmpty() || a.samples.isEmpty())
+        return;
+    if (a.relevance.size() != a.samples.size())
+        a.relevance = QVector<float>(a.samples.size(), 0.0f);
+    double best = 0;
+    for (int i = 0; i < a.samples.size(); ++i) {
+        const FrameFaces* f = a.facesAt(a.samples[i].time);
+        const double p = f ? peopleScore(*f) : 0.0;
+        a.relevance[i] = std::max(a.relevance[i], float(p));
+        best = std::max(best, p);
+    }
+    a.quality = 0.7 * a.quality + 0.3 * best; // clips with people come first
 }
 
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,

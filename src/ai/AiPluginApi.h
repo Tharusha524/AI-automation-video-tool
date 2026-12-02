@@ -33,6 +33,7 @@ typedef struct MfAiSegment {
 typedef void (*MfAiSegmentFn)(const MfAiSegment* segment, void* user);
 typedef void (*MfAiProgressFn)(int percent, void* user);
 typedef void (*MfAiAudioFn)(const float* samples, int count, void* user);
+typedef void (*MfAiTensorFn)(const char* name, const float* data, int count, void* user);
 
 typedef struct MfAiApi {
     int version; /* MF_AI_API_VERSION */
@@ -81,6 +82,11 @@ typedef struct MfAiApi {
      * count is written to *outCount. */
     int (*runModel)(const char* modelPath, int dtype, const void* data, const long long* dims, int ndims, float* out,
                     int outLen, int* outCount, int threads, char* err, int errLen);
+
+    /* Like runModel (float input), but every output is handed to onOutput
+     * (name, data, element count), e.g. the face detector's 12 outputs. */
+    int (*runModelOutputs)(const char* modelPath, const float* data, const long long* dims, int ndims,
+                           MfAiTensorFn onOutput, void* user, int threads, char* err, int errLen);
 } MfAiApi;
 
 typedef const MfAiApi* (*MfAiApiFn)(void);

@@ -191,6 +191,9 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     m_story = new QCheckBox(tr("Story order: opening shot, people, action, reactions, details, ending"), this);
     m_story->setToolTip(tr("Arranges the clips like a story and gives the important shots more time. "
                            "Uses the AI model CLIP (Tools → AI Model Manager); you can change the order before the video is made."));
+    m_people = new QCheckBox(tr("Prefer shots with people and smiles"), this);
+    m_people->setToolTip(tr("Picks the moments with faces (bigger and smiling ones first) and keeps faces in view when a "
+                            "picture is cropped. Uses the face model (Tools → AI Model Manager)."));
     m_lookFor = new QComboBox(this);
     m_lookFor->setEditable(true);
     m_lookFor->addItem(QString());
@@ -215,6 +218,7 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     options->addRow(tr("Clips"), m_bestMoments);
     options->addRow(QString(), m_smartOrder);
     options->addRow(QString(), m_story);
+    options->addRow(QString(), m_people);
     options->addRow(tr("Look for"), m_lookFor);
     options->addRow(tr("Scene length"), m_sceneLength);
     options->addRow(tr("Colour look"), m_look);
@@ -724,6 +728,7 @@ TemplateRequest TemplateWizard::request() const
     r.smartOrder = m_smartOrder->isChecked();
     r.lookFor = m_lookFor->currentText().trimmed();
     r.storyOrder = m_story->isChecked();
+    r.preferPeople = m_people->isChecked();
     r.sceneSeconds = m_sceneLength->isEnabled() ? m_sceneLength->value() : 0.0;
     r.look = m_look->currentData().toString();
     r.newProject = m_destination->currentIndex() == 0;

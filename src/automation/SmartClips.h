@@ -35,6 +35,11 @@ double similarity(const QVector<float>& a, const QVector<float>& b);
 // (frames between described ones take the nearest one) and raises the clip's
 // quality for ordering when the wish is clearly present.
 void applyWish(ClipAnalysis& a, const QVector<QVector<float>>& wish, const QVector<QVector<float>>& neutral);
+// "Prefer people": moments with (bigger, smiling) faces score higher; adds to
+// an existing wish (the higher of both counts). Needs analysed faces.
+void applyPeople(ClipAnalysis& a);
+// How strongly a frame shows people: face size and smile (0..1).
+double peopleScore(const FrameFaces& f);
 
 // ---- Story order (rule based, no language model)
 // Each clip gets a role; the roles follow a story: where we are, who, what

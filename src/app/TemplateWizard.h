@@ -50,6 +50,7 @@ struct TemplateRequest {
     bool smartOrder = false;                // best first, similar together, skip duplicates / bad clips
     QString lookFor;                        // "a person smiling, people celebrating" (CLIP); empty = quality only
     bool storyOrder = false;                // opening, people, action, reactions, details, ending (CLIP)
+    bool preferPeople = false;              // moments / clips with (smiling) faces first (face model)
     double sceneSeconds = 0;                // 0 = template default
     QString look;                           // "" = template default
     bool newProject = true;
@@ -111,6 +112,7 @@ private:
     QCheckBox* m_smartOrder = nullptr;
     QComboBox* m_lookFor = nullptr;
     QCheckBox* m_story = nullptr;
+    QCheckBox* m_people = nullptr;
     QDoubleSpinBox* m_sceneLength = nullptr;
     QComboBox* m_look = nullptr;
     QLabel* m_status = nullptr;

@@ -282,6 +282,15 @@ ClipAnalysis analyseClip(const QString& path, bool isVideo, const std::atomic<bo
     return a;
 }
 
+const FrameFaces* ClipAnalysis::facesAt(Flicks t) const
+{
+    const FrameFaces* best = nullptr;
+    for (const FrameFaces& f : faces)
+        if (!best || std::abs(f.time - t) < std::abs(best->time - t))
+            best = &f;
+    return best;
+}
+
 double ClipAnalysis::effectiveScore(int i) const
 {
     const double q = samples[i].score;
@@ -370,8 +379,12 @@ QJsonObject ClipAnalysis::toJson() const
         const QVector<float>& v = frameEmbeddings[i];
         fe.append(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(v.constData()), v.size() * qsizetype(sizeof(float))).toBase64()));
     }
+    QJsonArray fc;
+    for (const FrameFaces& f : faces)
+        fc.append(QJsonArray{QString::number(f.time), f.count, f.main.x(), f.main.y(), f.main.width(), f.main.height(), f.smile});
     return {{"v", 1}, {"valid", valid}, {"duration", QString::number(duration)}, {"rate", sampleRate},
-            {"samples", s}, {"cuts", c}, {"quality", quality}, {"embedding", e}, {"frameTimes", ft}, {"frameEmb", fe}};
+            {"samples", s}, {"cuts", c}, {"quality", quality}, {"embedding", e}, {"frameTimes", ft}, {"frameEmb", fe},
+            {"faces", fc}, {"facesDone", facesDone}};
 }
 
 ClipAnalysis ClipAnalysis::fromJson(const QJsonObject& o)
@@ -401,6 +414,18 @@ ClipAnalysis ClipAnalysis::fromJson(const QJsonObject& o)
     a.quality = o.value("quality").toDouble();
     for (const QJsonValue& v : o.value("embedding").toArray())
         a.embedding.push_back(float(v.toDouble()));
+    for (const QJsonValue& v : o.value("faces").toArray()) {
+        const QJsonArray x = v.toArray();
+        if (x.size() < 7)
+            continue;
+        FrameFaces f;
+        f.time = x[0].toString().toLongLong();
+        f.count = x[1].toInt();
+        f.main = QRectF(x[2].toDouble(), x[3].toDouble(), x[4].toDouble(), x[5].toDouble());
+        f.smile = float(x[6].toDouble());
+        a.faces.push_back(f);
+    }
+    a.facesDone = o.value("facesDone").toBool();
     const QJsonArray ft = o.value("frameTimes").toArray(), fe = o.value("frameEmb").toArray();
     for (int i = 0; i < ft.size() && i < fe.size(); ++i) {
         const QByteArray raw = QByteArray::fromBase64(fe[i].toString().toLatin1());
