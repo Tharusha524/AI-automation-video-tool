@@ -1,0 +1,208 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-neon",
+  "name": "Logo Reveal: Neon Glow",
+  "category": "Logo Reveal",
+  "description": "Night-time neon: a glowing ring draws itself, the logo flickers on like a neon sign, and the tagline lights up letter by letter.",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps": 30,
+  "grade": "none",
+  "slots": [
+    {
+      "id": "logo",
+      "type": "image",
+      "label": "Logo",
+      "hint": "PNG or SVG with a transparent background works best",
+      "required": true
+    },
+    {
+      "id": "tagline",
+      "type": "text",
+      "label": "Tagline",
+      "default": "OPEN ALL NIGHT"
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Accent colour",
+      "default": "#ffff2d95"
+    },
+    {
+      "id": "background",
+      "type": "color",
+      "label": "Background colour",
+      "default": "#ff07060d"
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "label": "Music (optional)"
+    }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 5.5,
+      "layers": [
+        {
+          "kind": "solid",
+          "layer": 0,
+          "color": "{{background}}",
+          "effects": [
+            {
+              "type": "vignette",
+              "params": {
+                "amount": 80,
+                "size": 45
+              }
+            }
+          ]
+        },
+        {
+          "kind": "shape",
+          "layer": 1,
+          "start": 0.1,
+          "shape": {
+            "type": "ellipse",
+            "width": 640,
+            "height": 640,
+            "fill": "#00000000",
+            "stroke": "{{accent}}",
+            "strokeWidth": 10
+          },
+          "props": {
+            "shape.trimEnd": [
+              [
+                0,
+                0,
+                "easeInOut"
+              ],
+              [
+                1.2,
+                100
+              ]
+            ]
+          },
+          "look": {
+            "blend": "Add",
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          },
+          "effects": [
+            {
+              "type": "glow",
+              "params": {
+                "threshold": 0,
+                "radius": 40,
+                "intensity": 220
+              }
+            }
+          ]
+        },
+        {
+          "kind": "media",
+          "layer": 2,
+          "media": "{{logo}}",
+          "start": 1.1,
+          "fit": "box",
+          "box": [
+            560,
+            360
+          ],
+          "props": {
+            "opacity": [
+              [
+                0,
+                0,
+                "hold"
+              ],
+              [
+                0.06,
+                100,
+                "hold"
+              ],
+              [
+                0.12,
+                15,
+                "hold"
+              ],
+              [
+                0.2,
+                100,
+                "hold"
+              ],
+              [
+                0.3,
+                35,
+                "hold"
+              ],
+              [
+                0.36,
+                100
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          },
+          "effects": [
+            {
+              "type": "glow",
+              "params": {
+                "threshold": 60,
+                "radius": 22,
+                "intensity": 95
+              }
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "layer": 3,
+          "start": 1.9,
+          "text": "{{tagline}}",
+          "style": {
+            "size": 50,
+            "weight": 700,
+            "fill": "{{accent}}",
+            "in": {
+              "type": "Fade",
+              "unit": "Character",
+              "order": "Random",
+              "duration": 0.15,
+              "stagger": 0.06
+            },
+            "out": {
+              "type": "Fade",
+              "unit": "Line",
+              "duration": 0.5
+            }
+          },
+          "props": {
+            "position.y": 390,
+            "text.tracking": 12
+          },
+          "effects": [
+            {
+              "type": "glow",
+              "params": {
+                "threshold": 0,
+                "radius": 18,
+                "intensity": 150
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

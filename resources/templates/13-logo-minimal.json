@@ -1,0 +1,157 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-minimal",
+  "name": "Logo Reveal: Clean & Minimal",
+  "category": "Logo Reveal",
+  "description": "Calm and corporate on a light background: a line draws out, the logo rises gently, and the tagline spreads in letter by letter.",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps": 30,
+  "grade": "none",
+  "slots": [
+    {
+      "id": "logo",
+      "type": "image",
+      "label": "Logo",
+      "hint": "PNG or SVG with a transparent background works best",
+      "required": true
+    },
+    {
+      "id": "tagline",
+      "type": "text",
+      "label": "Tagline",
+      "default": "Simply better"
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Accent colour",
+      "default": "#ff0071e3"
+    },
+    {
+      "id": "background",
+      "type": "color",
+      "label": "Background colour",
+      "default": "#fff5f5f7"
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "label": "Music (optional)"
+    }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 5.0,
+      "layers": [
+        {
+          "kind": "solid",
+          "layer": 0,
+          "color": "{{background}}"
+        },
+        {
+          "kind": "shape",
+          "layer": 1,
+          "start": 0.2,
+          "shape": {
+            "type": "rectangle",
+            "width": 900,
+            "height": 4,
+            "fill": "{{accent}}"
+          },
+          "props": {
+            "position.y": 190,
+            "scale.x": [
+              [
+                0,
+                0,
+                "expoOut"
+              ],
+              [
+                0.9,
+                100
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          }
+        },
+        {
+          "kind": "media",
+          "layer": 2,
+          "media": "{{logo}}",
+          "start": 0.6,
+          "fit": "box",
+          "box": [
+            700,
+            360
+          ],
+          "props": {
+            "position.y": [
+              [
+                0,
+                40,
+                "expoOut"
+              ],
+              [
+                0.9,
+                -20
+              ]
+            ],
+            "opacity": [
+              [
+                0,
+                0,
+                "easeOut"
+              ],
+              [
+                0.6,
+                100
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "layer": 3,
+          "start": 1.2,
+          "text": "{{tagline}}",
+          "style": {
+            "size": 44,
+            "weight": 400,
+            "fill": "#ff1d1d1f",
+            "in": {
+              "type": "Tracking",
+              "unit": "Character",
+              "duration": 1.0,
+              "stagger": 0.0
+            },
+            "out": {
+              "type": "Fade",
+              "unit": "Line",
+              "duration": 0.5
+            }
+          },
+          "props": {
+            "position.y": 255,
+            "text.tracking": 8
+          }
+        }
+      ]
+    }
+  ]
+}

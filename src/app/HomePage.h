@@ -18,6 +18,7 @@ public:
 signals:
     void newProjectRequested();
     void templateRequested();
+    void logoStudioRequested();
     void openProjectRequested();
     void openRecentRequested(const QString& path);
 

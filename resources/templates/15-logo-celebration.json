@@ -1,0 +1,168 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-celebration",
+  "name": "Logo Reveal: Celebration",
+  "category": "Logo Reveal",
+  "description": "Festive and happy: the logo pops in with a burst, confetti rains down, and the tagline pops in word by word. Great for launches and events.",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps": 30,
+  "grade": "vibrant",
+  "slots": [
+    {
+      "id": "logo",
+      "type": "image",
+      "label": "Logo",
+      "hint": "PNG or SVG with a transparent background works best",
+      "required": true
+    },
+    {
+      "id": "tagline",
+      "type": "text",
+      "label": "Tagline",
+      "default": "Let's celebrate!"
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Accent colour",
+      "default": "#ffff4d6d"
+    },
+    {
+      "id": "background",
+      "type": "color",
+      "label": "Background colour",
+      "default": "#ff1b2a49"
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "label": "Music (optional)"
+    }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 5.0,
+      "layers": [
+        {
+          "kind": "solid",
+          "layer": 0,
+          "color": "{{background}}",
+          "effects": [
+            {
+              "type": "vignette",
+              "params": {
+                "amount": 45
+              }
+            }
+          ]
+        },
+        {
+          "kind": "particles",
+          "layer": 2,
+          "start": 0.5,
+          "duration": 2.0,
+          "preset": "burst",
+          "particles": {
+            "colors": [
+              "{{accent}}",
+              "#ffffffff",
+              "#ffffd166"
+            ]
+          }
+        },
+        {
+          "kind": "media",
+          "layer": 3,
+          "media": "{{logo}}",
+          "start": 0.5,
+          "fit": "box",
+          "box": [
+            760,
+            420
+          ],
+          "props": {
+            "scale.x": [
+              [
+                0,
+                0,
+                "backOut"
+              ],
+              [
+                0.6,
+                100
+              ]
+            ],
+            "scale.y": [
+              [
+                0,
+                0,
+                "backOut"
+              ],
+              [
+                0.6,
+                100
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "zoom",
+              "duration": 0.5
+            }
+          },
+          "effects": [
+            {
+              "type": "shadow",
+              "params": {
+                "distance": 16,
+                "softness": 24,
+                "opacity": 55
+              }
+            }
+          ]
+        },
+        {
+          "kind": "particles",
+          "layer": 4,
+          "start": 0.5,
+          "preset": "confetti",
+          "particles": {
+            "prewarm": false,
+            "rate": 110
+          }
+        },
+        {
+          "kind": "text",
+          "layer": 5,
+          "start": 1.4,
+          "text": "{{tagline}}",
+          "style": {
+            "size": 64,
+            "weight": 800,
+            "fill": "#ffffffff",
+            "in": {
+              "type": "Pop",
+              "unit": "Word",
+              "duration": 0.45,
+              "stagger": 0.12,
+              "easing": "backOut"
+            },
+            "out": {
+              "type": "Fade",
+              "unit": "Line",
+              "duration": 0.4
+            }
+          },
+          "props": {
+            "position.y": 320
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 #include "Effects.h"
 #include "Layers.h"
+#include "Compositor.h"
 #include "MotionPresets.h"
 #include "Particles.h"
 #include "Project.h"
@@ -273,7 +274,8 @@ TextAnimation::Type animTypeByName(const QString& n)
         {"None", TextAnimation::Type::None},       {"Fade", TextAnimation::Type::Fade},
         {"SlideUp", TextAnimation::Type::SlideUp}, {"SlideDown", TextAnimation::Type::SlideDown},
         {"Pop", TextAnimation::Type::Pop},         {"Typewriter", TextAnimation::Type::Typewriter},
-        {"Tracking", TextAnimation::Type::Tracking}};
+        {"Tracking", TextAnimation::Type::Tracking}, {"Scramble", TextAnimation::Type::Scramble},
+        {"Glitch", TextAnimation::Type::Glitch}};
     return m.value(n, TextAnimation::Type::None);
 }
 
@@ -413,7 +415,7 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
         if (text.isEmpty())
             return false;
         style["text"] = text;
-        for (const char* k : {"fill", "stroke"})
+        for (const char* k : {"fill", "fill2", "stroke"})
             if (style.contains(k))
                 style[k] = substitute(sc, style.value(k).toString());
         style["size"] = style.value("size").toDouble(100) * sc.unit;
@@ -788,6 +790,41 @@ bool applyGenerated(Project& project, const TemplateDef& tpl, const GeneratorRes
     project.undoStack()->push(std::make_unique<ReplaceTracksCommand>(
         project.timeline(), QStringLiteral("Generate \"%1\"").arg(tpl.name), result.tracks));
     return true;
+}
+
+QVector<QImage> renderTemplatePreview(const TemplateDef& tpl, const GeneratorInput& input, const Project& project,
+                                      QSize size, int frames, const std::atomic<bool>* cancel)
+{
+    QVector<QImage> out;
+    const GeneratorResult r = generateVideo(tpl, input, project, nullptr);
+    if (!r.ok || frames <= 0)
+        return out;
+    RenderContext ctx;
+    ctx.timeline.tracks = r.tracks;
+    ctx.timeline.duration = r.duration;
+    ctx.canvas = QSize(project.settings().width, project.settings().height);
+    ctx.fps = project.settings().frameRate;
+    ctx.useProxies = false;
+    ctx.motionBlurSamples = 1;
+    for (const MediaItem& m : project.media()) {
+        MediaRef ref;
+        ref.id = m.id;
+        ref.path = m.path;
+        ref.type = m.type;
+        ref.missing = m.missing;
+        ref.width = m.info.width;
+        ref.height = m.info.height;
+        ctx.media.insert(m.id, ref);
+    }
+    Compositor comp(1, 4);
+    for (int i = 0; i < frames; ++i) {
+        if (cancel && cancel->load())
+            return {};
+        // Skip the very first and last moments (usually empty / fading).
+        const double f = 0.06 + 0.9 * (frames == 1 ? 0.5 : double(i) / (frames - 1));
+        out.push_back(comp.render(ctx, Flicks(double(r.duration) * f), size));
+    }
+    return out;
 }
 
 } // namespace mf

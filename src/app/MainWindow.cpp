@@ -17,6 +17,7 @@
 #include "EffectsPanel.h"
 #include "ExportDialog.h"
 #include "LayerOps.h"
+#include "LogoRevealStudio.h"
 #include "KeyframeEditor.h"
 #include "Layers.h"
 #include "MonitorPanel.h"
@@ -137,6 +138,7 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     connect(m_home, &HomePage::newProjectRequested, this, &MainWindow::onNewProject);
     connect(m_home, &HomePage::openProjectRequested, this, &MainWindow::onOpenProject);
     connect(m_home, &HomePage::templateRequested, this, &MainWindow::onCreateFromTemplate);
+    connect(m_home, &HomePage::logoStudioRequested, this, &MainWindow::onLogoRevealStudio);
     connect(m_renderQueue, &RenderQueue::benchmarkUpdated, this,
             [this] { m_settings.setEncoderBenchmark(m_renderQueue->benchmark()); });
     connect(m_renderQueue, &RenderQueue::jobChanged, this, &MainWindow::updateRenderStatus);
@@ -233,6 +235,8 @@ void MainWindow::createActions()
     m_actOpen = make(tr("&Open Project…"), QKeySequence::Open, &MainWindow::onOpenProject);
     m_actFromTemplate = make(tr("Create Video from &Template…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N),
                              &MainWindow::onCreateFromTemplate);
+    m_actLogoStudio = make(tr("&Logo Reveal Studio…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L),
+                           &MainWindow::onLogoRevealStudio);
     m_actSave = make(tr("&Save"), QKeySequence::Save, [this] { saveProject(); });
     m_actSaveAs = make(tr("Save &As…"), QKeySequence::SaveAs, &MainWindow::onSaveAs);
     m_actImport = make(tr("&Import Media…"), QKeySequence(Qt::CTRL | Qt::Key_I), &MainWindow::onImport);
@@ -438,6 +442,7 @@ void MainWindow::createMenus()
     file->addAction(m_actNew);
     file->addAction(m_actOpen);
     file->addAction(m_actFromTemplate);
+    file->addAction(m_actLogoStudio);
     m_recentMenu = file->addMenu(tr("Open &Recent"));
     file->addSeparator();
     file->addAction(m_actSave);
@@ -1564,6 +1569,22 @@ void MainWindow::onCreateFromTemplate()
     if (wizard.exec() != QDialog::Accepted)
         return;
     createFromTemplate(wizard.request());
+}
+
+void MainWindow::onLogoRevealStudio()
+{
+    QStringList errors;
+    const QVector<TemplateDef> templates =
+        loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates")), &errors);
+    LogoRevealStudio studio(templates, m_project.get(), m_settings.folder(Folder::Temp), this);
+    enableDarkTitleBar(&studio);
+    if (studio.styleCount() == 0) {
+        warn(tr("Logo Reveal Studio"), tr("No logo reveal styles could be loaded."));
+        return;
+    }
+    if (studio.exec() != QDialog::Accepted)
+        return;
+    createFromTemplate(studio.request());
 }
 
 bool MainWindow::createFromTemplate(const TemplateRequest& req)

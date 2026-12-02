@@ -20,9 +20,12 @@
 #include "Timeline.h"
 
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QSize>
 #include <QStringList>
+
+#include <atomic>
 
 namespace mf {
 
@@ -91,5 +94,11 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& inpu
 
 // Replaces the project's timeline with the result (one undo step).
 bool applyGenerated(Project& project, const TemplateDef& tpl, const GeneratorResult& result);
+
+// Generates the template with these inputs (using `project`'s media and
+// canvas) and renders `frames` evenly spaced preview frames at `size`.
+// Empty if the inputs are incomplete. Safe to call from a worker thread.
+QVector<QImage> renderTemplatePreview(const TemplateDef& tpl, const GeneratorInput& input, const Project& project,
+                                      QSize size, int frames, const std::atomic<bool>* cancel = nullptr);
 
 } // namespace mf

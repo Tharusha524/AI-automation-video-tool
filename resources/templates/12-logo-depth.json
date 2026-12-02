@@ -1,0 +1,211 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-depth",
+  "name": "Logo Reveal: Cinematic Depth",
+  "category": "Logo Reveal",
+  "description": "A slow 2.5D camera push through floating lights, with depth of field: near and far lights blur, your logo sits sharp in the middle.",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps": 30,
+  "grade": "cinematic",
+  "slots": [
+    {
+      "id": "logo",
+      "type": "image",
+      "label": "Logo",
+      "hint": "PNG or SVG with a transparent background works best",
+      "required": true
+    },
+    {
+      "id": "tagline",
+      "type": "text",
+      "label": "Tagline",
+      "default": "A story in every frame"
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Accent colour",
+      "default": "#ffffb347"
+    },
+    {
+      "id": "background",
+      "type": "color",
+      "label": "Background colour",
+      "default": "#ff0b0b10"
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "label": "Music (optional)"
+    }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 6.0,
+      "layers": [
+        {
+          "kind": "solid",
+          "layer": 0,
+          "color": "{{background}}"
+        },
+        {
+          "kind": "camera",
+          "layer": 10,
+          "props": {
+            "camera.z": [
+              [
+                0,
+                -250,
+                "easeInOut"
+              ],
+              [
+                -0.01,
+                350
+              ]
+            ],
+            "camera.aperture": 14
+          }
+        },
+        {
+          "kind": "particles",
+          "layer": 1,
+          "preset": "dust",
+          "look": {
+            "is3D": true
+          },
+          "particles": {
+            "size": 110,
+            "rate": 9,
+            "colors": [
+              "{{accent}}",
+              "#ffffffff"
+            ]
+          },
+          "props": {
+            "position.z": 1400
+          }
+        },
+        {
+          "kind": "shape",
+          "layer": 2,
+          "look": {
+            "is3D": true,
+            "blend": "Screen"
+          },
+          "shape": {
+            "type": "ellipse",
+            "width": 1100,
+            "height": 700,
+            "fill": "{{accent}}"
+          },
+          "props": {
+            "position.z": 700,
+            "opacity": 35
+          },
+          "effects": [
+            {
+              "type": "blur",
+              "params": {
+                "radius": 160
+              }
+            }
+          ]
+        },
+        {
+          "kind": "media",
+          "layer": 3,
+          "media": "{{logo}}",
+          "start": 0.4,
+          "fit": "box",
+          "box": [
+            760,
+            420
+          ],
+          "look": {
+            "is3D": true
+          },
+          "props": {
+            "opacity": [
+              [
+                0,
+                0,
+                "easeOut"
+              ],
+              [
+                1.4,
+                100
+              ]
+            ]
+          },
+          "effects": [
+            {
+              "type": "glow",
+              "params": {
+                "threshold": 60,
+                "radius": 24,
+                "intensity": 80
+              }
+            },
+            {
+              "type": "shadow",
+              "params": {
+                "distance": 18,
+                "softness": 30,
+                "opacity": 60
+              }
+            }
+          ]
+        },
+        {
+          "kind": "particles",
+          "layer": 4,
+          "preset": "embers",
+          "look": {
+            "is3D": true
+          },
+          "particles": {
+            "colors": [
+              "{{accent}}",
+              "#ffffd9a0"
+            ],
+            "size": 34
+          },
+          "props": {
+            "position.z": -650
+          }
+        },
+        {
+          "kind": "text",
+          "layer": 5,
+          "start": 2.0,
+          "text": "{{tagline}}",
+          "style": {
+            "size": 48,
+            "weight": 300,
+            "fill": "#ffe9edf5",
+            "in": {
+              "type": "Tracking",
+              "unit": "Character",
+              "duration": 1.2,
+              "stagger": 0.0
+            },
+            "out": {
+              "type": "Fade",
+              "unit": "Line",
+              "duration": 0.6
+            }
+          },
+          "props": {
+            "position.y": 300,
+            "text.tracking": 14
+          }
+        }
+      ]
+    }
+  ]
+}

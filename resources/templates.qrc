@@ -5,5 +5,12 @@
         <file alias="03-social-ad.json">templates/03-social-ad.json</file>
         <file alias="04-youtube-intro.json">templates/04-youtube-intro.json</file>
         <file alias="05-event-slideshow.json">templates/05-event-slideshow.json</file>
+        <file alias="10-logo-particle-burst.json">templates/10-logo-particle-burst.json</file>
+        <file alias="11-logo-glitch.json">templates/11-logo-glitch.json</file>
+        <file alias="12-logo-depth.json">templates/12-logo-depth.json</file>
+        <file alias="13-logo-minimal.json">templates/13-logo-minimal.json</file>
+        <file alias="14-logo-neon.json">templates/14-logo-neon.json</file>
+        <file alias="15-logo-celebration.json">templates/15-logo-celebration.json</file>
+        <file alias="16-logo-iris.json">templates/16-logo-iris.json</file>
     </qresource>
 </RCC>

@@ -1,0 +1,213 @@
+{
+  "format": "MotionForgeTemplate",
+  "version": 1,
+  "id": "logo-iris",
+  "name": "Logo Reveal: Iris Spotlight",
+  "category": "Logo Reveal",
+  "description": "Elegant spotlight: two rings sweep around, the logo opens through a growing circle, and a gradient tagline rises in.",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps": 30,
+  "grade": "none",
+  "slots": [
+    {
+      "id": "logo",
+      "type": "image",
+      "label": "Logo",
+      "hint": "PNG or SVG with a transparent background works best",
+      "required": true
+    },
+    {
+      "id": "tagline",
+      "type": "text",
+      "label": "Tagline",
+      "default": "Step into the light"
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Accent colour",
+      "default": "#ffc9a227"
+    },
+    {
+      "id": "background",
+      "type": "color",
+      "label": "Background colour",
+      "default": "#ff101014"
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "label": "Music (optional)"
+    }
+  ],
+  "sections": [
+    {
+      "name": "reveal",
+      "duration": 5.0,
+      "layers": [
+        {
+          "kind": "solid",
+          "layer": 0,
+          "color": "{{background}}",
+          "effects": [
+            {
+              "type": "vignette",
+              "params": {
+                "amount": 75,
+                "size": 40
+              }
+            }
+          ]
+        },
+        {
+          "kind": "shape",
+          "layer": 1,
+          "start": 0.1,
+          "shape": {
+            "type": "ellipse",
+            "width": 700,
+            "height": 700,
+            "fill": "#00000000",
+            "stroke": "{{accent}}",
+            "strokeWidth": 7
+          },
+          "props": {
+            "shape.trimEnd": [
+              [
+                0,
+                0,
+                "easeInOut"
+              ],
+              [
+                1.0,
+                100
+              ]
+            ],
+            "rotation": [
+              [
+                0,
+                -90,
+                "easeOut"
+              ],
+              [
+                -0.01,
+                30
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          },
+          "effects": [
+            {
+              "type": "glow",
+              "params": {
+                "threshold": 0,
+                "radius": 18,
+                "intensity": 140
+              }
+            }
+          ]
+        },
+        {
+          "kind": "shape",
+          "layer": 1,
+          "start": 0.3,
+          "shape": {
+            "type": "ellipse",
+            "width": 760,
+            "height": 760,
+            "fill": "#00000000",
+            "stroke": "#b0ffffff",
+            "strokeWidth": 4
+          },
+          "props": {
+            "shape.trimEnd": [
+              [
+                0,
+                0,
+                "easeInOut"
+              ],
+              [
+                1.0,
+                100
+              ]
+            ],
+            "rotation": [
+              [
+                0,
+                90,
+                "easeOut"
+              ],
+              [
+                -0.01,
+                -20
+              ]
+            ]
+          },
+          "look": {
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          }
+        },
+        {
+          "kind": "media",
+          "layer": 2,
+          "media": "{{logo}}",
+          "start": 0.7,
+          "fit": "box",
+          "box": [
+            600,
+            400
+          ],
+          "look": {
+            "in": {
+              "type": "iris",
+              "duration": 0.9
+            },
+            "out": {
+              "type": "dissolve",
+              "duration": 0.5
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "layer": 3,
+          "start": 1.5,
+          "text": "{{tagline}}",
+          "style": {
+            "size": 50,
+            "weight": 600,
+            "fill": "#ffffffff",
+            "fill2": "{{accent}}",
+            "gradientAngle": 0,
+            "in": {
+              "type": "SlideUp",
+              "unit": "Word",
+              "duration": 0.6,
+              "stagger": 0.1,
+              "easing": "expoOut"
+            },
+            "out": {
+              "type": "Fade",
+              "unit": "Line",
+              "duration": 0.5
+            }
+          },
+          "props": {
+            "position.y": 420
+          }
+        }
+      ]
+    }
+  ]
+}

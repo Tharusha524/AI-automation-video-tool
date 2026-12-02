@@ -5,6 +5,7 @@
 #include "Exporter.h"
 #include "RenderQueue.h"
 #include "Layers.h"
+#include "LogoRevealStudio.h"
 #include "MainWindow.h"
 #include "PlaybackEngine.h"
 #include "MediaImporter.h"
@@ -22,6 +23,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QPainter>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
@@ -585,4 +587,138 @@ TEST(Perf, Export1080pTemplateVideo)
     for (int i = 0; i < n; ++i)
         comp.render(*ctx, time::frameToFlicks(i * 5, {30, 1}), {1920, 1080});
     std::cout << "[ perf ] compositor alone at 1920x1080: " << n * 1000.0 / t.elapsed() << " fps" << std::endl;
+}
+
+TEST(LogoReveal, EveryStyleAnimatesTheLogo)
+{
+    const QVector<TemplateDef> all = loadTemplates({});
+    QVector<const TemplateDef*> styles;
+    for (const TemplateDef& t : all)
+        if (t.category == "Logo Reveal")
+            styles.push_back(&t);
+    ASSERT_GE(styles.size(), 8);
+    for (QSize canvas : {QSize(1920, 1080), QSize(1080, 1920)}) {
+        Project p;
+        ProjectSettings ps;
+        ps.width = canvas.width();
+        ps.height = canvas.height();
+        p.setSettings(ps);
+        GeneratorInput in;
+        in.media["logo"] = addMedia(p, test::media().svg);
+        for (const TemplateDef* t : styles) {
+            for (const char* slot : {"logo", "tagline", "accent", "background", "music"})
+                EXPECT_TRUE(t->slot(slot)) << t->id.toStdString() << " has the shared input " << slot;
+            const QSize size = canvas.scaled(QSize(320, 320), Qt::KeepAspectRatio);
+            const QVector<QImage> frames = renderTemplatePreview(*t, in, p, size, 6);
+            ASSERT_EQ(frames.size(), 6) << t->id.toStdString();
+            int different = 0;
+            for (int i = 1; i < frames.size(); ++i)
+                different += frames[i] != frames[i - 1];
+            EXPECT_GE(different, 3) << t->id.toStdString() << " animates";
+            // The logo (a blue rounded box in the test SVG) appears in the middle part.
+            bool blue = false;
+            for (const QImage& f : frames)
+                for (int y = f.height() / 4; y < f.height() * 3 / 4 && !blue; y += 2)
+                    for (int x = f.width() / 4; x < f.width() * 3 / 4 && !blue; x += 2) {
+                        const QColor c = f.pixelColor(x, y);
+                        blue = c.blue() > 150 && c.red() < 140 && c.blue() - c.red() > 60;
+                    }
+            EXPECT_TRUE(blue) << t->id.toStdString() << " shows the logo (" << canvas.width() << "x" << canvas.height() << ")";
+        }
+        // No logo: nothing to preview (required input).
+        EXPECT_TRUE(renderTemplatePreview(*styles.first(), {}, p, {160, 90}, 3).isEmpty());
+    }
+}
+
+TEST(LogoReveal, StudioPreviewsAndCreatesTheVideo)
+{
+    QTemporaryDir dir;
+    const QVector<TemplateDef> all = loadTemplates({});
+    LogoRevealStudio studio(all, nullptr, dir.path());
+    ASSERT_GE(studio.styleCount(), 8);
+    EXPECT_EQ(studio.waitForPreviews(60000), studio.styleCount()) << "every style previews (sample logo)";
+    studio.setLogo(test::media().svg);
+    studio.setTagline("Made in Sri Lanka");
+    ASSERT_TRUE(studio.selectStyle("logo-neon"));
+    EXPECT_EQ(studio.waitForPreviews(60000), studio.styleCount()) << "re-rendered with the real logo";
+    const TemplateRequest req = studio.request();
+    EXPECT_EQ(req.tpl.id, "logo-neon");
+    EXPECT_EQ(req.texts.value("tagline"), "Made in Sri Lanka");
+    EXPECT_EQ(req.files.value("logo"), test::media().svg);
+    EXPECT_TRUE(req.newProject);
+
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    ASSERT_TRUE(w.createFromTemplate(req));
+    bool logoOnTimeline = false, tagline = false;
+    for (const Track& t : w.project()->timeline()->tracks())
+        for (const Clip& c : t.clips) {
+            if (const MediaItem* m = w.project()->findMedia(c.mediaId))
+                logoOnTimeline = logoOnTimeline || QFileInfo(m->path) == QFileInfo(test::media().svg);
+            tagline = tagline || (c.kind == ClipKind::Text && TextStyle::fromJson(c.content).text == "Made in Sri Lanka");
+        }
+    EXPECT_TRUE(logoOnTimeline);
+    EXPECT_TRUE(tagline);
+}
+
+TEST(Screenshots, LogoRevealStudio)
+{
+    const QString out = qEnvironmentVariable("MF_SCREENSHOTS");
+    if (out.isEmpty())
+        GTEST_SKIP() << "set MF_SCREENSHOTS=<folder> to capture screenshots";
+    applyDarkTheme(*qApp);
+    // A demo logo: gradient badge + wordmark on transparent background.
+    const QString logo = QDir(out).filePath("demo_logo.png");
+    {
+        QImage img(900, 360, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        QLinearGradient g(0, 0, 300, 300);
+        g.setColorAt(0, QColor(0x4d, 0xab, 0xf7));
+        g.setColorAt(1, QColor(0x9b, 0x5d, 0xe5));
+        p.setBrush(g);
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(QRectF(20, 30, 300, 300), 70, 70);
+        QFont f("Segoe UI");
+        f.setPixelSize(190);
+        f.setWeight(QFont::Black);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(20, 30, 300, 300), Qt::AlignCenter, "S");
+        f.setPixelSize(150);
+        p.setFont(f);
+        p.drawText(QRectF(350, 0, 560, 360), Qt::AlignVCenter | Qt::AlignLeft, "SKY");
+        p.end();
+        img.save(logo);
+    }
+    const QVector<TemplateDef> all = loadTemplates({});
+    Project p;
+    GeneratorInput in;
+    in.media["logo"] = addMedia(p, logo);
+    in.texts["tagline"] = "Technology for everyone";
+    const QSize cell(480, 270);
+    QVector<const TemplateDef*> styles;
+    for (const TemplateDef& t : all)
+        if (t.category == "Logo Reveal")
+            styles.push_back(&t);
+    QImage sheet(3 * cell.width(), int(styles.size()) * cell.height(), QImage::Format_RGB32);
+    QPainter sp(&sheet);
+    for (int i = 0; i < styles.size(); ++i) {
+        const QVector<QImage> f = renderTemplatePreview(*styles[i], in, p, cell, 9);
+        for (int k = 0; k < 3 && f.size() == 9; ++k)
+            sp.drawImage(QPoint(k * cell.width(), i * cell.height()), f[2 + k * 3]);
+        sp.setPen(Qt::white);
+        sp.drawText(QPoint(8, i * cell.height() + 18), styles[i]->name);
+    }
+    sp.end();
+    sheet.save(QDir(out).filePath("logo_styles.png"));
+
+    LogoRevealStudio studio(all, nullptr, out);
+    studio.setLogo(logo);
+    studio.setTagline("Technology for everyone");
+    studio.show();
+    studio.waitForPreviews(60000);
+    QTest::qWait(700);
+    studio.grab().save(QDir(out).filePath("logo_studio.png"));
 }

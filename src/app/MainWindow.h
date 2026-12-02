@@ -96,6 +96,7 @@ public:
     // a new project when asked to (or when none is open).
     bool createFromTemplate(const TemplateRequest& request);
     void onCreateFromTemplate();
+    void onLogoRevealStudio();
     // Analyses every music clip on the timeline that has no beat data yet.
     int detectBeatsInTimeline();
     const BeatInfo* beatsFor(const MediaItem& m);
@@ -257,6 +258,7 @@ private:
     QAction* m_actAddAdjustment = nullptr;
     QAction* m_actAddCamera = nullptr;
     QAction* m_actFromTemplate = nullptr;
+    QAction* m_actLogoStudio = nullptr;
     QAction* m_actExport = nullptr;
     QAction* m_actNormalize = nullptr;
     QAction* m_actDuck = nullptr;

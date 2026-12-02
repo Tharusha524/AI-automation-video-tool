@@ -16,6 +16,7 @@ add_library(mf_ui STATIC
     TemplateWizard.h TemplateWizard.cpp
     ExportDialog.h ExportDialog.cpp
     RenderQueuePanel.h RenderQueuePanel.cpp
+    LogoRevealStudio.h LogoRevealStudio.cpp
     LayerOps.h LayerOps.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
