@@ -131,6 +131,33 @@ Kind-specific keys:
 
 **Logo reveal styles** are ordinary templates with `"category": "Logo Reveal"` and the inputs `logo` (image), `tagline`, `accent`, `background` (colours) and `music`. Any template following this shape appears in the Logo Reveal Studio.
 
+## Saved timeline layers (`"kind": "clip"`)
+**File → Save Timeline as Template…** writes `<data>/Templates/user-<name>.mftemplate.json`.
+Every timeline layer is stored as an exact copy, so nothing is lost (keyframes,
+motion paths, speed ramps, effects, masks, transitions, parenting):
+
+```json
+{ "kind": "clip", "layer": 1, "ref": "<original clip id>", "start": 0.5, "duration": 2.0,
+  "media": "{{picture1}}", "audio": true,
+  "clip": { "kind": 1, "sourceIn": "0", "speed": 1, "reversed": false, "enabled": true,
+            "content": { "text": "{{text1}}", "fill": "{{colour1}}", ... },
+            "look": { ... }, "props": { ... }, "parent": "<original parent clip id>" } }
+```
+
+- `{{slot}}` placeholders are filled in in every string of `content` and `look`.
+- `media` (picture / video layers) names the input that replaces the file. A
+  shorter replacement video is shifted so it still fits.
+- `audio: true` also places the video's own sound, linked to the picture.
+- `parent` is re-linked to the new layer made from the clip with that `ref`.
+- Pixel values (positions, sizes, mask points, path handles) are scaled when
+  the project canvas differs from the template canvas.
+- One video track becomes one `layer` (same order). Music (audio not linked
+  to a video) becomes the `audio` input.
+
+The save dialog lists the inputs found: texts, pictures, videos, colours used
+by text / shapes / solids, and music. Pictures, videos and music are always
+inputs (a template does not carry files); texts and colours can be kept fixed.
+
 ## Text substitution
 `{{slotId}}` is replaced in `text`, `media`, colours and `if`. Inside repeat sections there are also:
 - `{{item}}`: the current media item;

@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "MotionPath.h"
+#include "SaveTemplateDialog.h"
 
 #include "AiDialogs.h"
 #include "AiService.h"
@@ -291,6 +292,8 @@ void MainWindow::createActions()
                              &MainWindow::onCreateFromTemplate);
     m_actLogoStudio = make(tr("&Logo Reveal Studio…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L),
                            &MainWindow::onLogoRevealStudio);
+    m_actSaveTemplate = make(tr("Save Timeline as Te&mplate…"), QKeySequence(), &MainWindow::onSaveAsTemplate);
+    m_actSaveTemplate->setStatusTip(tr("Reuse this video's design: texts, pictures, colours and music become inputs"));
     m_actSave = make(tr("&Save"), QKeySequence::Save, [this] { saveProject(); });
     m_actSaveAs = make(tr("Save &As…"), QKeySequence::SaveAs, &MainWindow::onSaveAs);
     m_actImport = make(tr("&Import Media…"), QKeySequence(Qt::CTRL | Qt::Key_I), &MainWindow::onImport);
@@ -497,6 +500,7 @@ void MainWindow::createMenus()
     file->addAction(m_actOpen);
     file->addAction(m_actFromTemplate);
     file->addAction(m_actLogoStudio);
+    file->addAction(m_actSaveTemplate);
     m_recentMenu = file->addMenu(tr("Open &Recent"));
     file->addSeparator();
     file->addAction(m_actSave);
@@ -1584,6 +1588,7 @@ void MainWindow::updateActions()
 {
     const bool has = m_project != nullptr;
     m_actSave->setEnabled(has);
+    m_actSaveTemplate->setEnabled(has && m_project->timeline()->duration() > 0);
     m_actSaveAs->setEnabled(has);
     m_actImport->setEnabled(has);
     m_actClose->setEnabled(has);
@@ -1788,6 +1793,52 @@ void MainWindow::onLogoRevealStudio()
     if (studio.exec() != QDialog::Accepted)
         return;
     createFromTemplate(studio.request());
+}
+
+void MainWindow::onSaveAsTemplate()
+{
+    if (!m_project || m_project->timeline()->duration() <= 0) {
+        info(tr("Save as Template"), tr("Put something on the timeline first."));
+        return;
+    }
+    SaveTemplateDialog dlg(findTemplateInputs(*m_project), m_project->settings().name, this);
+    enableDarkTitleBar(&dlg);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    saveTimelineAsTemplate(dlg.spec());
+}
+
+QString MainWindow::saveTimelineAsTemplate(const TemplateBuildSpec& spec)
+{
+    if (!m_project)
+        return {};
+    QStringList warnings;
+    QString error;
+    const QJsonObject tpl = buildTemplate(*m_project, spec, &warnings, &error);
+    if (tpl.isEmpty()) {
+        warn(tr("Save as Template"), error);
+        return {};
+    }
+    const QString dir = QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates"));
+    const QString target = QDir(dir).filePath(tpl.value("id").toString() + QStringLiteral(".mftemplate.json"));
+    if (m_interactive && QFileInfo::exists(target) &&
+        QMessageBox::question(this, tr("Replace Template?"),
+                              tr("A template called \"%1\" already exists. Replace it?").arg(tpl.value("name").toString())) !=
+            QMessageBox::Yes)
+        return {};
+    const QString path = saveUserTemplate(tpl, dir, &error);
+    if (path.isEmpty()) {
+        warn(tr("Save as Template"), tr("The template could not be saved.\n\n%1").arg(error));
+        return {};
+    }
+    qInfo().noquote() << "Saved template" << path << warnings.join(QStringLiteral("; "));
+    statusBar()->showMessage(tr("Template \"%1\" saved").arg(tpl.value("name").toString()), 6000);
+    if (m_interactive)
+        info(tr("Template Saved"),
+             tr("\"%1\" is now in File → Create Video from Template (category \"%2\").%3")
+                 .arg(tpl.value("name").toString(), tpl.value("category").toString(),
+                      warnings.isEmpty() ? QString() : QStringLiteral("\n\n") + warnings.join(QLatin1Char('\n'))));
+    return path;
 }
 
 bool MainWindow::createFromTemplate(const TemplateRequest& req)

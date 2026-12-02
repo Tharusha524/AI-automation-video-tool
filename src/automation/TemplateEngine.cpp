@@ -384,7 +384,119 @@ TextStyle fitText(TextStyle ts, double maxW, double maxH)
 struct Placed {
     double order = 0; // track order (template "layer")
     Clip clip;
+    QString ref, parentRef; // "clip" layers: original ids (parents are re-linked after placing)
+    bool withAudio = false; // "clip" layers: also place the media's sound
 };
+
+// {{slot}} placeholders inside every string of a JSON value (saved timeline layers).
+QJsonValue substituteAll(const Scope& sc, const QJsonValue& v)
+{
+    if (v.isString()) {
+        const QString s = v.toString();
+        return s.contains(QLatin1String("{{")) ? QJsonValue(substitute(sc, s)) : v;
+    }
+    if (v.isArray()) {
+        QJsonArray a;
+        for (const QJsonValue& x : v.toArray())
+            a.append(substituteAll(sc, x));
+        return a;
+    }
+    if (v.isObject()) {
+        QJsonObject o = v.toObject();
+        for (auto it = o.begin(); it != o.end(); ++it)
+            it.value() = substituteAll(sc, it.value());
+        return o;
+    }
+    return v;
+}
+
+// Template canvas -> project canvas for a saved layer (pixel values only).
+void scaleClipPixels(Clip& c, double unit)
+{
+    if (std::abs(unit - 1.0) < 1e-9)
+        return;
+    for (auto it = c.props.begin(); it != c.props.end(); ++it) {
+        const QString& n = it.key();
+        const bool maskPx = n.startsWith(QLatin1String("mask.")) &&
+                            (n.endsWith(QLatin1String(".x")) || n.endsWith(QLatin1String(".y")) ||
+                             n.endsWith(QLatin1String(".w")) || n.endsWith(QLatin1String(".h")) ||
+                             n.endsWith(QLatin1String(".feather")));
+        if (!isPixelProperty(n) && !maskPx)
+            continue;
+        it->value *= unit;
+        for (Keyframe& k : it->keys) {
+            k.value *= unit;
+            k.spatialIn *= unit;
+            k.spatialOut *= unit;
+        }
+    }
+    for (const char* k : {"size", "strokeWidth", "width", "height", "corner"})
+        if (c.content.value(k).isDouble())
+            c.content[k] = c.content.value(k).toDouble() * unit;
+    LayerLook look = LayerLook::fromJson(c.look);
+    bool masks = false;
+    for (MaskRef& m : look.masks)
+        for (MaskPoint& p : m.points) {
+            p.p *= unit;
+            p.in *= unit;
+            p.out *= unit;
+            masks = true;
+        }
+    if (masks)
+        c.look = look.toJson();
+}
+
+// A layer saved from a timeline ("Save Timeline as Template"): an exact copy
+// of the clip with {{slot}} placeholders filled in.
+bool instantiateClip(const QJsonObject& spec, Scope& sc, Clip c, Placed* out, QStringList* warnings)
+{
+    const QJsonObject j = spec.value("clip").toObject();
+    c.kind = ClipKind(std::clamp(j.value("kind").toInt(), 0, int(ClipKind::Particles)));
+    c.sourceIn = j.value("sourceIn").toString().toLongLong();
+    c.speed = j.value("speed").toDouble(1.0);
+    c.reversed = j.value("reversed").toBool();
+    c.enabled = j.value("enabled").toBool(true);
+    c.content = substituteAll(sc, j.value("content")).toObject();
+    c.look = substituteAll(sc, j.value("look")).toObject();
+    c.props = propertiesFromJson(j.value("props").toObject());
+    if (c.kind == ClipKind::Text && c.content.value("text").toString().trimmed().isEmpty())
+        return false; // an optional text left empty
+    if (c.kind == ClipKind::Media) {
+        c.mediaId = substitute(sc, spec.value("media").toString());
+        const MediaItem* m = sc.project->findMedia(c.mediaId);
+        if (!m)
+            return false;
+        if (m->type == MediaType::Audio) {
+            if (warnings) *warnings << QStringLiteral("\"%1\" is audio; it can't be used as a picture.").arg(m->displayName());
+            return false;
+        }
+        if (m->type == MediaType::Video) {
+            // The replacement may be shorter than the original footage.
+            const Flicks avail = m->info.duration;
+            const Flicks need = c.hasSpeedRamp() ? c.sourceSpan() : Flicks(double(c.duration) * c.speed);
+            if (avail > 0 && c.sourceIn + need > avail) {
+                const Flicks shift = std::min(c.sourceIn, c.sourceIn + need - avail);
+                c.sourceIn -= shift;
+                for (auto it = c.props.begin(); it != c.props.end(); ++it)
+                    for (Keyframe& k : it->keys)
+                        if (it.key() == prop::TimeRemap)
+                            k.value -= time::toSeconds(shift);
+                        else
+                            k.time -= shift;
+                if (avail < need && warnings)
+                    *warnings << QStringLiteral("\"%1\" is shorter than its place in the template; its last frame is held.")
+                                     .arg(m->displayName());
+            }
+            out->withAudio = spec.value("audio").toBool() && m->info.hasAudio;
+        }
+    }
+    scaleClipPixels(c, sc.unit);
+    out->order = spec.value("layer").toDouble(0);
+    out->ref = spec.value("ref").toString();
+    out->parentRef = j.value("parent").toString();
+    out->clip = c;
+    return true;
+}
 
 // Instantiates one layer spec inside [secStart, secEnd]; returns false if skipped.
 bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks secEnd, Placed* out, QStringList* warnings)
@@ -407,6 +519,8 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
     c.duration = end - start;
 
     const QString kind = spec.value("kind").toString();
+    if (kind == QLatin1String("clip"))
+        return instantiateClip(spec, sc, c, out, warnings);
     double baseScale = 100.0; // media fitting; motion presets scale relative to it
     if (kind == QLatin1String("text")) {
         c.kind = ClipKind::Text;
@@ -724,6 +838,16 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
     addLookLayer(in.look.isEmpty() ? tpl.grade : in.look, r.duration, tpl.json.value("gradeLayer").toDouble(0.5), sc,
                  placed);
 
+    // Saved timeline layers: re-link parents to the new clip ids.
+    {
+        QHash<QString, QString> ids;
+        for (const Placed& p : placed)
+            if (!p.ref.isEmpty())
+                ids.insert(p.ref, p.clip.id);
+        for (Placed& p : placed)
+            if (!p.parentRef.isEmpty())
+                p.clip.parentId = ids.value(p.parentRef);
+    }
     // ---- build tracks: one video track per distinct layer order
     QVector<double> orders;
     for (const Placed& p : placed)
@@ -776,6 +900,22 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
         music.props[prop::FadeOut] = fade;
         a1.clips = {music};
         break;
+    }
+    // Sound of saved video layers ("audio": true), linked to the picture.
+    for (Placed& p : placed) {
+        if (!p.withAudio)
+            continue;
+        Clip a = p.clip;
+        a.id = Timeline::newId();
+        a.linkId = Timeline::newId();
+        a.content = {};
+        a.look = {};
+        a.parentId.clear();
+        for (Track& tr : tracks)
+            for (Clip& v : tr.clips)
+                if (v.id == p.clip.id)
+                    v.linkId = a.linkId;
+        edit::overwrite(a2.clips, a);
     }
     tracks << a1 << a2;
     r.tracks = tracks;

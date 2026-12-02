@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PathEditing.h"
+#include "TemplateBuilder.h"
 
 #include "BeatDetector.h"
 #include "LayerContent.h"
@@ -98,8 +99,11 @@ public:
     // generates the video and puts it on the timeline (one undo step). Creates
     // a new project when asked to (or when none is open).
     bool createFromTemplate(const TemplateRequest& request);
+    // Saves the timeline as a user template (<data>/Templates); returns the file path.
+    QString saveTimelineAsTemplate(const TemplateBuildSpec& spec);
     void onCreateFromTemplate();
     void onLogoRevealStudio();
+    void onSaveAsTemplate();
     // Analyses every music clip on the timeline that has no beat data yet.
     int detectBeatsInTimeline();
     const BeatInfo* beatsFor(const MediaItem& m);
@@ -283,6 +287,7 @@ private:
     QAction* m_actAddAdjustment = nullptr;
     QAction* m_actAddCamera = nullptr;
     QAction* m_actFromTemplate = nullptr;
+    QAction* m_actSaveTemplate = nullptr;
     QAction* m_actLogoStudio = nullptr;
     QAction* m_actExport = nullptr;
     QAction* m_actNormalize = nullptr;

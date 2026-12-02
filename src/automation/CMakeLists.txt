@@ -1,5 +1,6 @@
 add_library(mf_automation STATIC
     TemplateEngine.h TemplateEngine.cpp
+    TemplateBuilder.h TemplateBuilder.cpp
     ${CMAKE_SOURCE_DIR}/resources/templates.qrc
 )
 target_include_directories(mf_automation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

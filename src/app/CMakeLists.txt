@@ -22,6 +22,7 @@ add_library(mf_ui STATIC
     ${CMAKE_SOURCE_DIR}/resources/about.qrc
     LayerOps.h LayerOps.cpp
     PathEditing.h PathEditing.cpp
+    SaveTemplateDialog.h SaveTemplateDialog.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
 )
