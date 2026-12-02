@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace mf {
 
@@ -281,14 +282,24 @@ ClipAnalysis analyseClip(const QString& path, bool isVideo, const std::atomic<bo
     return a;
 }
 
+double ClipAnalysis::effectiveScore(int i) const
+{
+    const double q = samples[i].score;
+    if (relevance.size() != samples.size())
+        return q;
+    const double gate = smooth(q, 0.25, 0.45); // unusable pictures never win
+    return gate * (0.35 * q + 0.65 * relevance[i]);
+}
+
 double ClipAnalysis::scoreOf(Flicks start, Flicks length) const
 {
     double sum = 0, mn = 1;
     int n = 0;
-    for (const MomentSample& s : samples)
-        if (s.time >= start && s.time < start + length) {
-            sum += s.score;
-            mn = std::min(mn, double(s.score));
+    for (int i = 0; i < samples.size(); ++i)
+        if (samples[i].time >= start && samples[i].time < start + length) {
+            const double v = effectiveScore(i);
+            sum += v;
+            mn = std::min(mn, v);
             ++n;
         }
     if (n == 0)
@@ -352,8 +363,15 @@ QJsonObject ClipAnalysis::toJson() const
     QJsonArray e;
     for (float v : embedding)
         e.append(double(v));
+    // Frame descriptions: compact (base64 float32).
+    QJsonArray ft, fe;
+    for (int i = 0; i < frameTimes.size() && i < frameEmbeddings.size(); ++i) {
+        ft.append(QString::number(frameTimes[i]));
+        const QVector<float>& v = frameEmbeddings[i];
+        fe.append(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(v.constData()), v.size() * qsizetype(sizeof(float))).toBase64()));
+    }
     return {{"v", 1}, {"valid", valid}, {"duration", QString::number(duration)}, {"rate", sampleRate},
-            {"samples", s}, {"cuts", c}, {"quality", quality}, {"embedding", e}};
+            {"samples", s}, {"cuts", c}, {"quality", quality}, {"embedding", e}, {"frameTimes", ft}, {"frameEmb", fe}};
 }
 
 ClipAnalysis ClipAnalysis::fromJson(const QJsonObject& o)
@@ -383,6 +401,14 @@ ClipAnalysis ClipAnalysis::fromJson(const QJsonObject& o)
     a.quality = o.value("quality").toDouble();
     for (const QJsonValue& v : o.value("embedding").toArray())
         a.embedding.push_back(float(v.toDouble()));
+    const QJsonArray ft = o.value("frameTimes").toArray(), fe = o.value("frameEmb").toArray();
+    for (int i = 0; i < ft.size() && i < fe.size(); ++i) {
+        const QByteArray raw = QByteArray::fromBase64(fe[i].toString().toLatin1());
+        QVector<float> v(raw.size() / qsizetype(sizeof(float)));
+        std::memcpy(v.data(), raw.constData(), size_t(v.size()) * sizeof(float));
+        a.frameTimes.push_back(ft[i].toString().toLongLong());
+        a.frameEmbeddings.push_back(v);
+    }
     return a;
 }
 

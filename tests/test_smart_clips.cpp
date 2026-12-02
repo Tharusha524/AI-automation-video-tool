@@ -25,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <iostream>
 
 using namespace mf;
 
@@ -271,4 +272,100 @@ TEST(MainWindow, CreateVideoPicksBestMomentsAndOrdersClips)
     const QHash<QString, ClipAnalysis> again = w.analyseClips({clips[0].mediaId, clips[1].mediaId}, false);
     EXPECT_EQ(again.size(), 2);
     EXPECT_LT(t.elapsed(), 500);
+}
+
+// ---------------------------------------------------------------- "look for" (semantic moments)
+#include "FrameWriter.h"
+
+namespace {
+QImage beachPicture(int w, int h)
+{
+    QImage img(w, h, QImage::Format_RGB32);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int n = int((x * 7919 + y * 104729) % 31) - 15; // texture (a sharp, real-looking picture)
+            const QColor c = y < h * 2 / 5 ? QColor(120, 180, 240) : y < h * 3 / 5 ? QColor(30, 90, 170) : QColor(230, 210, 160);
+            img.setPixel(x, y, qRgb(std::clamp(c.red() + n, 0, 255), std::clamp(c.green() + n, 0, 255), std::clamp(c.blue() + n, 0, 255)));
+        }
+    return img;
+}
+
+QImage documentPicture(int w, int h)
+{
+    QImage img(w, h, QImage::Format_RGB32);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    p.setPen(Qt::black);
+    QFont f = p.font();
+    f.setPixelSize(h / 18);
+    p.setFont(f);
+    for (int i = 0; i < 14; ++i)
+        p.drawText(w / 20, h / 12 + i * h / 16, QStringLiteral("The quarterly report shows revenue and costs per region."));
+    return img;
+}
+
+// 0-3 s beach, 3-6 s blurry text page, 6-9 s sharp text page, 9-12 s beach.
+QString lookForVideo()
+{
+    const QString f = QDir(test::media().dir).filePath("look_for_12s.mov");
+    if (QFileInfo::exists(f))
+        return f;
+    const QImage beach = beachPicture(480, 270), doc = documentPicture(480, 270);
+    const QImage blurry = doc.scaled(48, 27, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                              .scaled(480, 270, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    FrameWriter w;
+    QString err;
+    if (!w.open(f, QSize(480, 270), {10, 1}, false, &err))
+        return {};
+    for (int i = 0; i < 120; ++i)
+        w.write(i < 30 ? beach : i < 60 ? blurry : i < 90 ? doc : beach, &err);
+    return w.finish(&err) ? f : QString();
+}
+} // namespace
+
+TEST(MainWindow, LookForPicksTheMomentThatShowsIt)
+{
+    const QString clipModel = QDir(kClipDir).filePath("vision_model_quantized.onnx");
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().supportsClip() || !QFileInfo::exists(clipModel))
+        GTEST_SKIP() << "AI plugin or CLIP model not available";
+    const QString before = AppSettings::global()->aiModelPath("clip");
+    AppSettings::global()->setAiModelPath("clip", clipModel);
+    const QString video = lookForVideo();
+    ASSERT_FALSE(video.isEmpty());
+
+    TemplateRequest req;
+    req.tpl = slideshow();
+    req.fileLists["clips"] = {video};
+    req.beatSync = false;
+    req.bestMoments = true;
+    req.lookFor = "a page of printed text";
+    req.projectName = "LookFor";
+    req.canvas = QSize(640, 360);
+    QElapsedTimer t;
+    t.start();
+    ASSERT_TRUE(w.createFromTemplate(req));
+    std::cout << "[ perf ] 12 s clip analysed + described (CLIP, 1 frame/s) and generated in " << t.elapsed() << " ms"
+              << std::endl;
+    const Clip* c = nullptr;
+    for (const Track& tr : w.project()->timeline()->tracks())
+        for (const Clip& cl : tr.clips)
+            if (cl.kind == ClipKind::Media && tr.type == TrackType::Video)
+                c = &cl;
+    ASSERT_TRUE(c);
+    // The sharp text page (6-9 s), not the blurry one (3-6 s) and not the beach.
+    EXPECT_GE(c->sourceIn, 6 * S - S / 4) << "start " << time::toSeconds(c->sourceIn);
+    EXPECT_LE(c->sourceIn + c->duration, 9 * S + S / 4);
+
+    // Looking for the beach instead picks a beach part.
+    req.lookFor = "a beach and the sea";
+    ASSERT_TRUE(w.createFromTemplate(req));
+    for (const Track& tr : w.project()->timeline()->tracks())
+        for (const Clip& cl : tr.clips)
+            if (cl.kind == ClipKind::Media && tr.type == TrackType::Video)
+                c = &cl;
+    const double start = time::toSeconds(c->sourceIn);
+    EXPECT_TRUE(start + 1.5 <= 3.25 || start >= 8.75) << "start " << start;
+    AppSettings::global()->setAiModelPath("clip", before);
 }

@@ -41,6 +41,16 @@ struct ClipAnalysis {
     QVector<Flicks> cuts;           // shot changes (source time)
     double quality = 0;             // overall picture quality 0..1 (the best moments)
     QVector<float> embedding;       // optional AI description (CLIP), empty without AI
+    // Optional CLIP description of one frame per second (for "look for ...").
+    QVector<Flicks> frameTimes;
+    QVector<QVector<float>> frameEmbeddings;
+    // How well each sample matches what the user looks for (0..1), filled in
+    // per request (not saved). Empty = choose by picture quality only.
+    QVector<float> relevance;
+
+    // Score of one sample as used for choosing: picture quality, or with a
+    // wish: relevance, but only on usable pictures (blurry / dark ones can't win).
+    double effectiveScore(int sample) const;
 
     // Best start for a scene of `length` (source time). Never crosses a shot
     // change unless no shot is long enough; prefers the middle when equal.

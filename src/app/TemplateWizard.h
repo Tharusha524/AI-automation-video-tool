@@ -48,6 +48,7 @@ struct TemplateRequest {
     bool beatSync = true;
     bool bestMoments = true;                // use the best part of each video
     bool smartOrder = false;                // best first, similar together, skip duplicates / bad clips
+    QString lookFor;                        // "a person smiling, people celebrating" (CLIP); empty = quality only
     double sceneSeconds = 0;                // 0 = template default
     QString look;                           // "" = template default
     bool newProject = true;
@@ -107,6 +108,7 @@ private:
     QCheckBox* m_beatSync = nullptr;
     QCheckBox* m_bestMoments = nullptr;
     QCheckBox* m_smartOrder = nullptr;
+    QComboBox* m_lookFor = nullptr;
     QDoubleSpinBox* m_sceneLength = nullptr;
     QComboBox* m_look = nullptr;
     QLabel* m_status = nullptr;

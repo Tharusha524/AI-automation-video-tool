@@ -62,6 +62,7 @@
 #include <QFutureWatcher>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QCryptographicHash>
@@ -1933,7 +1934,8 @@ QString MainWindow::saveTimelineAsTemplate(const TemplateBuildSpec& spec)
     return path;
 }
 
-QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled)
+QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled,
+                                                      bool frameDescriptions)
 {
     QHash<QString, ClipAnalysis> out;
     if (cancelled)
@@ -1979,7 +1981,8 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
     }
     QVector<int> todo;
     for (int i = 0; i < jobs.size(); ++i)
-        if (!jobs[i].result.valid || (!clipDir.isEmpty() && jobs[i].result.embedding.isEmpty()))
+        if (!jobs[i].result.valid || (!clipDir.isEmpty() && jobs[i].result.embedding.isEmpty()) ||
+            (!clipDir.isEmpty() && frameDescriptions && jobs[i].result.frameEmbeddings.isEmpty()))
             todo << i;
     if (!todo.isEmpty()) {
         QVector<float> good, bad;
@@ -2011,11 +2014,34 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
                         frame = QImage(j.path);
                     }
                     j.result.embedding = ai().clipImageEmbedding(clipDir, frame);
+                    progress = n * 100 + 92;
                     // CLIP's opinion of the picture adds to the classic quality.
                     if (!j.result.embedding.isEmpty() && !good.isEmpty() && !bad.isEmpty()) {
                         const double g = similarity(j.result.embedding, good), b = similarity(j.result.embedding, bad);
                         const double p = 1.0 / (1.0 + std::exp(-100.0 * (g - b)));
                         j.result.quality = 0.6 * j.result.quality + 0.4 * p;
+                    }
+                }
+                // One description per second (what is shown when).
+                if (!clipDir.isEmpty() && frameDescriptions && j.result.valid && j.result.frameEmbeddings.isEmpty() &&
+                    !cancel) {
+                    if (j.video) {
+                        VideoDecoder dec;
+                        if (dec.open(j.path, 2)) {
+                            const Flicks step = j.result.duration > 600 * kFlicksPerSecond ? 3 * kFlicksPerSecond
+                                                                                           : kFlicksPerSecond;
+                            for (Flicks t = step / 2; t < j.result.duration && !cancel; t += step) {
+                                const QVector<float> e = ai().clipImageEmbedding(clipDir, dec.frameAt(t, QSize(448, 448)));
+                                if (e.isEmpty())
+                                    break;
+                                j.result.frameTimes << t;
+                                j.result.frameEmbeddings << e;
+                                progress = n * 100 + 92 + int(8.0 * double(t) / double(std::max<Flicks>(1, j.result.duration)));
+                            }
+                        }
+                    } else if (!j.result.embedding.isEmpty()) {
+                        j.result.frameTimes << 0;
+                        j.result.frameEmbeddings << j.result.embedding;
                     }
                 }
                 progress = (n + 1) * 100;
@@ -2041,6 +2067,37 @@ QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaId
             out.insert(j.id, j.result);
         }
     return out;
+}
+
+bool MainWindow::applyLookFor(QHash<QString, ClipAnalysis>& analyses, const QString& lookFor)
+{
+    const QString model = configuredModel(m_settings, QStringLiteral("understand"));
+    if (model.isEmpty() || !ai().supportsClip())
+        return false;
+    const QString dir = QFileInfo(model).absolutePath();
+    // Several wishes separated by commas; each phrased the way CLIP was trained.
+    QVector<QVector<float>> wish, neutral;
+    for (QString w : lookFor.split(QRegularExpression(QStringLiteral("[,;\n]")), Qt::SkipEmptyParts)) {
+        w = w.trimmed();
+        if (w.isEmpty())
+            continue;
+        if (!w.startsWith(QLatin1String("a "), Qt::CaseInsensitive) && !w.startsWith(QLatin1String("an "), Qt::CaseInsensitive) &&
+            !w.startsWith(QLatin1String("the "), Qt::CaseInsensitive))
+            w = QStringLiteral("a photo of ") + w;
+        const QVector<float> e = ai().clipTextEmbedding(dir, w);
+        if (!e.isEmpty())
+            wish << e;
+    }
+    for (const char* n : {"a photo", "a photo of a place", "a photo of an object", "a photo of something"}) {
+        const QVector<float> e = ai().clipTextEmbedding(dir, QString::fromLatin1(n));
+        if (!e.isEmpty())
+            neutral << e;
+    }
+    if (wish.isEmpty())
+        return false;
+    for (ClipAnalysis& a : analyses)
+        applyWish(a, wish, neutral);
+    return true;
 }
 
 bool MainWindow::createFromTemplate(const TemplateRequest& req)
@@ -2137,19 +2194,24 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
 
     // 2b. Smart clip choice: best moments of each video, smart order.
     QStringList smartNotes;
-    if (req.bestMoments || req.smartOrder) {
+    const bool lookFor = !req.lookFor.trimmed().isEmpty();
+    if (req.bestMoments || req.smartOrder || lookFor) {
         QStringList ids;
         for (const QString& id : in.media)
             ids << id;
         for (const QStringList& l : in.lists)
             ids << l;
         bool cancelled = false;
-        const QHash<QString, ClipAnalysis> moments = analyseClips(ids, req.smartOrder, &cancelled);
+        QHash<QString, ClipAnalysis> moments = analyseClips(ids, req.smartOrder || lookFor, &cancelled, lookFor);
         if (cancelled) {
             statusBar()->showMessage(tr("Video creation cancelled."), 5000);
             return false;
         }
-        if (req.bestMoments)
+        if (lookFor && !applyLookFor(moments, req.lookFor))
+            smartNotes << tr("\"Look for\" needs the CLIP model (Tools → AI Model Manager); clips were chosen by picture quality.");
+        else if (lookFor)
+            qInfo().noquote() << "Look for:" << req.lookFor;
+        if (req.bestMoments || lookFor)
             in.moments = moments;
         if (req.smartOrder)
             for (auto it = in.lists.begin(); it != in.lists.end(); ++it) {

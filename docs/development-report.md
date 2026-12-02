@@ -165,6 +165,7 @@ Built before the release so nothing from the feature list is missing.
 | **Best moments** (no AI): each video is scored 4×/s for sharpness, exposure, colour, steadiness (camera shake, from 3×3 block motion) and shot changes; each template scene takes the best stretch that does not cross a shot change (before: a fixed part, skipping the first 10 %). Cached on disk | `ClipAnalysis.*`, `GeneratorInput::moments` | tests with a video made of blurry / sharp / shaky / dark parts; 1080p: ~0.1 s per second of video |
 | **Smart order** (option in the wizard): best shot first, strong shot last, similar shots together, near-duplicates and clearly bad clips left out (only when at least 3 good ones remain) | `SmartClips.*` | tests |
 | **CLIP (AI, optional)** understands what clips show: similar shots grouped, duplicates found, picture quality rated; tokenizer identical to the reference, embeddings match the Python reference of the same model | `ClipBpe`, plugin `runModel`, `AiService::clipImageEmbedding` | tests incl. a beach picture vs a page of text |
+| **Look for** (CLIP, optional): pick the moments / clips that show what you ask ("people smiling", "a product close-up"...); blurry or dark frames can never win | `applyWish`, `MainWindow::applyLookFor`, wizard | test with a video of beach / blurry text / sharp text parts |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress

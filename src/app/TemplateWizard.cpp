@@ -188,6 +188,16 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     m_smartOrder = new QCheckBox(tr("Smart order: best shot first, similar shots together, skip duplicates and bad clips"), this);
     m_smartOrder->setToolTip(tr("Uses the AI model CLIP when it is set up (Tools → AI Model Manager); "
                                 "without it, clips are ordered by picture quality."));
+    m_lookFor = new QComboBox(this);
+    m_lookFor->setEditable(true);
+    m_lookFor->addItem(QString());
+    for (const char* w : {"people smiling", "people celebrating, cheering", "a person holding a product",
+                          "a product close-up", "food being prepared, close-up", "a model walking on a runway",
+                          "a football player scoring or celebrating a goal", "a beautiful landscape", "dancing people"})
+        m_lookFor->addItem(QString::fromLatin1(w));
+    m_lookFor->lineEdit()->setPlaceholderText(tr("Optional: what should the clips show? e.g. people smiling"));
+    m_lookFor->setToolTip(tr("Picks the moments (and, with Smart order, the clips) that show this. Uses the AI model CLIP "
+                             "(Tools → AI Model Manager). Separate several wishes with commas."));
     m_sceneLength = new QDoubleSpinBox(this);
     m_sceneLength->setRange(0, 30);
     m_sceneLength->setDecimals(1);
@@ -201,6 +211,7 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     options->addRow(tr("Music"), m_beatSync);
     options->addRow(tr("Clips"), m_bestMoments);
     options->addRow(QString(), m_smartOrder);
+    options->addRow(tr("Look for"), m_lookFor);
     options->addRow(tr("Scene length"), m_sceneLength);
     options->addRow(tr("Colour look"), m_look);
 
@@ -707,6 +718,7 @@ TemplateRequest TemplateWizard::request() const
     r.beatSync = m_beatSync->isChecked();
     r.bestMoments = m_bestMoments->isChecked();
     r.smartOrder = m_smartOrder->isChecked();
+    r.lookFor = m_lookFor->currentText().trimmed();
     r.sceneSeconds = m_sceneLength->isEnabled() ? m_sceneLength->value() : 0.0;
     r.look = m_look->currentData().toString();
     r.newProject = m_destination->currentIndex() == 0;

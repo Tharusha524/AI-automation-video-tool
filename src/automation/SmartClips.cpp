@@ -3,6 +3,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <cmath>
 
 namespace mf {
 
@@ -14,6 +15,44 @@ double similarity(const QVector<float>& a, const QVector<float>& b)
     for (qsizetype i = 0; i < a.size(); ++i)
         d += double(a[i]) * b[i];
     return d;
+}
+
+void applyWish(ClipAnalysis& a, const QVector<QVector<float>>& wish, const QVector<QVector<float>>& neutral)
+{
+    a.relevance.clear();
+    if (wish.isEmpty() || a.frameEmbeddings.isEmpty() || a.samples.isEmpty())
+        return;
+    // CLIP compares like its training: softmax over [wish..., neutral...] with
+    // its logit scale (100); relevance = share of the wish prompts.
+    QVector<double> rel;
+    for (const QVector<float>& f : a.frameEmbeddings) {
+        double w = 0, all = 0, top = -1e9;
+        QVector<double> logits;
+        for (const QVector<float>& t : wish)
+            logits << 100.0 * similarity(f, t);
+        for (const QVector<float>& t : neutral)
+            logits << 100.0 * similarity(f, t);
+        for (double l : logits)
+            top = std::max(top, l);
+        for (int i = 0; i < logits.size(); ++i) {
+            const double e = std::exp(logits[i] - top);
+            all += e;
+            if (i < wish.size())
+                w += e;
+        }
+        rel << (all > 0 ? w / all : 0.0);
+    }
+    double best = 0;
+    a.relevance.resize(a.samples.size());
+    for (int i = 0; i < a.samples.size(); ++i) {
+        int k = 0;
+        for (int j = 1; j < a.frameTimes.size(); ++j)
+            if (std::abs(a.frameTimes[j] - a.samples[i].time) < std::abs(a.frameTimes[k] - a.samples[i].time))
+                k = j;
+        a.relevance[i] = float(rel.value(k));
+        best = std::max(best, rel.value(k));
+    }
+    a.quality = 0.5 * a.quality + 0.5 * best; // clips that show the wish come first
 }
 
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,

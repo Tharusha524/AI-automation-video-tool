@@ -138,7 +138,12 @@ public:
     QString addVoiceOver(const QString& voiceDir, const QString& text, double speed, Flicks at, bool subtitles);
     // Best-moment analysis (and the CLIP description when withAi and the model
     // is set up) of media items, cached on disk. Empty if cancelled.
-    QHash<QString, ClipAnalysis> analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled = nullptr);
+    // frameDescriptions: also describe one frame per second (for "look for").
+    QHash<QString, ClipAnalysis> analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled = nullptr,
+                                              bool frameDescriptions = false);
+    // "Look for" (CLIP): fills each analysis' relevance for the wish
+    // ("a person smiling, people celebrating"). False if CLIP isn't available.
+    bool applyLookFor(QHash<QString, ClipAnalysis>& analyses, const QString& lookFor);
     // Removes the background of a video clip in the background (status bar
     // shows progress, Cancel stops it). When done the clip uses the cut-out
     // (transparent) video. Returns false if it can't start.

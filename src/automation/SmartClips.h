@@ -30,6 +30,12 @@ struct SmartOrderResult {
 // Cosine similarity of two unit-length descriptions (0 if either is missing).
 double similarity(const QVector<float>& a, const QVector<float>& b);
 
+// "Look for": how well each sample of a clip matches the wish (CLIP text
+// embeddings of the wish and of neutral descriptions). Fills a.relevance
+// (frames between described ones take the nearest one) and raises the clip's
+// quality for ordering when the wish is clearly present.
+void applyWish(ClipAnalysis& a, const QVector<QVector<float>>& wish, const QVector<QVector<float>>& neutral);
+
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                             const SmartOrderOptions& options = {});
 
