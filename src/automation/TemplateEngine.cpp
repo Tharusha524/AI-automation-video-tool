@@ -3,6 +3,7 @@
 #include "Effects.h"
 #include "Layers.h"
 #include "MotionPresets.h"
+#include "Particles.h"
 #include "Project.h"
 #include "TimelineCommands.h"
 
@@ -444,6 +445,28 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
         c.content = s.toJson();
     } else if (kind == QLatin1String("adjustment")) {
         c.kind = ClipKind::Adjustment;
+    } else if (kind == QLatin1String("particles")) {
+        c.kind = ClipKind::Particles;
+        bool ok = false;
+        ParticleStyle ps = particlePreset(spec.value("preset").toString(QStringLiteral("confetti")), sc.canvas.width(),
+                                          sc.canvas.height(), &ok);
+        if (!ok && warnings)
+            *warnings << QStringLiteral("Unknown particle preset \"%1\".").arg(spec.value("preset").toString());
+        QJsonObject json = ps.toJson();
+        static const QSet<QString> pixels = {"originX", "originY", "emitterWidth", "emitterHeight",
+                                             "speed", "gravity", "size", "wobble"};
+        const QJsonObject over = spec.value("particles").toObject();
+        for (auto it = over.begin(); it != over.end(); ++it) {
+            if (it.key() == QLatin1String("colors")) {
+                QJsonArray cols;
+                for (const QJsonValue& v : it.value().toArray())
+                    cols.append(substitute(sc, v.toString()));
+                json[it.key()] = cols;
+            } else {
+                json[it.key()] = pixels.contains(it.key()) ? QJsonValue(it.value().toDouble() * sc.unit) : it.value();
+            }
+        }
+        c.content = ParticleStyle::fromJson(json).toJson();
     } else if (kind == QLatin1String("camera")) {
         c.kind = ClipKind::Camera;
     } else if (kind == QLatin1String("media")) {

@@ -1,6 +1,7 @@
 #include "TimelineWidget.h"
 
 #include "AudioGain.h"
+#include "Particles.h"
 #include "EffectsPanel.h"
 #include "MediaListModel.h"
 #include "Project.h"
@@ -535,6 +536,7 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                                : c.kind == ClipKind::Shape      ? QColor(0x1f, 0x8a, 0x86)
                                : c.kind == ClipKind::Adjustment ? QColor(0x6d, 0x3f, 0x9e)
                                : c.kind == ClipKind::Camera     ? QColor(0x8a, 0x7a, 0x2a)
+                               : c.kind == ClipKind::Particles  ? QColor(0x9e, 0x3f, 0x7a)
                                                                 : QColor(0x5a, 0x5c, 0x63))
                   : m && !m->missing ? clipColour(row.type == TrackType::Audio ? MediaType::Audio : m->type)
                                      : QColor(0x7a, 0x20, 0x20);
@@ -660,7 +662,13 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
             name = tr("Solid Colour");
         else if (c.kind == ClipKind::Adjustment)
             name = tr("Adjustment Layer");
-        else if (c.kind == ClipKind::Camera)
+        else if (c.kind == ClipKind::Particles) {
+            const QString preset = ParticleStyle::fromJson(c.content).preset;
+            name = tr("✦ Particles");
+            for (const ParticlePreset& pp : particlePresets())
+                if (pp.id == preset)
+                    name = QStringLiteral("✦ ") + pp.name;
+        } else if (c.kind == ClipKind::Camera)
             name = tr("Camera");
         if (c.speed != 1.0 || c.reversed)
             name += QStringLiteral("  [%1%2]").arg(c.reversed ? QStringLiteral("◀ ") : QString())

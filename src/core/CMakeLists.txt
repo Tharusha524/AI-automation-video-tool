@@ -10,6 +10,7 @@ add_library(mf_core STATIC
     TimelineCommands.h TimelineCommands.cpp
     MotionPresets.h MotionPresets.cpp
     AudioGain.h AudioGain.cpp
+    Particles.h Particles.cpp
     AppPaths.h AppPaths.cpp
     AppSettings.h AppSettings.cpp
     Logger.h Logger.cpp

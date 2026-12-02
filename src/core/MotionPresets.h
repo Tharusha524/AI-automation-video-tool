@@ -14,6 +14,7 @@ struct MotionPreset {
     QString id;
     QString name;
     QString description;
+    bool camera = false; // for Camera layers (2.5D camera moves)
 };
 
 const QVector<MotionPreset>& motionPresets();

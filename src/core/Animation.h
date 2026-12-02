@@ -90,6 +90,7 @@ inline const QString CamZoom = QStringLiteral("camera.zoom"); // distance to the
 inline const QString CamFocus = QStringLiteral("camera.focus");       // focus distance (px)
 inline const QString CamAperture = QStringLiteral("camera.aperture"); // depth-of-field blur (0 = off)
 // Audio clips (Phase 8)
+inline const QString PathOffset = QStringLiteral("text.pathOffset"); // px along the text path
 inline const QString Volume = QStringLiteral("audio.volume");   // dB, 0 = unchanged (keyframeable)
 inline const QString Pan = QStringLiteral("audio.pan");         // -100 (left) .. 100 (right)
 inline const QString FadeIn = QStringLiteral("audio.fadeIn");   // seconds

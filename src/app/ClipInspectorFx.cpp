@@ -401,6 +401,7 @@ void ClipInspector::buildCameraSection()
     addRow(f, prop::CamZoom, 50, 100000, 10, QStringLiteral(" px"));
     addRow(f, prop::CamFocus, 1, 100000, 10, QStringLiteral(" px"));
     addRow(f, prop::CamAperture, 0, 100, 1, QString());
+    f->addRow(tr("Camera move"), motionRow(g, true));
     f->addRow(note(tr("The camera affects layers marked \"3D layer\" (Compositing section). Give them different "
                       "Depth (Z) values, then animate Camera X / Dolly for parallax. Aperture blurs layers "
                       "away from the focus distance."),

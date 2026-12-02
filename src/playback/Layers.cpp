@@ -1,5 +1,7 @@
 #include "Layers.h"
 
+#include "Particles.h"
+
 #include <QFontMetricsF>
 #include <QHash>
 #include <QMutex>
@@ -10,6 +12,7 @@
 #include <QJsonDocument>
 
 #include <cmath>
+#include <optional>
 #include <numbers>
 
 namespace mf {
@@ -38,7 +41,10 @@ QRectF contentRect(const RenderContext& ctx, const Clip& c, Flicks t)
     }
     case ClipKind::Text: {
         const TextStyle style = TextStyle::fromJson(c.content);
-        size = layoutText(style, c.value(prop::Tracking, t))->bounds.size();
+        const QRectF b = textBounds(style, c.value(prop::Tracking, t), c.value(prop::PathOffset, t));
+        // Symmetric around the layer origin so the anchor stays centred.
+        size = QSizeF(2 * std::max(std::abs(b.left()), std::abs(b.right())),
+                      2 * std::max(std::abs(b.top()), std::abs(b.bottom())));
         break;
     }
     case ClipKind::Shape: {
@@ -49,6 +55,7 @@ QRectF contentRect(const RenderContext& ctx, const Clip& c, Flicks t)
     case ClipKind::Solid:
     case ClipKind::Adjustment:
     case ClipKind::Camera:
+    case ClipKind::Particles:
         size = canvas;
         break;
     }
@@ -304,9 +311,12 @@ UnitState evaluateTextAnimation(const TextAnimation& a, bool isIn, int unitIndex
     const double total = a.totalSeconds(unitCount);
     const double start = isIn ? rank * a.stagger : (clipSec - total) + rank * a.stagger;
     const double raw = std::clamp((localSec - start) / a.duration, 0.0, 1.0);
-    double p = a.type == TextAnimation::Type::Typewriter ? (raw > 0.0 ? 1.0 : 0.0) : a.easing.apply(raw);
+    const bool steps = a.type == TextAnimation::Type::Typewriter || a.type == TextAnimation::Type::Scramble ||
+                       a.type == TextAnimation::Type::Glitch;
+    double p = a.type == TextAnimation::Type::Typewriter ? (raw > 0.0 ? 1.0 : 0.0) : steps ? raw : a.easing.apply(raw);
     if (!isIn)
         p = 1.0 - p;
+    s.step = int(std::floor(localSec * 20.0));
 
     switch (a.type) {
     case TextAnimation::Type::None: break;
@@ -330,21 +340,73 @@ UnitState evaluateTextAnimation(const TextAnimation& a, bool isIn, int unitIndex
         s.opacity = std::clamp(p, 0.0, 1.0);
         break;
     }
+    case TextAnimation::Type::Scramble:
+        // Random characters while "decoding", then the real one.
+        s.opacity = p > 0.0 ? 1.0 : 0.0;
+        s.scramble = p > 0.0 && p < 1.0;
+        break;
+    case TextAnimation::Type::Glitch: {
+        s.opacity = p > 0.0 ? 1.0 : 0.0;
+        if (p > 0.0 && p < 1.0) {
+            const double k = 1.0 - p;
+            quint32 h = quint32(unitIndex) * 2246822519u ^ quint32(s.step) * 3266489917u;
+            h ^= h >> 15;
+            const double r1 = double(h & 0xFFFF) / 65535.0, r2 = double((h >> 16) & 0xFFFF) / 65535.0;
+            s.dx = (r1 - 0.5) * 0.5 * fontSize * k;
+            s.opacity = r2 < 0.25 * k ? 0.0 : 1.0; // flicker
+            s.glitch = k;
+        }
+        break;
+    }
     }
     return s;
 }
 
-void drawText(QPainter& p, const TextStyle& style, double tracking, double localSec, double clipSec)
+QTransform textPathTransform(const TextStyle& style, QPointF c, double offset)
+{
+    QTransform m;
+    if (style.pathType == 1) { // arc around a circle centred (0, R)
+        const double R = style.pathRadius;
+        const double theta = (c.x() + offset) / R;
+        const double r = R - c.y();
+        m.translate(r * std::sin(theta), R - r * std::cos(theta));
+        m.rotateRadians(theta);
+        m.translate(-c.x(), -c.y());
+    } else if (style.pathType == 2) { // sine wave
+        const double k = 2.0 * std::numbers::pi / style.waveLength;
+        const double ph = (c.x() + offset) * k;
+        m.translate(c.x(), c.y() + style.waveAmplitude * std::sin(ph));
+        m.rotateRadians(std::atan(style.waveAmplitude * k * std::cos(ph)));
+        m.translate(-c.x(), -c.y());
+    }
+    return m;
+}
+
+QRectF textBounds(const TextStyle& style, double tracking, double pathOffset)
+{
+    const auto layout = layoutText(style, tracking);
+    if (style.pathType == 0)
+        return layout->bounds;
+    QRectF r;
+    for (const TextElement& e : layout->chars)
+        r |= textPathTransform(style, e.bounds.center(), pathOffset).mapRect(e.bounds);
+    return r.isEmpty() ? layout->bounds : r;
+}
+
+void drawText(QPainter& p, const TextStyle& style, double tracking, double localSec, double clipSec, double pathOffset)
 {
     const auto layout = layoutText(style, tracking);
     auto unitOf = [](TextAnimation::Unit u) { return int(u); };
     const bool inOn = style.in.type != TextAnimation::Type::None;
     const bool outOn = style.out.type != TextAnimation::Type::None;
-    // Draw at the finest granularity any active animator needs.
+    auto perChar = [](TextAnimation::Type t) {
+        return t == TextAnimation::Type::Tracking || t == TextAnimation::Type::Scramble || t == TextAnimation::Type::Glitch;
+    };
+    // Draw at the finest granularity any active animator (or the path) needs.
     int gran = 2; // 0 char, 1 word, 2 line
     if (inOn) gran = std::min(gran, unitOf(style.in.unit));
     if (outOn) gran = std::min(gran, unitOf(style.out.unit));
-    if (style.in.type == TextAnimation::Type::Tracking || style.out.type == TextAnimation::Type::Tracking)
+    if (perChar(style.in.type) || perChar(style.out.type) || style.pathType != 0)
         gran = 0;
     const QVector<TextElement>& elems = gran == 0 ? layout->chars : gran == 1 ? layout->words : layout->lines;
 
@@ -357,43 +419,175 @@ void drawText(QPainter& p, const TextStyle& style, double tracking, double local
                                                    : layout->lineCount;
     };
 
-    const QColor fill = QColor::fromRgba(style.fill);
+    // Fill: solid, or a linear gradient across the whole text block.
+    QBrush fill(QColor::fromRgba(style.fill));
+    if (style.fill2 >> 24) {
+        const QRectF b = textBounds(style, tracking, pathOffset);
+        const double a = style.gradientAngle * std::numbers::pi / 180.0;
+        const QPointF d(std::cos(a), std::sin(a));
+        const double half = (std::abs(d.x()) * b.width() + std::abs(d.y()) * b.height()) / 2.0;
+        QLinearGradient g(b.center() - d * half, b.center() + d * half);
+        g.setColorAt(0, QColor::fromRgba(style.fill));
+        g.setColorAt(1, QColor::fromRgba(style.fill2));
+        fill = QBrush(g);
+    }
     const QColor stroke = QColor::fromRgba(style.stroke);
     const bool hasStroke = style.strokeWidth > 0.0 && stroke.alpha() > 0;
     QPen pen(stroke, style.strokeWidth * 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin); // half hidden under fill
     const double baseOpacity = p.opacity();
+    static const QString scrambleChars = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&@$*+=<>/?");
+    std::optional<QFont> font;
 
     for (const TextElement& e : elems) {
         UnitState st;
-        if (inOn) {
-            const UnitState a = evaluateTextAnimation(style.in, true, unitIndex(e, style.in.unit),
-                                                      unitCount(style.in.unit), localSec, clipSec, style.size);
+        for (int k = 0; k < 2; ++k) {
+            const bool isIn = k == 0;
+            const TextAnimation& anim = isIn ? style.in : style.out;
+            if (anim.type == TextAnimation::Type::None)
+                continue;
+            const UnitState a = evaluateTextAnimation(anim, isIn, unitIndex(e, anim.unit), unitCount(anim.unit), localSec,
+                                                      clipSec, style.size);
             st.opacity *= a.opacity;
             st.dx += a.dx;
             st.dy += a.dy;
             st.scale *= a.scale;
-        }
-        if (outOn) {
-            const UnitState a = evaluateTextAnimation(style.out, false, unitIndex(e, style.out.unit),
-                                                      unitCount(style.out.unit), localSec, clipSec, style.size);
-            st.opacity *= a.opacity;
-            st.dx += a.dx;
-            st.dy += a.dy;
-            st.scale *= a.scale;
+            st.scramble = st.scramble || a.scramble;
+            st.glitch = std::max(st.glitch, a.glitch);
+            st.step = a.step;
         }
         if (st.opacity <= 0.0 || st.scale <= 0.0)
             continue;
+        QPainterPath path = e.path;
+        if (st.scramble) {
+            if (!font)
+                font = makeFont(style);
+            const quint32 h = quint32(e.charIndex) * 2654435761u ^ quint32(st.step) * 97u;
+            QPainterPath glyph;
+            glyph.addText(0, 0, *font, scrambleChars.mid(int(h % quint32(scrambleChars.size())), 1));
+            path = QTransform::fromTranslate(e.bounds.center().x() - glyph.boundingRect().center().x(),
+                                             e.bounds.center().y() - glyph.boundingRect().center().y())
+                       .map(glyph);
+        }
         p.save();
         p.setOpacity(baseOpacity * st.opacity);
+        if (style.pathType != 0)
+            p.setTransform(textPathTransform(style, e.bounds.center(), pathOffset), true);
         const QPointF c = e.bounds.center();
         p.translate(c.x() + st.dx, c.y() + st.dy);
         p.scale(st.scale, st.scale);
         p.translate(-c.x(), -c.y());
+        if (st.glitch > 0.0) { // RGB split copies behind the text
+            const double off = st.glitch * 0.08 * style.size;
+            p.fillPath(QTransform::fromTranslate(-off, 0).map(path), QColor(255, 0, 80, 170));
+            p.fillPath(QTransform::fromTranslate(off, 0).map(path), QColor(0, 230, 255, 170));
+        }
         if (hasStroke)
-            p.strokePath(e.path, pen);
-        p.fillPath(e.path, fill);
+            p.strokePath(path, pen);
+        p.fillPath(path, fill);
         p.restore();
     }
+}
+
+// ============================================================== particles
+void drawParticles(QPainter& p, const ParticleStyle& s, double seconds)
+{
+    const QVector<Particle> parts = simulateParticles(s, seconds);
+    if (parts.isEmpty())
+        return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (s.additive)
+        p.setCompositionMode(QPainter::CompositionMode_Plus);
+    const double baseOpacity = p.opacity();
+    // Soft glow sprites (one per colour), drawn scaled: much faster than a
+    // radial gradient per particle.
+    static thread_local QHash<quint32, QImage> sprites;
+    auto sprite = [&](quint32 argb) -> const QImage& {
+        auto it = sprites.find(argb);
+        if (it == sprites.end()) {
+            QImage img(64, 64, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            QPainter g(&img);
+            g.setRenderHint(QPainter::Antialiasing);
+            QRadialGradient rg(32, 32, 32);
+            const QColor c = QColor::fromRgba(argb);
+            QColor mid = c, edge = c;
+            mid.setAlphaF(c.alphaF() * 0.35);
+            edge.setAlpha(0);
+            rg.setColorAt(0, c);
+            rg.setColorAt(0.35, mid);
+            rg.setColorAt(1, edge);
+            g.fillRect(img.rect(), rg);
+            g.end();
+            if (sprites.size() > 64)
+                sprites.clear();
+            it = sprites.insert(argb, img);
+        }
+        return it.value();
+    };
+    static const QPainterPath star = [] {
+        QPainterPath path;
+        for (int i = 0; i < 10; ++i) {
+            const double r = i % 2 ? 0.2 : 0.5, a = -std::numbers::pi / 2 + i * std::numbers::pi / 5;
+            const QPointF pt(r * std::cos(a), r * std::sin(a));
+            if (i == 0) path.moveTo(pt); else path.lineTo(pt);
+        }
+        path.closeSubpath();
+        return path;
+    }();
+    for (const Particle& q : parts) {
+        const QColor col = QColor::fromRgba(q.color);
+        p.setOpacity(baseOpacity * q.opacity);
+        p.save();
+        p.translate(q.pos);
+        const double sz = q.size;
+        switch (s.shape) {
+        case ParticleStyle::Shape::Circle:
+            p.setPen(Qt::NoPen);
+            p.setBrush(col);
+            p.drawEllipse(QPointF(0, 0), sz / 2, sz / 2);
+            break;
+        case ParticleStyle::Shape::Square:
+            p.rotate(q.angle);
+            p.fillRect(QRectF(-sz / 2, -sz / 2, sz, sz), col);
+            break;
+        case ParticleStyle::Shape::Confetti: {
+            p.rotate(q.angle);
+            // Paper flutter: the piece turns, so its height shrinks and grows.
+            const double flip = std::abs(std::cos(q.angle * std::numbers::pi / 90.0)) * 0.8 + 0.2;
+            p.fillRect(QRectF(-sz / 2, -sz * 0.3 * flip, sz, sz * 0.6 * flip), col);
+            break;
+        }
+        case ParticleStyle::Shape::Star:
+            p.rotate(q.angle);
+            p.scale(sz, sz);
+            p.fillPath(star, col);
+            break;
+        case ParticleStyle::Shape::Streak: {
+            const double v = std::hypot(q.velocity.x(), q.velocity.y());
+            const double len = std::clamp(v * 0.035, sz * 2, sz * 30);
+            p.rotate(std::atan2(q.velocity.y(), q.velocity.x()) * 180.0 / std::numbers::pi);
+            QLinearGradient g(-len, 0, 0, 0);
+            QColor tail = col;
+            tail.setAlpha(0);
+            g.setColorAt(0, tail);
+            g.setColorAt(1, col);
+            p.setPen(QPen(QBrush(g), std::max(1.0, sz), Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(-len, 0), QPointF(0, 0));
+            break;
+        }
+        case ParticleStyle::Shape::Glow:
+            p.drawImage(QRectF(-sz, -sz, 2 * sz, 2 * sz), sprite(q.color));
+            break;
+        case ParticleStyle::Shape::Ring:
+            p.setPen(QPen(col, std::max(1.0, sz * 0.1)));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(QPointF(0, 0), sz / 2, sz / 2);
+            break;
+        }
+        p.restore();
+    }
+    p.restore();
 }
 
 // ================================================================= shapes

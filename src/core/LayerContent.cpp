@@ -15,6 +15,7 @@ QString clipKindName(ClipKind k)
     case ClipKind::Solid: return QStringLiteral("Solid Colour");
     case ClipKind::Adjustment: return QStringLiteral("Adjustment Layer");
     case ClipKind::Camera: return QStringLiteral("Camera");
+    case ClipKind::Particles: return QStringLiteral("Particles");
     }
     return {};
 }
@@ -65,7 +66,7 @@ QJsonObject TextAnimation::toJson() const
 TextAnimation TextAnimation::fromJson(const QJsonObject& o)
 {
     TextAnimation a;
-    a.type = Type(std::clamp(o.value("type").toInt(), 0, int(Type::Tracking)));
+    a.type = Type(std::clamp(o.value("type").toInt(), 0, int(Type::Glitch)));
     a.unit = Unit(std::clamp(o.value("unit").toInt(), 0, int(Unit::Line)));
     a.order = Order(std::clamp(o.value("order").toInt(), 0, int(Order::Random)));
     a.duration = std::max(0.01, o.value("duration").toDouble(a.duration));
@@ -84,6 +85,8 @@ QString TextAnimation::typeName(Type t)
     case Type::Pop: return QStringLiteral("Pop");
     case Type::Typewriter: return QStringLiteral("Typewriter");
     case Type::Tracking: return QStringLiteral("Tracking");
+    case Type::Scramble: return QStringLiteral("Scramble (decode)");
+    case Type::Glitch: return QStringLiteral("Glitch");
     }
     return {};
 }
@@ -91,7 +94,7 @@ QString TextAnimation::typeName(Type t)
 // ------------------------------------------------------------------ text
 QJsonObject TextStyle::toJson() const
 {
-    return {{"text", text},
+    QJsonObject o{{"text", text},
             {"family", family},
             {"size", size},
             {"weight", weight},
@@ -103,6 +106,18 @@ QJsonObject TextStyle::toJson() const
             {"align", align},
             {"in", in.toJson()},
             {"out", out.toJson()}};
+    // Optional features are only written when used (older layouts unchanged).
+    if (fill2 >> 24) {
+        o["fill2"] = colorToString(fill2);
+        o["gradientAngle"] = gradientAngle;
+    }
+    if (pathType != 0) {
+        o["pathType"] = pathType;
+        o["pathRadius"] = pathRadius;
+        o["waveAmplitude"] = waveAmplitude;
+        o["waveLength"] = waveLength;
+    }
+    return o;
 }
 
 TextStyle TextStyle::fromJson(const QJsonObject& o)
@@ -120,6 +135,14 @@ TextStyle TextStyle::fromJson(const QJsonObject& o)
     s.align = std::clamp(o.value("align").toInt(s.align), 0, 2);
     s.in = TextAnimation::fromJson(o.value("in").toObject());
     s.out = TextAnimation::fromJson(o.value("out").toObject());
+    s.fill2 = colorFromString(o.value("fill2").toString(), 0);
+    s.gradientAngle = o.value("gradientAngle").toDouble(s.gradientAngle);
+    s.pathType = std::clamp(o.value("pathType").toInt(0), 0, 2);
+    s.pathRadius = o.value("pathRadius").toDouble(s.pathRadius);
+    if (std::abs(s.pathRadius) < 20)
+        s.pathRadius = s.pathRadius < 0 ? -20 : 20;
+    s.waveAmplitude = std::clamp(o.value("waveAmplitude").toDouble(s.waveAmplitude), -2000.0, 2000.0);
+    s.waveLength = std::clamp(o.value("waveLength").toDouble(s.waveLength), 20.0, 20000.0);
     return s;
 }
 

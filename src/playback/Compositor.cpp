@@ -1,5 +1,7 @@
 #include "Compositor.h"
 
+#include "Particles.h"
+
 #include "Layers.h"
 #include "Thumbnailer.h"
 #include "VideoDecoder.h"
@@ -180,7 +182,7 @@ void Compositor::drawContent(QPainter& p, const RenderContext& ctx, const LayerS
     case ClipKind::Text: {
         const TextStyle style = TextStyle::fromJson(c.content);
         drawText(p, style, c.value(prop::Tracking, t), time::toSeconds(c.sourceTime(t)),
-                 time::toSeconds(c.sourceTime(c.end())));
+                 time::toSeconds(c.sourceTime(c.end())), c.value(prop::PathOffset, t));
         break;
     }
     case ClipKind::Shape:
@@ -188,6 +190,9 @@ void Compositor::drawContent(QPainter& p, const RenderContext& ctx, const LayerS
         break;
     case ClipKind::Solid:
         p.fillRect(L.content, QColor::fromRgba(SolidStyle::fromJson(c.content).color));
+        break;
+    case ClipKind::Particles:
+        drawParticles(p, ParticleStyle::fromJson(c.content), time::toSeconds(c.sourceTime(t) - c.sourceIn));
         break;
     case ClipKind::Adjustment:
     case ClipKind::Camera:

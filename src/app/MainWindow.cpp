@@ -21,6 +21,7 @@
 #include "Layers.h"
 #include "MonitorPanel.h"
 #include "PlaybackEngine.h"
+#include "Particles.h"
 #include "Proxy.h"
 #include "RenderQueue.h"
 #include "RenderQueuePanel.h"
@@ -487,6 +488,16 @@ void MainWindow::createMenus()
     shapes->addAction(m_actAddStar);
     shapes->addAction(m_actAddPolygon);
     layerMenu->addAction(m_actAddSolid);
+    m_particleMenu = layerMenu->addMenu(tr("Add Particles"));
+    for (const ParticlePreset& pp : particlePresets()) {
+        QAction* a = m_particleMenu->addAction(pp.name, this, [this, id = pp.id] {
+            if (m_project)
+                addLayer(ClipKind::Particles,
+                         particlePreset(id, m_project->settings().width, m_project->settings().height).toJson());
+        });
+        a->setToolTip(pp.description);
+    }
+    m_particleMenu->setToolTipsVisible(true);
     layerMenu->addSeparator();
     layerMenu->addAction(m_actAddAdjustment);
     layerMenu->addAction(m_actAddCamera);
@@ -1375,6 +1386,8 @@ void MainWindow::updateActions()
                        m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid, m_actAddAdjustment,
                        m_actAddCamera, m_actDetectBeats, m_actExport, m_actNormalize, m_actDuck})
         a->setEnabled(has);
+    if (m_particleMenu)
+        m_particleMenu->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
     m_actRedo->setEnabled(s && s->canRedo());

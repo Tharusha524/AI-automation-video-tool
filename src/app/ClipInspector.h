@@ -87,6 +87,10 @@ private:
     void buildEffectsSection();
     void buildCameraSection();
     void buildAudioSection();
+    void buildParticlesSection();
+    void buildTextStyleBox();
+    // Motion preset picker (layer presets, or camera moves for Camera layers).
+    QWidget* motionRow(QWidget* parent, bool camera);
     static QString structureSignature(const Clip& c);
 
     QPointer<Project> m_project;

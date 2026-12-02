@@ -10,13 +10,13 @@
 
 namespace mf {
 
-enum class ClipKind { Media = 0, Text = 1, Shape = 2, Solid = 3, Adjustment = 4, Camera = 5 };
+enum class ClipKind { Media = 0, Text = 1, Shape = 2, Solid = 3, Adjustment = 4, Camera = 5, Particles = 6 };
 
 QString clipKindName(ClipKind k);
 
 // Per-character / per-word / per-line text animation ("animator").
 struct TextAnimation {
-    enum class Type { None = 0, Fade, SlideUp, SlideDown, Pop, Typewriter, Tracking };
+    enum class Type { None = 0, Fade, SlideUp, SlideDown, Pop, Typewriter, Tracking, Scramble, Glitch };
     enum class Unit { Character = 0, Word, Line };
     enum class Order { Forward = 0, Backward, FromCentre, Random };
 
@@ -47,6 +47,14 @@ struct TextStyle {
     double strokeWidth = 0.0;
     double lineSpacing = 1.15;    // multiple of the font size
     int align = 1;                // 0 left, 1 centre, 2 right
+    // Gradient fill: active when fill2 is not transparent.
+    quint32 fill2 = 0x00000000;
+    double gradientAngle = 90.0;  // degrees: 90 = top to bottom
+    // Text on a path: 0 straight, 1 arc, 2 wave.
+    int pathType = 0;
+    double pathRadius = 700.0;    // arc: + arches up, - curves like a smile
+    double waveAmplitude = 40.0;  // wave (px)
+    double waveLength = 500.0;    // wave (px)
     TextAnimation in;             // plays at the start of the clip
     TextAnimation out;            // plays at the end of the clip
 

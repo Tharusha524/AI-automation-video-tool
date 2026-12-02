@@ -1,6 +1,7 @@
 #include "ClipInspector.h"
 
 #include "MotionPresets.h"
+#include "Particles.h"
 #include "Project.h"
 #include "TimelineCommands.h"
 
@@ -14,6 +15,8 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QJsonObject>
+#include <QSignalBlocker>
+#include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
 #include <QPlainTextEdit>
@@ -299,6 +302,8 @@ void ClipInspector::rebuild()
         buildShapeSection();
     if (c->kind == ClipKind::Solid)
         buildSolidSection();
+    if (c->kind == ClipKind::Particles)
+        buildParticlesSection();
 
     auto* tg = group(tr("Transform"), m_body);
     auto* tf = formFor(tg);
@@ -311,40 +316,7 @@ void ClipInspector::rebuild()
     addRow(tf, prop::AnchorX, -20000, 20000, 1, QStringLiteral(" px"));
     addRow(tf, prop::AnchorY, -20000, 20000, 1, QStringLiteral(" px"));
 
-    // One-click motion presets: they write ordinary keyframes (replacing the
-    // position / scale / rotation / opacity animation), editable afterwards.
-    auto* motionRow = new QWidget(tg);
-    auto* mh = new QHBoxLayout(motionRow);
-    mh->setContentsMargins(0, 0, 0, 0);
-    auto* motion = new QComboBox(motionRow);
-    motion->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    motion->setMinimumContentsLength(8);
-    for (const MotionPreset& mp : motionPresets()) {
-        motion->addItem(mp.name, mp.id);
-        motion->setItemData(motion->count() - 1, mp.description, Qt::ToolTipRole);
-    }
-    auto* strength = new QSpinBox(motionRow);
-    strength->setRange(10, 400);
-    strength->setValue(100);
-    strength->setSuffix(QStringLiteral(" %"));
-    strength->setToolTip(tr("Strength of the movement"));
-    auto* apply = new QToolButton(motionRow);
-    apply->setText(tr("Apply"));
-    apply->setToolTip(tr("Replace this layer's transform animation with the preset (undoable)"));
-    mh->addWidget(motion, 1);
-    mh->addWidget(strength);
-    mh->addWidget(apply);
-    tf->addRow(tr("Motion"), motionRow);
-    connect(apply, &QToolButton::clicked, this, [this, motion, strength] {
-        if (!m_project)
-            return;
-        const QString id = motion->currentData().toString();
-        const QSizeF canvas(m_project->settings().width, m_project->settings().height);
-        const double k = strength->value() / 100.0;
-        timeline_ops::updateClip(
-            *m_project, m_clipId, [&](Clip& c) { applyMotionPresetRelative(c, id, canvas, k); },
-            tr("Apply Motion \"%1\"").arg(motion->currentText()));
-    });
+    tf->addRow(tr("Motion"), motionRow(tg, false));
     m_layout->addWidget(tg);
 
     if (c->kind == ClipKind::Media) {
@@ -440,7 +412,7 @@ void ClipInspector::buildAnimationBox(const QString& field, const QString& title
     auto* g = group(title, m_body);
     auto* f = formFor(g);
     auto* type = new QComboBox(g);
-    for (int t = 0; t <= int(TextAnimation::Type::Tracking); ++t)
+    for (int t = 0; t <= int(TextAnimation::Type::Glitch); ++t)
         type->addItem(TextAnimation::typeName(TextAnimation::Type(t)), t);
     auto* unit = new QComboBox(g);
     unit->addItems({tr("Character"), tr("Word"), tr("Line")});
@@ -602,6 +574,7 @@ void ClipInspector::buildTextSection()
         strokeW->setValue(s.strokeWidth);
     });
 
+    buildTextStyleBox();
     buildAnimationBox(QStringLiteral("in"), tr("Animate In"));
     buildAnimationBox(QStringLiteral("out"), tr("Animate Out"));
 }
@@ -730,6 +703,289 @@ void ClipInspector::buildAudioSection()
     af->addRow(note);
     connect(normalize, &QPushButton::clicked, this, [this] { emit normalizeRequested(m_clipId); });
     m_layout->addWidget(ag);
+}
+
+QWidget* ClipInspector::motionRow(QWidget* parent, bool camera)
+{
+    // One-click presets write ordinary keyframes (editable afterwards).
+    auto* row = new QWidget(parent);
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* motion = new QComboBox(row);
+    motion->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    motion->setMinimumContentsLength(8);
+    for (const MotionPreset& mp : motionPresets()) {
+        if (mp.camera != camera)
+            continue;
+        motion->addItem(mp.name, mp.id);
+        motion->setItemData(motion->count() - 1, mp.description, Qt::ToolTipRole);
+    }
+    auto* strength = new QSpinBox(row);
+    strength->setRange(10, 400);
+    strength->setValue(100);
+    strength->setSuffix(QStringLiteral(" %"));
+    strength->setToolTip(tr("Strength of the movement"));
+    auto* apply = new QToolButton(row);
+    apply->setText(tr("Apply"));
+    apply->setToolTip(camera ? tr("Replace the camera animation with this move (undoable)")
+                             : tr("Replace this layer's transform animation with the preset (undoable)"));
+    h->addWidget(motion, 1);
+    h->addWidget(strength);
+    h->addWidget(apply);
+    connect(apply, &QToolButton::clicked, this, [this, motion, strength, camera] {
+        if (!m_project)
+            return;
+        const QString id = motion->currentData().toString();
+        const QSizeF canvas(m_project->settings().width, m_project->settings().height);
+        const double k = strength->value() / 100.0;
+        timeline_ops::updateClip(
+            *m_project, m_clipId,
+            [&](Clip& c) {
+                if (camera)
+                    applyMotionPreset(c, id, canvas, k);
+                else
+                    applyMotionPresetRelative(c, id, canvas, k);
+            },
+            tr("Apply Motion \"%1\"").arg(motion->currentText()));
+    });
+    return row;
+}
+
+void ClipInspector::buildTextStyleBox()
+{
+    auto* g = group(tr("Text Style"), m_body);
+    auto* f = formFor(g);
+    // Gradient fill
+    auto* gradRow = new QHBoxLayout;
+    gradRow->addWidget(colourButton(QStringLiteral("fill2")));
+    auto* angle = new QDoubleSpinBox(g);
+    angle->setRange(-360, 360);
+    angle->setSuffix(QStringLiteral("°"));
+    angle->setKeyboardTracking(false);
+    angle->setToolTip(tr("Gradient direction: 90° = top to bottom, 0° = left to right"));
+    gradRow->addWidget(angle, 1);
+    auto* noGrad = new QToolButton(g);
+    noGrad->setText(QStringLiteral("✕"));
+    noGrad->setToolTip(tr("No gradient (solid fill)"));
+    gradRow->addWidget(noGrad);
+    f->addRow(tr("Gradient to"), gradRow);
+    // Path
+    auto* path = new QComboBox(g);
+    path->addItems({tr("Straight"), tr("Arc"), tr("Wave")});
+    auto num = [g](double min, double max, double step, const QString& suffix) {
+        auto* s = new QDoubleSpinBox(g);
+        s->setRange(min, max);
+        s->setSingleStep(step);
+        s->setSuffix(suffix);
+        s->setKeyboardTracking(false);
+        return s;
+    };
+    auto* radius = num(-20000, 20000, 10, tr(" px"));
+    radius->setToolTip(tr("Positive: text arches over the top. Negative: text curves like a smile."));
+    auto* amp = num(-2000, 2000, 1, tr(" px"));
+    auto* wl = num(20, 20000, 10, tr(" px"));
+    f->addRow(tr("Path"), path);
+    f->addRow(tr("Arc radius"), radius);
+    f->addRow(tr("Wave height"), amp);
+    f->addRow(tr("Wave length"), wl);
+    addRow(f, prop::PathOffset, -100000, 100000, 1, tr(" px"));
+    auto* hint = new QLabel(tr("Animate Path Offset to make text travel along the arc or wave. Effects such as "
+                               "Glow and Drop Shadow (Effects panel) also work on text."), g);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color:#8b8e95;"));
+    f->addRow(hint);
+    m_layout->addWidget(g);
+
+    auto set = [this](const QString& key, const QJsonValue& v, bool merge = true) {
+        editContent(key, [&](QJsonObject& o) { o[key] = v; }, merge);
+    };
+    connect(angle, &QDoubleSpinBox::valueChanged, this, [set](double v) { set(QStringLiteral("gradientAngle"), v); });
+    connect(noGrad, &QToolButton::clicked, this, [this] {
+        editContent(QStringLiteral("fill2"), [](QJsonObject& o) { o.remove(QStringLiteral("fill2")); }, false);
+        refresh();
+    });
+    connect(path, &QComboBox::activated, this, [set](int i) { set(QStringLiteral("pathType"), i, false); });
+    connect(radius, &QDoubleSpinBox::valueChanged, this, [set](double v) { set(QStringLiteral("pathRadius"), v); });
+    connect(amp, &QDoubleSpinBox::valueChanged, this, [set](double v) { set(QStringLiteral("waveAmplitude"), v); });
+    connect(wl, &QDoubleSpinBox::valueChanged, this, [set](double v) { set(QStringLiteral("waveLength"), v); });
+    m_refreshers.push_back([this, angle, path, radius, amp, wl] {
+        const Clip* c = clip();
+        if (!c)
+            return;
+        const TextStyle s = TextStyle::fromJson(c->content);
+        const QSignalBlocker b1(angle), b2(path), b3(radius), b4(amp), b5(wl);
+        angle->setValue(s.gradientAngle);
+        path->setCurrentIndex(s.pathType);
+        radius->setValue(s.pathRadius);
+        amp->setValue(s.waveAmplitude);
+        wl->setValue(s.waveLength);
+        radius->setEnabled(s.pathType == 1);
+        amp->setEnabled(s.pathType == 2);
+        wl->setEnabled(s.pathType == 2);
+    });
+}
+
+void ClipInspector::buildParticlesSection()
+{
+    auto* g = group(tr("Particles"), m_body);
+    auto* f = formFor(g);
+    // Preset
+    auto* presetRow = new QHBoxLayout;
+    auto* preset = new QComboBox(g);
+    for (const ParticlePreset& p : particlePresets()) {
+        preset->addItem(p.name, p.id);
+        preset->setItemData(preset->count() - 1, p.description, Qt::ToolTipRole);
+    }
+    auto* apply = new QToolButton(g);
+    apply->setText(tr("Apply"));
+    apply->setToolTip(tr("Replace all particle settings with this preset"));
+    presetRow->addWidget(preset, 1);
+    presetRow->addWidget(apply);
+    f->addRow(tr("Preset"), presetRow);
+    connect(apply, &QToolButton::clicked, this, [this, preset] {
+        if (!m_project)
+            return;
+        const QJsonObject json = particlePreset(preset->currentData().toString(), m_project->settings().width,
+                                                m_project->settings().height).toJson();
+        editContent(QStringLiteral("preset"), [&](QJsonObject& o) { o = json; }, false);
+        refresh();
+    });
+
+    auto* shape = new QComboBox(g);
+    for (int i = 0; i <= int(ParticleStyle::Shape::Ring); ++i)
+        shape->addItem(ParticleStyle::shapeName(ParticleStyle::Shape(i)));
+    auto* emitter = new QComboBox(g);
+    for (int i = 0; i <= int(ParticleStyle::Emitter::Circle); ++i)
+        emitter->addItem(ParticleStyle::emitterName(ParticleStyle::Emitter(i)));
+    f->addRow(tr("Shape"), shape);
+    f->addRow(tr("Emitter"), emitter);
+    connect(shape, &QComboBox::activated, this, [this](int i) {
+        editContent(QStringLiteral("shape"), [&](QJsonObject& o) { o[QStringLiteral("shape")] = i; }, false);
+    });
+    connect(emitter, &QComboBox::activated, this, [this](int i) {
+        editContent(QStringLiteral("emitter"), [&](QJsonObject& o) { o[QStringLiteral("emitter")] = i; }, false);
+    });
+
+    struct Field { const char* key; QString label; double min, max, step; QString suffix; double scale; };
+    const QVector<Field> fields = {
+        {"emitterWidth", tr("Emitter width"), 0, 100000, 10, tr(" px"), 1},
+        {"emitterHeight", tr("Emitter height"), 0, 100000, 10, tr(" px"), 1},
+        {"originX", tr("Emitter X"), -100000, 100000, 1, tr(" px"), 1},
+        {"originY", tr("Emitter Y"), -100000, 100000, 1, tr(" px"), 1},
+        {"rate", tr("Particles / second"), 0, 2000, 1, QString(), 1},
+        {"burst", tr("Burst at start"), 0, kMaxParticles, 10, QString(), 1},
+        {"life", tr("Lifetime"), 0.05, 60, 0.1, tr(" s"), 1},
+        {"speed", tr("Speed"), 0, 20000, 10, tr(" px/s"), 1},
+        {"direction", tr("Direction"), -360, 360, 5, QStringLiteral("°"), 1},
+        {"spread", tr("Spread"), 0, 360, 5, QStringLiteral("°"), 1},
+        {"gravity", tr("Gravity"), -20000, 20000, 10, tr(" px/s²"), 1},
+        {"drag", tr("Air resistance"), 0, 50, 0.1, QString(), 1},
+        {"size", tr("Size"), 0.1, 2000, 1, tr(" px"), 1},
+        {"sizeEnd", tr("Size at end"), 0, 2000, 5, QStringLiteral(" %"), 100},
+        {"opacity", tr("Opacity at start"), 0, 100, 1, QStringLiteral(" %"), 1},
+        {"opacityEnd", tr("Opacity at end"), 0, 100, 1, QStringLiteral(" %"), 1},
+        {"spin", tr("Spin"), -36000, 36000, 10, tr("°/s"), 1},
+        {"wobble", tr("Sway"), 0, 5000, 1, tr(" px"), 1},
+    };
+    QVector<std::pair<QDoubleSpinBox*, Field>> spins;
+    for (const Field& fd : fields) {
+        auto* s = new QDoubleSpinBox(g);
+        s->setRange(fd.min, fd.max);
+        s->setSingleStep(fd.step);
+        s->setDecimals(fd.step < 1 ? 2 : 0);
+        s->setSuffix(fd.suffix);
+        s->setKeyboardTracking(false);
+        f->addRow(fd.label, s);
+        const QString key = QString::fromLatin1(fd.key);
+        const double scale = fd.scale;
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, key, scale](double v) {
+            editContent(key, [&](QJsonObject& o) { o[key] = key == QLatin1String("burst") ? QJsonValue(int(v)) : QJsonValue(v / scale); });
+        });
+        spins.push_back({s, fd});
+    }
+    // Colours (up to 4; a cleared slot is skipped).
+    auto* colourRow = new QHBoxLayout;
+    QVector<QToolButton*> swatches;
+    for (int i = 0; i < 4; ++i) {
+        auto* b = new QToolButton(g);
+        b->setFixedSize(34, 22);
+        b->setToolTip(tr("Click to choose · right-click to remove"));
+        b->setContextMenuPolicy(Qt::CustomContextMenu);
+        colourRow->addWidget(b);
+        swatches.push_back(b);
+        auto setColour = [this, i](quint32 argb) {
+            editContent(QStringLiteral("colors"), [&](QJsonObject& o) {
+                QJsonArray a = o.value(QStringLiteral("colors")).toArray();
+                while (a.size() <= i)
+                    a.append(QStringLiteral("#00000000"));
+                a[i] = colorToString(argb);
+                QJsonArray cleaned;
+                for (const QJsonValue& v : a)
+                    if (colorFromString(v.toString(), 0) >> 24)
+                        cleaned.append(v);
+                if (cleaned.isEmpty())
+                    cleaned.append(QStringLiteral("#ffffffff"));
+                o[QStringLiteral("colors")] = cleaned;
+            }, false);
+            refresh();
+        };
+        connect(b, &QToolButton::clicked, this, [this, i, setColour] {
+            const Clip* c = clip();
+            const ParticleStyle s = c ? ParticleStyle::fromJson(c->content) : ParticleStyle();
+            const QColor start = i < s.colors.size() ? QColor::fromRgba(s.colors[i]) : QColor(Qt::white);
+            const QColor chosen = QColorDialog::getColor(start, this, tr("Particle Colour"), QColorDialog::ShowAlphaChannel);
+            if (chosen.isValid())
+                setColour(chosen.rgba());
+        });
+        connect(b, &QToolButton::customContextMenuRequested, this, [setColour] { setColour(0); });
+    }
+    colourRow->addStretch(1);
+    f->addRow(tr("Colours"), colourRow);
+    auto* additive = new QCheckBox(tr("Glow (add light)"), g);
+    auto* prewarm = new QCheckBox(tr("Already full at the start"), g);
+    auto* seed = new QSpinBox(g);
+    seed->setRange(1, 999999);
+    seed->setToolTip(tr("Change for a different random pattern"));
+    f->addRow(QString(), additive);
+    f->addRow(QString(), prewarm);
+    f->addRow(tr("Random seed"), seed);
+    connect(additive, &QCheckBox::toggled, this, [this](bool on) {
+        editContent(QStringLiteral("additive"), [&](QJsonObject& o) { o[QStringLiteral("additive")] = on; }, false);
+    });
+    connect(prewarm, &QCheckBox::toggled, this, [this](bool on) {
+        editContent(QStringLiteral("prewarm"), [&](QJsonObject& o) { o[QStringLiteral("prewarm")] = on; }, false);
+    });
+    connect(seed, &QSpinBox::valueChanged, this, [this](int v) {
+        editContent(QStringLiteral("seed"), [&](QJsonObject& o) { o[QStringLiteral("seed")] = v; });
+    });
+    m_layout->addWidget(g);
+
+    m_refreshers.push_back([this, preset, shape, emitter, spins, swatches, additive, prewarm, seed] {
+        const Clip* c = clip();
+        if (!c)
+            return;
+        const ParticleStyle s = ParticleStyle::fromJson(c->content);
+        const QJsonObject json = s.toJson();
+        {
+            const QSignalBlocker b1(preset), b2(shape), b3(emitter), b4(additive), b5(prewarm), b6(seed);
+            preset->setCurrentIndex(std::max(0, preset->findData(s.preset)));
+            shape->setCurrentIndex(int(s.shape));
+            emitter->setCurrentIndex(int(s.emitter));
+            additive->setChecked(s.additive);
+            prewarm->setChecked(s.prewarm);
+            seed->setValue(s.seed);
+        }
+        for (const auto& [spin, fd] : spins) {
+            const QSignalBlocker b(spin);
+            spin->setValue(json.value(QString::fromLatin1(fd.key)).toDouble() * fd.scale);
+        }
+        for (int i = 0; i < swatches.size(); ++i) {
+            const QColor col = i < s.colors.size() ? QColor::fromRgba(s.colors[i]) : QColor(0, 0, 0, 0);
+            swatches[i]->setStyleSheet(col.alpha() ? QStringLiteral("QToolButton{background:%1; border:1px solid #555; border-radius:3px;}").arg(col.name())
+                                                   : QStringLiteral("QToolButton{background:transparent; border:1px dashed #555; border-radius:3px;}"));
+            swatches[i]->setText(col.alpha() ? QString() : QStringLiteral("+"));
+        }
+    });
 }
 
 } // namespace mf

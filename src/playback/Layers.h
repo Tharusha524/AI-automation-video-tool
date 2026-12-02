@@ -75,11 +75,23 @@ struct UnitState {
     double opacity = 1.0;
     double dx = 0.0, dy = 0.0;
     double scale = 1.0;
+    bool scramble = false; // show a random character instead (Scramble)
+    double glitch = 0.0;   // 0..1 colour-split strength (Glitch)
+    int step = 0;          // changes ~20x per second (for flicker / scramble)
 };
 UnitState evaluateTextAnimation(const TextAnimation& a, bool isIn, int unitIndex, int unitCount, double localSec,
                                 double clipSec, double fontSize);
 
-void drawText(QPainter& p, const TextStyle& style, double tracking, double localSec, double clipSec);
+// pathOffset: shifts text along its arc / wave (the "Path Offset" property).
+void drawText(QPainter& p, const TextStyle& style, double tracking, double localSec, double clipSec,
+              double pathOffset = 0.0);
+// Bounds of the text as drawn (follows arcs / waves).
+QRectF textBounds(const TextStyle& style, double tracking, double pathOffset);
+// Per-character placement on the text path (identity when straight).
+QTransform textPathTransform(const TextStyle& style, QPointF charCentre, double pathOffset);
+
+// ---------------------------------------------------------- particles
+void drawParticles(QPainter& p, const struct ParticleStyle& style, double seconds);
 
 // ------------------------------------------------------------- shapes
 QPainterPath shapePath(const ShapeStyle& s);

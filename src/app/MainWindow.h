@@ -261,6 +261,7 @@ private:
     QAction* m_actNormalize = nullptr;
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
+    QMenu* m_particleMenu = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;
     QMenu* m_windowMenu = nullptr;

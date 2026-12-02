@@ -22,6 +22,17 @@ const QVector<MotionPreset>& motionPresets()
         {"spin-in", "Spin In", "Spins in from a quarter turn while growing."},
         {"float", "Float", "Gentle up-and-down floating, like a logo hovering."},
         {"zoom-punch", "Zoom Punch", "Quick zoom kick at the start that settles (great on a beat)."},
+        {"shake", "Impact Shake", "A short, decaying shake at the start (hits, drops, logo landings)."},
+        // Camera moves (Camera layers; affect all 3D layers below them)
+        {"cam-none", "None (remove camera move)", "Removes the camera animation.", true},
+        {"cam-dolly-in", "Dolly In", "The camera glides forward: near layers grow faster than far ones.", true},
+        {"cam-dolly-out", "Dolly Out", "The camera pulls back, revealing the scene.", true},
+        {"cam-truck-left", "Truck Left", "The camera slides left: parallax between near and far layers.", true},
+        {"cam-truck-right", "Truck Right", "The camera slides right with parallax.", true},
+        {"cam-crane-up", "Crane Up", "The camera rises, the scene sinks.", true},
+        {"cam-orbit", "Parallax Sweep", "A slow sideways sweep with a gentle push-in (orbit look).", true},
+        {"cam-rack-focus", "Rack Focus", "Focus pulls from near layers to far layers (needs 3D layers at different depths).", true},
+        {"cam-handheld", "Handheld", "Subtle, natural camera shake for the whole clip.", true},
     };
     return p;
 }
@@ -56,9 +67,15 @@ bool applyMotionPreset(Clip& c, const QString& id, QSizeF canvas, double strengt
         return false;
 
     // Clear previous motion (keep static values of other properties).
-    for (const QString& n : {prop::PosX, prop::PosY, prop::ScaleX, prop::ScaleY, prop::Rotation, prop::Opacity})
-        c.props.remove(n);
-    if (id == QLatin1String("none"))
+    const bool cam = id.startsWith(QLatin1String("cam-"));
+    if (cam) {
+        for (const QString& n : {prop::CamX, prop::CamY, prop::CamZ, prop::CamFocus, prop::CamAperture})
+            c.props.remove(n);
+    } else {
+        for (const QString& n : {prop::PosX, prop::PosY, prop::ScaleX, prop::ScaleY, prop::Rotation, prop::Opacity})
+            c.props.remove(n);
+    }
+    if (id == QLatin1String("none") || id == QLatin1String("cam-none"))
         return true;
 
     // Keyframes are in source time: from the clip's first to last frame.
@@ -113,6 +130,49 @@ bool applyMotionPreset(Clip& c, const QString& id, QSizeF canvas, double strengt
         setKeys(c, prop::PosY, ks);
     } else if (id == QLatin1String("zoom-punch")) {
         scaleBoth({key(t0, 100 + 18 * s, Easing::expoOut()), key(secs(0.35), 100)});
+    } else if (id == QLatin1String("shake") || id == QLatin1String("cam-handheld")) {
+        // Smooth pseudo-random offsets: decaying impact (0.6 s) or steady handheld.
+        const bool hand = id == QLatin1String("cam-handheld");
+        const double amp = (hand ? 0.006 : 0.02) * w * s;
+        const double rate = hand ? 6.0 : 15.0;
+        const double dur = hand ? time::toSeconds(len) : std::min(0.6, time::toSeconds(len));
+        QVector<Keyframe> xs, ys;
+        const int n = std::max(2, int(dur * rate) + 1);
+        quint32 seedState = 0x9E3779B9u;
+        auto rnd = [&seedState] {
+            seedState ^= seedState << 13;
+            seedState ^= seedState >> 17;
+            seedState ^= seedState << 5;
+            return double(seedState % 20001) / 10000.0 - 1.0;
+        };
+        for (int i = 0; i < n; ++i) {
+            const double f = double(i) / (n - 1);
+            const double decay = hand ? 1.0 : (1.0 - f) * (1.0 - f);
+            const bool last = i == n - 1 && !hand;
+            const Flicks t = secs(f * dur);
+            xs.push_back(key(t, last ? 0 : amp * decay * rnd()));
+            ys.push_back(key(t, last ? 0 : amp * decay * rnd()));
+        }
+        setKeys(c, hand ? prop::CamX : prop::PosX, xs);
+        setKeys(c, hand ? prop::CamY : prop::PosY, ys);
+    } else if (id == QLatin1String("cam-dolly-in")) {
+        setKeys(c, prop::CamZ, {key(t0, 0), key(t1, 0.3 * w * s)});
+    } else if (id == QLatin1String("cam-dolly-out")) {
+        setKeys(c, prop::CamZ, {key(t0, 0.3 * w * s), key(t1, 0)});
+    } else if (id == QLatin1String("cam-truck-left") || id == QLatin1String("cam-truck-right")) {
+        const double d = 0.2 * w * s * (id == QLatin1String("cam-truck-left") ? -1 : 1);
+        setKeys(c, prop::CamX, {key(t0, 0), key(t1, d)});
+    } else if (id == QLatin1String("cam-crane-up")) {
+        setKeys(c, prop::CamY, {key(t0, 0), key(t1, -0.15 * h * s)});
+    } else if (id == QLatin1String("cam-orbit")) {
+        setKeys(c, prop::CamX, {key(t0, -0.18 * w * s), key(t1, 0.18 * w * s)});
+        setKeys(c, prop::CamZ, {key(t0, 0), key(t1, 0.1 * w * s)});
+    } else if (id == QLatin1String("cam-rack-focus")) {
+        Property ap;
+        ap.value = 18 * s;
+        c.props[prop::CamAperture] = ap;
+        setKeys(c, prop::CamFocus, {key(t0, 0.5 * w, Easing::hold()), key(secs(0.4 * time::toSeconds(len)), 0.5 * w),
+                                    key(secs(0.75 * time::toSeconds(len)), 1.6 * w)});
     }
     return true;
 }
