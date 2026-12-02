@@ -374,3 +374,67 @@ TEST(MainWindow, RemovesTheBackgroundOfAVideoClipInTheBackground)
     p->undoStack()->undo();
     EXPECT_EQ(p->timeline()->findClip(ids[0])->mediaId, v.item.id);
 }
+
+TEST(AiPlugin, WarmUpMakesTheFirstUseQuick)
+{
+    AiService ai;
+    const QString dir = QDir(modelsDir()).filePath("m2m100");
+    if (!ai.supportsTranslation() || !QFileInfo::exists(QDir(dir).filePath("decoder.onnx")))
+        GTEST_SKIP() << "AI plugin or translation model not available";
+    ai.releaseModels();
+    QElapsedTimer t;
+    t.start();
+    ASSERT_TRUE(ai.translate(dir, {"Thank you for watching."}, "en", "si").ok);
+    const qint64 cold = t.elapsed();
+    ai.releaseModels();
+    ai.warmUp("translate", QDir(dir).filePath("encoder.onnx")).waitForFinished(); // (in the app: while the dialog is open)
+    t.restart();
+    ASSERT_TRUE(ai.translate(dir, {"Thank you for watching."}, "en", "si").ok);
+    const qint64 warm = t.elapsed();
+    std::cout << "[ perf ] first translation: cold " << cold << " ms, after warm-up " << warm << " ms" << std::endl;
+    EXPECT_LT(warm * 2, cold);
+    // Every kind of model can be warmed without errors (missing files are ignored).
+    for (const char* task : {"understand", "faces", "people", "matte", "voice", "subtitles"})
+        ai.warmUp(task, QStringLiteral("D:/no/such/model.onnx")).waitForFinished();
+    ai.releaseModels();
+}
+
+TEST(AiPlugin, ModelsFromTheAiPackAreSetUp)
+{
+    QTemporaryDir pack;
+    // A pack layout: <folder>/<model folder>/<file> (dummy files > 100 KB).
+    auto put = [&](const QString& rel) {
+        QDir().mkpath(QFileInfo(QDir(pack.path()).filePath(rel)).absolutePath());
+        QFile f(QDir(pack.path()).filePath(rel));
+        f.open(QIODevice::WriteOnly);
+        f.write(QByteArray(200 * 1024, 'x'));
+    };
+    put("u2netp/model.onnx");
+    put("yunet/face_detection_yunet_2023mar.onnx");
+    put("whisper-sinhala/model.bin"); // licence unknown: never set up automatically
+    put("clip/vision_model_quantized.onnx");
+    AppSettings& s = *AppSettings::global();
+    const QString keepClip = QDir(pack.path()).filePath("my-own-clip.onnx");
+    {
+        QFile f(keepClip);
+        f.open(QIODevice::WriteOnly);
+        f.write("x");
+    }
+    const QString before[4] = {s.aiModelPath("u2netp"), s.aiModelPath("yunet"), s.aiModelPath("whisper-sinhala"),
+                               s.aiModelPath("clip")};
+    s.setAiModelPath("u2netp", {});
+    s.setAiModelPath("yunet", "D:/gone/face.onnx"); // configured but missing: replaced
+    s.setAiModelPath("whisper-sinhala", {});
+    s.setAiModelPath("clip", keepClip); // the user's choice: kept
+    const QStringList set = autoConfigureModels(s, {pack.path()});
+    EXPECT_TRUE(set.contains("u2netp"));
+    EXPECT_TRUE(set.contains("yunet"));
+    EXPECT_FALSE(set.contains("whisper-sinhala")) << "not commercially usable: left alone";
+    EXPECT_FALSE(set.contains("clip"));
+    EXPECT_EQ(s.aiModelPath("clip"), keepClip);
+    EXPECT_TRUE(s.aiModelPath("u2netp").endsWith("u2netp/model.onnx"));
+    s.setAiModelPath("u2netp", before[0]);
+    s.setAiModelPath("yunet", before[1]);
+    s.setAiModelPath("whisper-sinhala", before[2]);
+    s.setAiModelPath("clip", before[3]);
+}

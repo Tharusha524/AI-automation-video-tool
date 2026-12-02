@@ -88,6 +88,11 @@ struct Track {
     bool muted = false;   // audio tracks
     bool hidden = false;  // video tracks
     bool locked = false;
+    // Audio tracks: the whole track's sound (after its clips are mixed).
+    double volumeDb = 0;  // -60 .. +12
+    double pan = 0;       // -100 (left) .. 100 (right)
+    double eqLow = 0, eqMid = 0, eqHigh = 0; // dB (as the clip EQ)
+    bool hasMix() const { return volumeDb != 0 || pan != 0 || eqLow != 0 || eqMid != 0 || eqHigh != 0; }
     QVector<Clip> clips;  // sorted by start, never overlapping
 
     friend bool operator==(const Track&, const Track&) = default;

@@ -3,6 +3,7 @@
 #include "Project.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -305,6 +306,72 @@ QString saveUserTemplate(const QJsonObject& tpl, const QString& dir, QString* er
         return {};
     }
     return path;
+}
+
+bool saveTemplateDetails(const QString& path, const QString& name, const QString& category, const QString& description,
+                         const QVector<TemplateSlot>& inputs, QString* error)
+{
+    QFile f(path);
+    if (path.startsWith(QLatin1Char(':')) || !f.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("Only your own templates can be changed (make a copy first).");
+        return false;
+    }
+    QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
+    if (o.value("format").toString() != QLatin1String("MotionForgeTemplate")) {
+        if (error) *error = QStringLiteral("Not a MotionForge template.");
+        return false;
+    }
+    if (!name.trimmed().isEmpty())
+        o["name"] = name.trimmed();
+    o["category"] = category.trimmed().isEmpty() ? QStringLiteral("My Templates") : category.trimmed();
+    o["description"] = description;
+    QJsonArray list = o.value("slots").toArray();
+    for (int i = 0; i < list.size(); ++i) {
+        QJsonObject so = list[i].toObject();
+        for (const TemplateSlot& s : inputs)
+            if (s.id == so.value("id").toString()) {
+                so["label"] = s.label.isEmpty() ? s.id : s.label;
+                if (s.defaultValue.isEmpty())
+                    so.remove("default");
+                else
+                    so["default"] = s.defaultValue;
+                so["required"] = s.required;
+            }
+        list[i] = so;
+    }
+    o["slots"] = list;
+    QString err;
+    if (TemplateDef::fromJson(o, &err).id.isEmpty()) {
+        if (error) *error = err;
+        return false;
+    }
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) {
+        if (error) *error = out.errorString();
+        return false;
+    }
+    out.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
+    if (!out.commit()) {
+        if (error) *error = out.errorString();
+        return false;
+    }
+    return true;
+}
+
+QString copyTemplateToUser(const TemplateDef& tpl, const QString& dir, QString* error)
+{
+    QJsonObject o = tpl.json;
+    // A new id (never overrides the original), a name that says it's a copy.
+    const QString base = templateIdFor(tpl.name + QStringLiteral(" copy"));
+    QString id = base;
+    for (int n = 2; QFileInfo::exists(QDir(dir).filePath(id + QStringLiteral(".mftemplate.json"))); ++n)
+        id = base + QStringLiteral("-%1").arg(n);
+    o["id"] = id;
+    o["name"] = tpl.name + QStringLiteral(" (copy)");
+    if (o.value("category").toString().isEmpty())
+        o["category"] = QStringLiteral("My Templates");
+    return saveUserTemplate(o, dir, error);
 }
 
 } // namespace mf

@@ -1058,6 +1058,8 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e)
         menu.addAction(tr("Add Video Track"), this, [this] { addTrack(TrackType::Video); });
         menu.addAction(tr("Add Audio Track"), this, [this] { addTrack(TrackType::Audio); });
         menu.addSeparator();
+        if (row->type == TrackType::Audio)
+            menu.addAction(tr("Track Sound (volume, pan, EQ)…"), this, [this, id] { emit trackSoundRequested(id); });
         menu.addAction(tr("Delete Track"), this, [this, id] { deleteTrack(id); });
     } else {
         menu.addAction(tr("Add Video Track"), this, [this] { addTrack(TrackType::Video); });

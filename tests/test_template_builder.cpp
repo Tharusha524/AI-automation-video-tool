@@ -293,3 +293,53 @@ TEST(TemplateBuilder, SaveFromTheAppAndCreateAVideoFromIt)
     EXPECT_NEAR(text->props.value(prop::PosX).keys.last().value, 300 * 1280.0 / 1920.0, 0.01);
     EXPECT_EQ(w.project()->timeline()->duration(), 5 * S);
 }
+
+TEST(TemplateBuilder, ManageSavedTemplates)
+{
+    QTemporaryDir dir;
+    // One saved template.
+    Project p;
+    const Design d = buildDesign(p);
+    TemplateBuildSpec spec;
+    spec.name = "Shop Promo";
+    spec.inputs = findTemplateInputs(p);
+    QString err;
+    const QString path = saveUserTemplate(buildTemplate(p, spec, nullptr, &err), dir.path(), &err);
+    ASSERT_FALSE(path.isEmpty()) << err.toStdString();
+    const QJsonObject before = [&] {
+        QFile f(path);
+        f.open(QIODevice::ReadOnly);
+        return QJsonDocument::fromJson(f.readAll()).object();
+    }();
+
+    TemplateManagerDialog dlg(dir.path());
+    const int all = dlg.count();
+    ASSERT_GT(all, 1) << "your template + the built-in ones";
+    dlg.select(0); // yours come first
+    dlg.setDetails("Big Sale", "Shops", "For the weekend sale");
+    dlg.setSlotLabel(0, "Main picture", "", true);
+    ASSERT_TRUE(dlg.saveCurrent(&err)) << err.toStdString();
+    TemplateDef t;
+    for (const TemplateDef& x : loadTemplates(dir.path()))
+        if (x.sourcePath == path)
+            t = x;
+    EXPECT_EQ(t.name, QStringLiteral("Big Sale"));
+    EXPECT_EQ(t.category, QStringLiteral("Shops"));
+    EXPECT_EQ(t.description, QStringLiteral("For the weekend sale"));
+    EXPECT_EQ(t.inputs[0].label, QStringLiteral("Main picture"));
+    EXPECT_EQ(t.json.value("sections"), before.value("sections")) << "the design is untouched";
+    EXPECT_EQ(t.id, before.value("id").toString()) << "same template (the wizard still finds it)";
+
+    // A built-in template can't be changed, but copied.
+    dlg.select(all - 1);
+    EXPECT_FALSE(dlg.saveCurrent(&err));
+    const QString copy = dlg.copyCurrent(&err);
+    ASSERT_FALSE(copy.isEmpty()) << err.toStdString();
+    EXPECT_TRUE(copy.startsWith(dir.path()));
+    EXPECT_EQ(dlg.count(), all + 1);
+    // The copy is now selected: delete it.
+    ASSERT_TRUE(dlg.deleteCurrent(false));
+    EXPECT_FALSE(QFileInfo::exists(copy)) << "the copy is deleted";
+    EXPECT_TRUE(QFileInfo::exists(path)) << "the other template stays";
+    EXPECT_EQ(dlg.count(), all);
+}

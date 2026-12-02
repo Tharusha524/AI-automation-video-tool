@@ -68,6 +68,8 @@ signals:
     // An effect ("fx") or transition ("tr") was dropped on a clip.
     // nearEnd: dropped on the right half of the clip (transitions -> Out).
     void effectDropped(const QString& clipId, const QString& kind, const QString& id, bool nearEnd);
+    // "Track Sound…" chosen on an audio track's header.
+    void trackSoundRequested(const QString& trackId);
 
 protected:
     void paintEvent(QPaintEvent* e) override;

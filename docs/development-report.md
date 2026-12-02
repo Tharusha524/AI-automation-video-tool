@@ -174,7 +174,13 @@ Built before the release so nothing from the feature list is missing.
 | **Faces and smiles** (YuNet + CLIP, optional): "Prefer shots with people and smiles", story roles from faces, face-centred crops for vertical videos | `AiService::detectFaces`, `applyPeople`, generator | matches OpenCV's YuNet on reference photos; 14–26 ms per 1080p frame |
 | **Fast people cut-out for video** (PP-HumanSeg + fast guided filter + steady edges): ~6–12× faster than U²-Net, half the edge flicker; U²-Net still used for objects | `AiService::segmentPeople`, `matteVideo(people)` | reference masks from OpenCV, speed and flicker comparison |
 | **Better subtitle translation**: names, brands, links and numbers kept; glossary; memory that learns from your corrections; sentences over several lines translated together | `TranslationPipeline.*`, Tools → Translation Glossary | pipeline tests + real model |
-| AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
+| AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` |
+| **Saving in the background** (manual save from a snapshot on a worker; the window keeps drawing) | `MainWindow::saveProjectAs` | full suite |
+| **U²-Net small** for object cut-outs in videos (2.3× faster, IoU 0.87 with U²-Net); cut-out choice: People (fast) / Anything (fast) / Anything (best edges) | model registry, remove-background menu | speed / agreement test |
+| **AI warm-up**: models load while an AI window is open (Template Wizard, Translate, Voice-over, Subtitles), unloaded if cancelled | `AiService::warmUp` | first translation 13.4 s cold → 0.13 s warm |
+| **Track sound**: volume, pan, bass / mids / treble for a whole audio track (format 5; older projects open) | `Track`, `AudioMixer::applyTrackMix`, track header menu | volume / pan / EQ / save / undo test |
+| **Manage My Templates**: edit a saved template's name, category, description and inputs; delete; editable copy of built-ins | `TemplateManagerDialog`, `saveTemplateDetails` | test |
+| **AI pack support**: models next to the app (`ai-models`) or in the Models folder are set up automatically (user choices kept, non-commercial models skipped) | `autoConfigureModels` | test | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
 - None. Waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
@@ -186,14 +192,14 @@ Built before the release so nothing from the feature list is missing.
 | GPU-accelerated effects | Later, if needed: the heaviest style (Cinematic Depth) previews at 16 fps at ½ size and exports at ~17 fps; everything else is real time |
 | Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
-| Editing a saved template's layout without a timeline (templates are made from timelines or JSON) | Later, if needed |
+| Editing a saved template's design without a timeline | Details and inputs are editable (Manage My Templates); the design is changed by making a new template from a timeline |
 | Hardware decoding | Only if a driver update makes it faster than software |
-| Video background removal of objects (not people) | Still U²-Net: ~1.3 s per frame; people use the fast model (~0.1–0.2 s) |
+| Video background removal of objects (not people) | U²-Net small: ~0.3 s per frame at 960×540 (U²-Net ~0.7 s); people: ~0.1–0.2 s |
 | MODNet portrait matting | Not used: its original license is non-commercial |
 | Depth from photos | Possible later with the same plugin |
 | Choosing moments by meaning (e.g. "the moment the person smiles") | Later: best moments are picked by picture quality; CLIP describes whole clips |
 | Sinhala number words, dates and times follow common spoken forms | Should be checked by a native speaker; easy to adjust in `SpeechText.cpp` |
-| Track (bus) volume and effects | Later (clip EQ, compressor, volume, fades, pan, ducking, loudness and limiter are done) |
+| Track compressor / track automation (keyframes) | Later (track volume, pan and EQ are done) |
 
 ## Known issues / limitations
 | Issue | Impact | Plan |

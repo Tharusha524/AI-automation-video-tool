@@ -11,6 +11,7 @@
 #include "Project.h"
 #include "SessionGuard.h"
 
+#include <QFuture>
 #include <QMainWindow>
 #include <QTimer>
 #include <QTransform>
@@ -335,6 +336,14 @@ private:
     std::unique_ptr<VideoMatteJob> m_matte;
     void finishVideoMatte();
     void releaseAiModels();
+    void onTrackSound(const QString& trackId);
+public:
+    // Sets an audio track's own sound (one undo step).
+    bool setTrackSound(const QString& trackId, double volumeDb, double pan, double eqLow, double eqMid, double eqHigh);
+private:
+    // Starts loading a model while a dialog is open (see AiService::warmUp).
+    void warmUpAi(const QString& task, const QString& path);
+    QList<QFuture<void>> m_warming;
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_particleMenu = nullptr;

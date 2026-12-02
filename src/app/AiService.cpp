@@ -9,6 +9,7 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QThread>
+#include <QtConcurrent>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,8 @@ const QVector<AiModelInfo>& aiModels()
          "Better Sinhala, but its license is unknown: personal use only until the source is verified."},
         {"u2net", "U²-Net (background removal)", "matte", "model.onnx", "u2net", 176, "Apache 2.0", true,
          "Cuts out the main subject of a photo or video (people, products, animals)."},
+        {"u2netp", "U²-Net small (fast cut-out)", "matte", "model.onnx", "u2netp", 4.6, "Apache 2.0", true,
+         "Like U²-Net but about 2-2.5x faster, with slightly softer edges. Used for videos when chosen."},
         {"m2m100", "M2M-100 (translation)", "translate", "encoder.onnx", "m2m100", 755, "MIT (Meta M2M-100)", true,
          "Translates subtitles between 100 languages (English, Sinhala, Tamil, Hindi...)."},
         {"clip", "CLIP ViT-B/32 (smart clip choice)", "understand", "vision_model_quantized.onnx", "clip", 150,
@@ -74,6 +77,31 @@ QHash<QString, QString> findAiModels(const QString& folder)
                 found[m.id] = QDir::cleanPath(f);
         }
     return found;
+}
+
+QStringList autoConfigureModels(AppSettings& settings, const QStringList& folders)
+{
+    QStringList dirs = folders;
+    if (dirs.isEmpty())
+        dirs = {QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ai-models")),
+                settings.folder(Folder::Models)};
+    QStringList done;
+    for (const QString& dir : dirs) {
+        if (!QFileInfo(dir).isDir())
+            continue;
+        const QHash<QString, QString> found = findAiModels(dir);
+        for (auto it = found.cbegin(); it != found.cend(); ++it) {
+            const AiModelInfo* m = aiModel(it.key());
+            if (!m || !m->commercialOk || done.contains(it.key()))
+                continue;
+            const QString current = settings.aiModelPath(it.key());
+            if (!current.isEmpty() && QFileInfo(current).isFile())
+                continue; // the user's own choice stays
+            settings.setAiModelPath(it.key(), it.value());
+            done << it.key();
+        }
+    }
+    return done;
 }
 
 QString configuredModel(const AppSettings& settings, const QString& task, QString* modelId)
@@ -232,6 +260,59 @@ const EnglishPronouncer* englishPronouncer()
         return p;
     }();
     return pron->isLoaded() ? pron : nullptr;
+}
+
+QFuture<void> AiService::warmUp(const QString& task, const QString& path)
+{
+    if (!available() || m_api->version < 2 || path.isEmpty())
+        return {};
+    const MfAiApi* api = m_api;
+    const QString dir = QFileInfo(path).absolutePath();
+    const int threads = std::max(1, QThread::idealThreadCount() / 2);
+    return QtConcurrent::run([api, task, path, dir, threads] {
+        char err[256] = {};
+        const QByteArray p = QDir::toNativeSeparators(path).toUtf8();
+        if (task == QLatin1String("understand")) {
+            std::vector<float> img(size_t(3) * 224 * 224, 0.0f), out(1024);
+            const long long d[4] = {1, 3, 224, 224};
+            int n = 0;
+            const QByteArray vis = QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("vision_model_quantized.onnx"))).toUtf8();
+            const QByteArray txt = QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("text_model_quantized.onnx"))).toUtf8();
+            api->runModel(vis.constData(), 0, img.data(), d, 4, out.data(), int(out.size()), &n, threads, err, int(sizeof(err)));
+            const long long ids[2] = {49406, 49407}, td[2] = {1, 2};
+            api->runModel(txt.constData(), 1, ids, td, 2, out.data(), int(out.size()), &n, threads, err, int(sizeof(err)));
+        } else if (task == QLatin1String("faces")) {
+            std::vector<float> img(size_t(3) * 640 * 640, 0.0f);
+            const long long d[4] = {1, 3, 640, 640};
+            api->runModelOutputs(p.constData(), img.data(), d, 4, [](const char*, const float*, int, void*) {}, nullptr, threads,
+                                 err, int(sizeof(err)));
+        } else if (task == QLatin1String("people")) {
+            std::vector<float> img(size_t(3) * 192 * 192, 0.0f), out(size_t(2) * 192 * 192);
+            const long long d[4] = {1, 3, 192, 192};
+            int n = 0;
+            api->runModel(p.constData(), 0, img.data(), d, 4, out.data(), int(out.size()), &n, threads, err, int(sizeof(err)));
+        } else if (task == QLatin1String("matte")) {
+            std::vector<unsigned char> rgba(size_t(32) * 32 * 4, 128), alpha(size_t(32) * 32);
+            api->matte(p.constData(), rgba.data(), 32, 32, 32 * 4, alpha.data(), threads, err, int(sizeof(err)));
+        } else if (task == QLatin1String("translate")) {
+            const QByteArray d = QDir::toNativeSeparators(dir).toUtf8();
+            const long long in[2] = {128022, 2}; // __en__ </s>
+            long long out[2];
+            int n = 0;
+            api->generate(d.constData(), in, 2, 2, 128079, 2, 1, out, &n, threads, nullptr, err, int(sizeof(err)));
+        } else if (task == QLatin1String("voice")) {
+            const QByteArray m = QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("model.onnx"))).toUtf8();
+            const long long ids[5] = {0, 25, 0, 25, 0};
+            api->synthesize(m.constData(), ids, 5, 0.667f, 1.0f, 0.8f, [](const float*, int, void*) {}, nullptr, threads, err,
+                            int(sizeof(err)));
+        } else if (task == QLatin1String("subtitles")) {
+            std::vector<float> silence(16000 / 2, 0.0f);
+            volatile int cancel = 0;
+            char lang[16] = {};
+            api->transcribe(p.constData(), silence.data(), int(silence.size()), "en", threads, 0, nullptr, nullptr, nullptr,
+                            &cancel, lang, int(sizeof(lang)), err, int(sizeof(err)));
+        }
+    });
 }
 
 bool AiService::supportsClip() { return available() && m_api->version >= 2 && m_api->runModel; }

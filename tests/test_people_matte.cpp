@@ -146,3 +146,37 @@ TEST(PeopleMatte, VideoIsFasterAndSteadierThanU2Net)
     EXPECT_LT(fastMs * 3, slowMs);
     EXPECT_LE(fp, fu * 1.1) << "edges at least as steady";
 }
+
+TEST(PeopleMatte, SmallU2NetIsFasterForObjects)
+{
+    const QString small = QStringLiteral("D:/devtools/models/u2netp/model.onnx");
+    AiService ai;
+    if (!ai.available() || !QFileInfo::exists(small) || !QFileInfo::exists(kU2))
+        GTEST_SKIP() << "AI plugin or models not available";
+    const QImage img = QImage(kSamples + "fruits.jpg").scaled(960, 540);
+    ASSERT_FALSE(img.isNull());
+    ai.removeBackground(small, img);
+    QElapsedTimer t;
+    t.start();
+    QImage fast;
+    for (int i = 0; i < 3; ++i)
+        fast = ai.removeBackground(small, img);
+    const double fastMs = t.elapsed() / 3.0;
+    ai.removeBackground(kU2, img);
+    t.restart();
+    QImage best;
+    for (int i = 0; i < 2; ++i)
+        best = ai.removeBackground(kU2, img);
+    const double bestMs = t.elapsed() / 2.0;
+    QImage a(fast.size(), QImage::Format_Grayscale8), b(best.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < fast.height(); ++y)
+        for (int x = 0; x < fast.width(); ++x) {
+            a.scanLine(y)[x] = uchar(qAlpha(fast.pixel(x, y)));
+            b.scanLine(y)[x] = uchar(qAlpha(best.pixel(x, y)));
+        }
+    const double iou = maskIou(a, b);
+    std::cout << "[ perf ] 960x540 object cut-out: U2-Net small " << fastMs << " ms, U2-Net " << bestMs
+              << " ms; masks agree (IoU) " << iou << std::endl;
+    EXPECT_LT(fastMs * 1.8, bestMs) << "clearly faster (measured ~2.3x; the model alone is 2.4x)";
+    EXPECT_GT(iou, 0.75) << "about the same cut-out";
+}

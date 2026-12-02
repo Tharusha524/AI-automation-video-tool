@@ -7,6 +7,7 @@
 #include "SpeechText.h"
 #include "TextTokenizers.h"
 
+#include <QFuture>
 #include <QImage>
 #include <QRectF>
 #include <QLibrary>
@@ -47,6 +48,11 @@ const AiModelInfo* aiModel(const QString& id);
 QHash<QString, QString> findAiModels(const QString& folder);
 // Configured model file for a task ("" if none is set up / the file is gone).
 QString configuredModel(const AppSettings& settings, const QString& task, QString* modelId = nullptr);
+// Models installed by the AI pack (<app>/ai-models) or put in the data
+// folder's Models folder are set up automatically: only models that aren't
+// set up yet (or whose file is gone), and only commercially usable ones.
+// Returns the ids set up. folders: where to look (empty = those two).
+QStringList autoConfigureModels(AppSettings& settings, const QStringList& folders = {});
 // English pronunciation dictionary (built in; null if missing).
 const EnglishPronouncer* englishPronouncer();
 
@@ -97,6 +103,11 @@ public:
     };
     Speech speak(const QString& voiceDir, const QString& text, double speed = 1.0,
                  const std::function<void(int)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+    // Loads a model in the background so its first use is quick. task: an
+    // AiModelInfo task ("understand", "faces", "people", "matte", "translate",
+    // "voice", "subtitles"); path: the model file (voice / translation: any file
+    // in its folder). Thread-safe (only plugin calls).
+    QFuture<void> warmUp(const QString& task, const QString& path);
     // Frees the models the plugin keeps loaded (0.2-2 GB); called after each AI task.
     void releaseModels();
     // CLIP (folder with vision_model_quantized.onnx, text_model_quantized.onnx,

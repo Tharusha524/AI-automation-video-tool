@@ -313,3 +313,62 @@ TEST(KeepPitch, CostIsSmall)
               << " % of real time)" << std::endl;
     EXPECT_LT(ms, 4000) << "well under real time";
 }
+
+TEST(TrackSound, VolumePanEqAndSaving)
+{
+    Project p;
+    const QString id = audioProject(p, toneFile("tone440_3s.wav", "0.3*sin(2*PI*440*t)", 3));
+    QString trackId;
+    ASSERT_TRUE(p.timeline()->findClip(id, &trackId));
+    const double dry = rms(mixOf(p, 1.0, 0.5));
+    auto setMix = [&](auto fn) {
+        QVector<Track> tracks = p.timeline()->tracks();
+        for (Track& t : tracks)
+            if (t.id == trackId)
+                fn(t);
+        p.undoStack()->push(std::make_unique<ReplaceTracksCommand>(p.timeline(), "mix", tracks));
+    };
+    setMix([](Track& t) { t.volumeDb = -6; });
+    EXPECT_NEAR(rms(mixOf(p, 1.0, 0.5)) / dry, 0.501, 0.02) << "-6 dB = half";
+    // Pan fully left: the right channel goes quiet.
+    setMix([](Track& t) { t.volumeDb = 0; t.pan = -100; });
+    const std::vector<float> m = mixOf(p, 1.0, 0.5);
+    double right = 0;
+    for (size_t i = 1; i < m.size(); i += 2)
+        right += double(m[i]) * m[i];
+    EXPECT_LT(std::sqrt(right / (m.size() / 2)), dry * 0.05);
+    // Track EQ: treble cut barely touches 440 Hz, bass cut does.
+    setMix([](Track& t) { t.pan = 0; t.eqHigh = -12; });
+    EXPECT_NEAR(rms(mixOf(p, 1.0, 0.5)) / dry, 1.0, 0.1);
+    setMix([](Track& t) { t.eqHigh = 0; t.eqLow = -12; t.eqMid = -6; });
+    EXPECT_LT(rms(mixOf(p, 1.0, 0.5)) / dry, 0.97) << "440 Hz: a little quieter";
+    {
+        // A bass tone: the -12 dB bass shelf clearly lowers it.
+        Project b;
+        const QString bid = audioProject(b, toneFile("tone100_3s.wav", "0.3*sin(2*PI*100*t)", 3));
+        QString btrack;
+        ASSERT_TRUE(b.timeline()->findClip(bid, &btrack));
+        const double bassDry = rms(mixOf(b, 1.0, 0.5));
+        QVector<Track> tracks = b.timeline()->tracks();
+        for (Track& t : tracks)
+            if (t.id == btrack)
+                t.eqLow = -12;
+        b.undoStack()->push(std::make_unique<ReplaceTracksCommand>(b.timeline(), "bass", tracks));
+        EXPECT_LT(rms(mixOf(b, 1.0, 0.5)) / bassDry, 0.45) << "bass cut by about 9-12 dB";
+    }
+    // Saved and loaded.
+    QTemporaryDir dir;
+    QString err;
+    ASSERT_TRUE(ProjectStore::save(p, dir.filePath("mix.mfproj"), SaveOptions{}, &err)) << err.toStdString();
+    Project q;
+    ASSERT_TRUE(ProjectStore::load(q, dir.filePath("mix.mfproj")).ok);
+    const Track* t = q.timeline()->track(trackId);
+    ASSERT_TRUE(t);
+    EXPECT_EQ(t->eqLow, -12);
+    EXPECT_EQ(t->eqMid, -6);
+    EXPECT_TRUE(t->hasMix());
+    // Undo puts the plain track back.
+    while (p.timeline()->track(trackId)->hasMix())
+        p.undoStack()->undo();
+    EXPECT_NEAR(rms(mixOf(p, 1.0, 0.5)) / dry, 1.0, 0.01);
+}

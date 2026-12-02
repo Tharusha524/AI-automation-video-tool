@@ -1,4 +1,5 @@
 #include "ProjectStore.h"
+#include <QJsonObject>
 
 #include <QDir>
 #include <QFile>
@@ -114,7 +115,7 @@ const char* kSchemaSql[] = {
     " sample_rate INTEGER, channels INTEGER, bit_rate INTEGER, has_video INTEGER, has_audio INTEGER)",
     "CREATE TABLE workspace(key TEXT PRIMARY KEY, value BLOB)",
     "CREATE TABLE tracks(id TEXT PRIMARY KEY, sort_index INTEGER NOT NULL, type INTEGER NOT NULL, name TEXT,"
-    " muted INTEGER, hidden INTEGER, locked INTEGER)",
+    " muted INTEGER, hidden INTEGER, locked INTEGER, mix TEXT)",
     "CREATE TABLE clips(id TEXT PRIMARY KEY, track_id TEXT NOT NULL, media_id TEXT, start INTEGER NOT NULL,"
     " duration INTEGER NOT NULL, source_in INTEGER NOT NULL, link_id TEXT, enabled INTEGER,"
     " kind INTEGER, content TEXT, props TEXT, parent_id TEXT, speed REAL, reversed INTEGER, look TEXT)",
@@ -232,8 +233,8 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
 
             int trackIndex = 0;
             for (const Track& t : project.timeline()->tracks()) {
-                q.prepare(QStringLiteral("INSERT INTO tracks(id, sort_index, type, name, muted, hidden, locked)"
-                                         " VALUES(?,?,?,?,?,?,?)"));
+                q.prepare(QStringLiteral("INSERT INTO tracks(id, sort_index, type, name, muted, hidden, locked, mix)"
+                                         " VALUES(?,?,?,?,?,?,?,?)"));
                 q.addBindValue(t.id);
                 q.addBindValue(trackIndex++);
                 q.addBindValue(int(t.type));
@@ -241,6 +242,10 @@ bool ProjectStore::save(const Project& project, const QString& path, const SaveO
                 q.addBindValue(t.muted ? 1 : 0);
                 q.addBindValue(t.hidden ? 1 : 0);
                 q.addBindValue(t.locked ? 1 : 0);
+                q.addBindValue(t.hasMix() ? QString::fromUtf8(QJsonDocument(QJsonObject{
+                                                {"volumeDb", t.volumeDb}, {"pan", t.pan}, {"eqLow", t.eqLow},
+                                                {"eqMid", t.eqMid}, {"eqHigh", t.eqHigh}}).toJson(QJsonDocument::Compact))
+                                          : QString());
                 if (!q.exec()) {
                     if (error)
                         *error = q.lastError().text();
@@ -452,7 +457,9 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
         // Timeline (format 2+). Format-1 projects get the default empty tracks.
         QVector<Track> tracks;
         if (header.schemaVersion >= 2) {
-            if (!q.exec(QStringLiteral("SELECT id, type, name, muted, hidden, locked FROM tracks ORDER BY sort_index"))) {
+            const QString cols = header.schemaVersion >= 5 ? QStringLiteral("id, type, name, muted, hidden, locked, mix")
+                                                           : QStringLiteral("id, type, name, muted, hidden, locked");
+            if (!q.exec(QStringLiteral("SELECT %1 FROM tracks ORDER BY sort_index").arg(cols))) {
                 r.error = q.lastError().text();
                 return r;
             }
@@ -465,6 +472,14 @@ LoadResult ProjectStore::load(Project& project, const QString& path)
                 t.muted = q.value(3).toInt() != 0;
                 t.hidden = q.value(4).toInt() != 0;
                 t.locked = q.value(5).toInt() != 0;
+                if (header.schemaVersion >= 5) {
+                    const QJsonObject mix = QJsonDocument::fromJson(q.value(6).toString().toUtf8()).object();
+                    t.volumeDb = mix.value("volumeDb").toDouble();
+                    t.pan = mix.value("pan").toDouble();
+                    t.eqLow = mix.value("eqLow").toDouble();
+                    t.eqMid = mix.value("eqMid").toDouble();
+                    t.eqHigh = mix.value("eqHigh").toDouble();
+                }
                 index.insert(t.id, int(tracks.size()));
                 tracks.push_back(t);
             }

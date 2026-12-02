@@ -62,6 +62,8 @@
 #include <QFutureWatcher>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
+#include <QDoubleSpinBox>
 #include <QRegularExpression>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -228,6 +230,7 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
         m_actPlay->setText(playing ? tr("Pause") : tr("Play"));
     });
     connect(tl, &TimelineWidget::selectionChanged, this, &MainWindow::onTimelineSelectionChanged);
+    connect(tl, &TimelineWidget::trackSoundRequested, this, &MainWindow::onTrackSound);
     connect(m_engine, &PlaybackEngine::positionChanged, this, [this](qint64 t) {
         m_clipInspector->setTime(t);
         m_keyframes->setPlayhead(t);
@@ -283,12 +286,18 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
 
     m_session.begin();
     applySettings();
+    // Models from the AI pack (or put in the Models folder) are ready to use.
+    const QStringList models = autoConfigureModels(m_settings);
+    if (!models.isEmpty())
+        qInfo().noquote() << "AI models set up automatically:" << models.join(QStringLiteral(", "));
     showHome();
     updateActions();
 }
 
 MainWindow::~MainWindow()
 {
+    for (QFuture<void>& f : m_warming) // models loading in the background use the AI plugin
+        f.waitForFinished();
     if (m_matte) { // stop a running background removal before anything it uses goes away
         m_matte->cancel = true;
         m_matte->future.waitForFinished();
@@ -529,6 +538,11 @@ void MainWindow::createMenus()
     file->addAction(m_actFromTemplate);
     file->addAction(m_actLogoStudio);
     file->addAction(m_actSaveTemplate);
+    file->addAction(tr("Manage My &Templates…"), this, [this] {
+        TemplateManagerDialog dlg(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates")), this);
+        enableDarkTitleBar(&dlg);
+        dlg.exec();
+    });
     m_recentMenu = file->addMenu(tr("Open &Recent"));
     file->addSeparator();
     file->addAction(m_actSave);
@@ -630,8 +644,12 @@ void MainWindow::createMenus()
         const QStringList sel = m_timelinePanel->timeline()->selectedClips();
         SubtitleDialog dlg(m_settings, !sel.isEmpty(), this);
         enableDarkTitleBar(&dlg);
-        if (dlg.exec() != QDialog::Accepted || !dlg.hasModel())
+        if (dlg.hasModel())
+            warmUpAi(QStringLiteral("subtitles"), dlg.modelPath());
+        if (dlg.exec() != QDialog::Accepted || !dlg.hasModel()) {
+            releaseAiModels();
             return;
+        }
         const int n = generateSubtitles(dlg.modelPath(), dlg.language(), dlg.selectedClipsOnly() ? sel : QStringList{});
         if (n >= 0)
             statusBar()->showMessage(tr("%n subtitle line(s) added on the \"Subtitles\" track.", nullptr, n), 8000);
@@ -661,8 +679,11 @@ void MainWindow::createMenus()
         const QString dir = QFileInfo(model).absolutePath();
         TranslateDialog dlg(ai().translationLanguages(dir), sample, this);
         enableDarkTitleBar(&dlg);
-        if (dlg.exec() != QDialog::Accepted)
+        warmUpAi(QStringLiteral("translate"), model);
+        if (dlg.exec() != QDialog::Accepted) {
+            releaseAiModels();
             return;
+        }
         const int n = translateSubtitles(dir, dlg.from(), dlg.to(), dlg.hideOriginal());
         if (n >= 0)
             statusBar()->showMessage(tr("%n subtitle line(s) translated.", nullptr, n), 8000);
@@ -695,8 +716,12 @@ void MainWindow::createMenus()
                 texts << TextStyle::fromJson(c->content).text;
         VoiceOverDialog dlg(m_settings, texts.join(QLatin1Char('\n')), this);
         enableDarkTitleBar(&dlg);
-        if (dlg.exec() != QDialog::Accepted || !dlg.hasVoice())
+        if (dlg.hasVoice())
+            warmUpAi(QStringLiteral("voice"), QDir(dlg.voiceDir()).filePath(QStringLiteral("model.onnx")));
+        if (dlg.exec() != QDialog::Accepted || !dlg.hasVoice()) {
+            releaseAiModels();
             return;
+        }
         if (!addVoiceOver(dlg.voiceDir(), dlg.text(), dlg.speed(), m_engine->position(), dlg.addSubtitles()).isEmpty())
             statusBar()->showMessage(tr("Voice-over added on a new audio track."), 6000);
     });
@@ -738,21 +763,33 @@ void MainWindow::createMenus()
                     info(tr("Remove Background"), tr("A video is already being processed. Wait for it or cancel it first."));
                     return;
                 }
-                // People: the fast people model (when set up); anything else: U²-Net.
+                // People: the fast people model; anything else: U²-Net small
+                // (fast, softer edges) or U²-Net (best edges, slow).
                 const QString peopleModel = configuredModel(m_settings, QStringLiteral("people"));
+                QString smallModel = m_settings.aiModelPath(QStringLiteral("u2netp"));
+                if (!QFileInfo(smallModel).isFile())
+                    smallModel.clear();
+                const QString bigModel = m_settings.aiModelPath(QStringLiteral("u2net"));
+                QString use = QFileInfo(bigModel).isFile() ? bigModel : model;
                 bool people = false;
-                if (!peopleModel.isEmpty()) {
+                if (!peopleModel.isEmpty() || !smallModel.isEmpty()) {
                     QMessageBox box(QMessageBox::Question, tr("Remove Background"),
                                     tr("What should stay in the video?"), QMessageBox::Cancel, this);
-                    QPushButton* p = box.addButton(tr("People (fast)"), QMessageBox::AcceptRole);
-                    box.addButton(tr("Anything (slower)"), QMessageBox::AcceptRole);
+                    QPushButton* p = peopleModel.isEmpty() ? nullptr : box.addButton(tr("People (fast)"), QMessageBox::AcceptRole);
+                    QPushButton* fastAny = smallModel.isEmpty() ? nullptr
+                                                                : box.addButton(tr("Anything (fast)"), QMessageBox::AcceptRole);
+                    box.addButton(tr("Anything (best edges, slow)"), QMessageBox::AcceptRole);
                     enableDarkTitleBar(&box);
                     box.exec();
                     if (box.clickedButton() == box.button(QMessageBox::Cancel))
                         return;
-                    people = box.clickedButton() == p;
+                    people = p && box.clickedButton() == p;
+                    if (people)
+                        use = peopleModel;
+                    else if (fastAny && box.clickedButton() == fastAny)
+                        use = smallModel;
                 }
-                removeVideoBackground(sel.first(), people ? peopleModel : model, people);
+                removeVideoBackground(sel.first(), use, people);
                 return;
             }
         }
@@ -1259,7 +1296,16 @@ bool MainWindow::saveProjectAs(const QString& path)
     opt.backupDir = QDir(m_settings.folder(Folder::Backups)).filePath(m_project->id());
     opt.backupKeep = m_settings.backupKeep();
     QString error;
-    if (!ProjectStore::save(*m_project, target, opt, &error)) {
+    // Written from a snapshot on a worker thread: the window keeps drawing
+    // (big projects take about a second on a hard disk).
+    std::unique_ptr<Project> snap = m_project->snapshotForSave();
+    bool saved = false;
+    runBusy(tr("Saving…"), 1, [&](std::atomic<int>& done, const std::atomic<bool>&) {
+        saved = ProjectStore::save(*snap, target, opt, &error);
+        done = 1;
+    });
+    snap.reset();
+    if (!saved) {
         warn(tr("Save Failed"), tr("Could not save the project to\n%1\n\n%2").arg(QDir::toNativeSeparators(target), error));
         return false;
     }
@@ -1986,9 +2032,15 @@ void MainWindow::onCreateFromTemplate()
     }
     TemplateWizard wizard(templates, m_project.get(), m_thumbs, this);
     enableDarkTitleBar(&wizard);
-    if (wizard.exec() != QDialog::Accepted)
+    // The smart-choice models load while the options are being chosen.
+    warmUpAi(QStringLiteral("understand"), configuredModel(m_settings, QStringLiteral("understand")));
+    warmUpAi(QStringLiteral("faces"), configuredModel(m_settings, QStringLiteral("faces")));
+    if (wizard.exec() != QDialog::Accepted) {
+        releaseAiModels();
         return;
+    }
     createFromTemplate(wizard.request());
+    releaseAiModels();
 }
 
 void MainWindow::onLogoRevealStudio()
@@ -3166,8 +3218,84 @@ bool MainWindow::removeVideoBackground(const QString& clipId, const QString& mod
     return true;
 }
 
+bool MainWindow::setTrackSound(const QString& trackId, double volumeDb, double pan, double eqLow, double eqMid,
+                               double eqHigh)
+{
+    if (!m_project)
+        return false;
+    QVector<Track> tracks = m_project->timeline()->tracks();
+    for (Track& t : tracks)
+        if (t.id == trackId && t.type == TrackType::Audio) {
+            t.volumeDb = volumeDb;
+            t.pan = pan;
+            t.eqLow = eqLow;
+            t.eqMid = eqMid;
+            t.eqHigh = eqHigh;
+            m_project->undoStack()->push(
+                std::make_unique<ReplaceTracksCommand>(m_project->timeline(), tr("Track Sound"), tracks));
+            return true;
+        }
+    return false;
+}
+
+void MainWindow::onTrackSound(const QString& trackId)
+{
+    const Track* t = m_project ? m_project->timeline()->track(trackId) : nullptr;
+    if (!t)
+        return;
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Track Sound: %1").arg(t->name));
+    auto* form = new QFormLayout;
+    auto spin = [&](double lo, double hi, double v, const QString& suffix) {
+        auto* s = new QDoubleSpinBox(&dlg);
+        s->setRange(lo, hi);
+        s->setDecimals(1);
+        s->setSingleStep(0.5);
+        s->setValue(v);
+        s->setSuffix(suffix);
+        return s;
+    };
+    auto* vol = spin(-60, 12, t->volumeDb, tr(" dB"));
+    auto* pan = spin(-100, 100, t->pan, QStringLiteral(" %"));
+    auto* low = spin(-15, 15, t->eqLow, tr(" dB"));
+    auto* mid = spin(-15, 15, t->eqMid, tr(" dB"));
+    auto* high = spin(-15, 15, t->eqHigh, tr(" dB"));
+    form->addRow(tr("Volume"), vol);
+    form->addRow(tr("Pan (left / right)"), pan);
+    form->addRow(tr("Bass"), low);
+    form->addRow(tr("Mids"), mid);
+    form->addRow(tr("Treble"), high);
+    auto* note = new QLabel(tr("Applies to the whole track, after each clip's own volume and EQ."), &dlg);
+    note->setWordWrap(true);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Reset, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(buttons->button(QDialogButtonBox::Reset), &QPushButton::clicked, &dlg, [=] {
+        for (QDoubleSpinBox* s : {vol, pan, low, mid, high})
+            s->setValue(0);
+    });
+    auto* layout = new QVBoxLayout(&dlg);
+    layout->addLayout(form);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    enableDarkTitleBar(&dlg);
+    if (dlg.exec() == QDialog::Accepted)
+        setTrackSound(trackId, vol->value(), pan->value(), low->value(), mid->value(), high->value());
+}
+
+void MainWindow::warmUpAi(const QString& task, const QString& path)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path) || !ai().available())
+        return;
+    m_warming << ai().warmUp(task, path);
+}
+
 void MainWindow::releaseAiModels()
 {
+    // A model still loading in the background would stay in memory otherwise.
+    for (QFuture<void>& f : m_warming)
+        f.waitForFinished();
+    m_warming.clear();
     if (m_ai && !m_matte) // a running video job still needs its model
         m_ai->releaseModels();
 }

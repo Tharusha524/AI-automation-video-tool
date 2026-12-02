@@ -45,6 +45,14 @@ void AudioMixer::mix(const RenderContext& ctx, std::int64_t start, int frames, f
     for (const Track& track : ctx.timeline.tracks) {
         if (track.type != TrackType::Audio || track.muted)
             continue;
+        // Tracks with their own sound settings are mixed separately first.
+        float* const mixOut = out;
+        if (track.hasMix()) {
+            if (m_trackBuf.size() < size_t(frames) * kAudioChannels)
+                m_trackBuf.resize(size_t(frames) * kAudioChannels);
+            std::fill(m_trackBuf.begin(), m_trackBuf.begin() + std::ptrdiff_t(frames) * kAudioChannels, 0.0f);
+            out = m_trackBuf.data();
+        }
         for (const Clip& c : track.clips) {
             const std::int64_t cs = flicksToSamples(c.start);
             const std::int64_t ce = flicksToSamples(c.end());
@@ -147,6 +155,12 @@ void AudioMixer::mix(const RenderContext& ctx, std::int64_t start, int frames, f
                 add(i, v[0], v[1]);
             }
             finishClip();
+        }
+        if (track.hasMix()) {
+            out = mixOut;
+            applyTrackMix(track, start, frames, m_trackBuf.data());
+            for (size_t i = 0; i < size_t(frames) * kAudioChannels; ++i)
+                out[i] += m_trackBuf[i];
         }
     }
     for (int i = 0; i < frames * kAudioChannels; ++i)
@@ -301,6 +315,34 @@ void AudioMixer::stretchClip(const Clip& c, AudioDecoder* d, std::int64_t from, 
     for (int i = 0; i < n; ++i) {
         m_clip[size_t(i) * kAudioChannels] = s.out[0][size_t(i)];
         m_clip[size_t(i) * kAudioChannels + 1] = s.out[1][size_t(i)];
+    }
+}
+
+void AudioMixer::applyTrackMix(const Track& t, std::int64_t start, int frames, float* buf)
+{
+    // EQ (same filters as the clip EQ), state kept while playback is continuous.
+    if (m_trackDsp.size() > 32)
+        m_trackDsp.clear();
+    ClipDsp& st = m_trackDsp[t.id];
+    if (st.next != start)
+        st = ClipDsp{};
+    st.next = start + frames;
+    const bool eq[3] = {t.eqLow != 0, t.eqMid != 0, t.eqHigh != 0};
+    Coef k[3];
+    if (eq[0]) k[0] = shelf(120.0, std::clamp(t.eqLow, -24.0, 24.0), false);
+    if (eq[1]) k[1] = peaking(1500.0, 0.8, std::clamp(t.eqMid, -24.0, 24.0));
+    if (eq[2]) k[2] = shelf(6000.0, std::clamp(t.eqHigh, -24.0, 24.0), true);
+    const float gain = float(std::pow(10.0, std::clamp(t.volumeDb, -60.0, 12.0) / 20.0));
+    float panL = 1.0f, panR = 1.0f;
+    audio::panGains(t.pan, &panL, &panR);
+    for (int i = 0; i < frames; ++i) {
+        double s[2] = {buf[size_t(i) * 2], buf[size_t(i) * 2 + 1]};
+        for (int f = 0; f < 3; ++f)
+            if (eq[f])
+                for (int ch = 0; ch < 2; ++ch)
+                    s[ch] = run(k[f], st.z[f][ch], s[ch]);
+        buf[size_t(i) * 2] = float(s[0]) * gain * panL;
+        buf[size_t(i) * 2 + 1] = float(s[1]) * gain * panR;
     }
 }
 

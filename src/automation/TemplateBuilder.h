@@ -43,4 +43,13 @@ QString saveUserTemplate(const QJsonObject& tpl, const QString& dir, QString* er
 // File-name safe id from a name ("My Promo!" -> "user-my-promo").
 QString templateIdFor(const QString& name);
 
+// ---- Managing saved templates (without a timeline)
+// Changes a user template's name, category, description and its inputs'
+// labels / defaults / required flags (matched by slot id). The design
+// (sections, layers) is not touched.
+bool saveTemplateDetails(const QString& path, const QString& name, const QString& category, const QString& description,
+                         const QVector<TemplateSlot>& inputs, QString* error);
+// An editable copy of any template (e.g. a built-in one) in `dir`; returns the file path.
+QString copyTemplateToUser(const TemplateDef& tpl, const QString& dir, QString* error);
+
 } // namespace mf
