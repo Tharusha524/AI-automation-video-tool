@@ -29,7 +29,7 @@ struct VideoDecoder::Impl {
 
     // Conversion cache
     ff::SwsPtr sws;
-    int swsW = 0, swsH = 0, swsFmt = -1, swsDstW = 0, swsDstH = 0;
+    int swsW = 0, swsH = 0, swsFmt = -1, swsDstW = 0, swsDstH = 0, swsCs = -1, swsRange = -1;
     QImage lastImage;
     Flicks lastImagePts = -1;
     QSize lastImageSize;
@@ -117,7 +117,7 @@ struct VideoDecoder::Impl {
             dst = QSize(dispW, f->height);
         dst = dst.expandedTo(QSize(2, 2));
         if (!sws || swsW != f->width || swsH != f->height || swsFmt != f->format || swsDstW != dst.width() ||
-            swsDstH != dst.height()) {
+            swsDstH != dst.height() || swsCs != f->colorspace || swsRange != f->color_range) {
             sws.reset(sws_getContext(f->width, f->height, AVPixelFormat(f->format), dst.width(), dst.height(),
                                      AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr));
             swsW = f->width;
@@ -125,6 +125,9 @@ struct VideoDecoder::Impl {
             swsFmt = f->format;
             swsDstW = dst.width();
             swsDstH = dst.height();
+            swsCs = f->colorspace;
+            swsRange = f->color_range;
+            ff::setYuvToRgbColours(sws.get(), f);
         }
         if (!sws)
             return {};

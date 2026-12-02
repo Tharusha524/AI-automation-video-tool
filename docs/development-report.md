@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (end of Phase 6)_
+_Last updated: 2026-12-02 (end of Phase 7)_
 
 ## Completed
 
@@ -100,8 +100,23 @@ _Last updated: 2026-12-02 (end of Phase 6)_
 | Generation runs with a progress dialog (Cancel) and never blocks the UI: missing files are imported in parallel, music is analysed in the background; then plays from the start | `MainWindow::createFromTemplate` | integration test (import → beats → timeline → undo/redo → regenerate without duplicate imports → missing-file error) |
 | Beat markers on music clips (downbeats highlighted) and **snapping to beats**; Timeline → Detect Beats in Music | `TimelineWidget.cpp`, `MainWindow::detectBeatsInTimeline` | integration test |
 
+### Phase 7: Rendering and export (v0.7.0)
+| Feature | Where | Verified by |
+|---|---|---|
+| Export to real video files from the same compositor as the preview, at full quality (original media, never proxies; 8 motion-blur samples) | `src/export/Exporter.*` | exported frames compared with the preview: **44 dB luma PSNR**, average colour shift < 1 level |
+| Formats: MP4 H.264, MP4 H.265/HEVC, MP4 AV1, WebM VP9, MOV ProRes 422 HQ, and **transparent** ProRes 4444 / WebM VP9 (alpha) | `Encoders.*`, `CodecSession.*` | every encoder: file decodes with no errors in FFmpeg, exact frame count, right codecs; alpha checked |
+| Encoders: Quick Sync (hardware) and OpenH264, Kvazaar, SVT-AV1, libvpx, ProRes (software). **Automatic choice = fastest working encoder, measured once on this PC** (saved; re-test in Settings) | `benchmarkEncoder`, `encoderOrder` | tests (fastest first; NVIDIA encoder fails cleanly) |
+| **Automatic fallback:** if an encoder fails (e.g. a hardware encoder with a bad driver), the export restarts with the next one and says so | `exportVideo` | test (NVIDIA → software, with a warning) |
+| Audio mix-down with the playback mixer: AAC (MP4), Opus (WebM), PCM (MOV) | `Exporter.cpp` | audio matches the mix (correlation > 0.95), same length as the video |
+| **No broken files:** written as `.part`, renamed only when complete; Cancel or errors delete it; an existing file is replaced only by a complete new one (if it's open in a player, the new file gets a "(2)" name) | `runOnce` | cancel test (no files left, old file untouched) |
+| Problems reported before starting: empty timeline, missing folder, folder not writable, not enough disk space (estimate + 50 MB), transparency with a format that can't do it; disk-full and encoder errors during export | `exportProblem` | test |
+| BT.709 colour, correctly tagged; MP4/MOV "fast start" (plays while downloading); HEVC tagged `hvc1` (Apple devices) | `CodecSession.cpp` | ffprobe checks |
+| Render queue: exports run one at a time in the background with a snapshot of the timeline, so editing continues (later edits don't change a queued export) | `RenderQueue.*` | tests (order, cancel while waiting, snapshot) |
+| Export dialog (File → Export Video, **Ctrl+M**): presets (YouTube MP4, 720p for sharing, 4K, HEVC, AV1, WebM, ProRes master, transparent overlays), resolution, quality, encoder with measured speeds, sound, file name; length, frames, estimated size and free space | `src/app/ExportDialog.*` | tests + screenshots + real app |
+| Render Queue panel (progress, fps, time left, result, Cancel / Remove / Clear / Open Folder / Play in the default player) and status-bar progress; quitting asks before stopping running exports | `RenderQueuePanel.*`, `MainWindow` | integration test + screenshots |
+
 ## In progress
-- None. Phase 6 is complete; waiting for approval to start Phase 7 (rendering / export).
+- None. Phase 7 is complete; waiting for approval to start Phase 8 (advanced features, audio studio, optional AI).
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
@@ -113,9 +128,9 @@ _Last updated: 2026-12-02 (end of Phase 6)_
 | 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
 | GPU-accelerated effects | Phase 9, only if exports with many heavy effects prove too slow |
 | Advanced typography: gradient fill, shadow, glow, 3D look, glitch, text on a path, animatable line spacing | Phase 8, as planned |
-| Confirming that text animation renders identically in preview and **export** | Preview and export share one compositor, so they will match by design. The export check happens when export exists (Phase 7). |
-| Variable-frame-rate sources: decoding is timestamp-based and works; a "conform to constant rate" option is not built yet | Phase 7 |
-| Export | Phase 7 (a minimal exporter may come earlier) |
+| Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
+| Export of a part of the timeline (in/out range): supported by the exporter, no UI yet | Phase 9 (polish) |
+| Faster export with heavy effects (GPU compositing) | Phase 9, only if needed: typical 1080p motion graphics already export faster than real time |
 | Music fade-out at the end of generated videos (no audio volume keyframes yet) | Audio studio (Phase 8) |
 | Template gallery previews (thumbnails / animated previews of each template) | Phase 9 (polish) |
 | Visual template editor (templates are JSON files for now; format documented in [templates.md](templates.md)) | Later, if needed |
@@ -131,7 +146,8 @@ _Last updated: 2026-12-02 (end of Phase 6)_
 | `windeployqt` copies `Qt6Network.dll` + tls/network plugins although the app never loads them (verified with `dumpbin`) | ~5 MB of unused files in the build folder | Exclude in the Phase 10 installer |
 | One-time ~130 ms UI settle after creating/opening a project (layout and style setup) | Barely noticeable | Revisit in Phase 9 profiling |
 | C: drive still full | Not used by the app | Free space when convenient |
-| Intel GPU driver from 2022 | Slow Quick Sync | Update before Phase 7 |
+| Intel GPU driver from 2022 | Quick Sync encodes at 25 fps (software OpenH264: 52 fps), so the automatic choice uses software | Update the driver, then Settings → Performance → "Test Again on Next Export" |
+| HEVC files may not play in the Windows 10 "Films & TV" app without Microsoft's HEVC Video Extensions | Only for the HEVC preset (VLC, phones and TVs play them) | Stated in the Export dialog; H.264 is the default |
 
 ## Bugs found and fixed during Phase 2
 1. `Time.h` clashed with the system `<time.h>` (Windows file names are case-insensitive). Renamed to `Flicks.h`.
@@ -154,6 +170,13 @@ _Last updated: 2026-12-02 (end of Phase 6)_
 5. **Starting playback froze the UI for ~0.3 s** while audio files opened (seen in a real-app test). The audio clock now waits for real audio instead of blocking.
 6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
 7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
+
+### Bugs found and fixed during Phase 7
+1. **Colours of HD video were slightly wrong since Phase 3:** the decoder always converted YUV to RGB with the SD (BT.601) formula, but HD video uses BT.709. Found because exported frames didn't match the preview closely enough. The decoder now uses each file's own colour tags (BT.709 for untagged HD, as players do), and proxies keep the source's colour formula.
+2. SVT-AV1 refused the bitrate cap the other encoders use. It now gets a plain target bitrate.
+3. Kvazaar (HEVC) only accepts sizes that are multiples of 8 (e.g. not 1080×1350). It now says so clearly, and the automatic fallback uses another encoder.
+4. Transparent WebM exports picked the hardware VP9 encoder, which can't keep transparency. Transparent exports now use only encoders that keep the alpha channel.
+5. Projects saved before this version showed the new Render Queue panel as an extra column squeezing the timeline (seen in the real app). Old layouts are now detected and the panel becomes a tab next to Animation Curves.
 
 ### Bugs found and fixed during Phase 6
 1. Detected beats were ~30 ms early (onset curve peaks before the audible hit). Each beat is now moved to the steepest energy rise nearby (1 ms steps). Errors are now within ±25 ms, less than one frame at 30 fps.
@@ -196,12 +219,20 @@ _Last updated: 2026-12-02 (end of Phase 6)_
 | Templates (loading, overrides, beat-cut product ad, no-music, missing inputs, other canvases + text fit, one undo step, every template renders) | 8 | ✅ |
 | Motion presets (keyframes, relative to the layer) | 2 | ✅ |
 | Wizard → MainWindow full flow (import, beats, timeline, undo, regenerate, errors, < 10 s) | 1 | ✅ |
+| Encoders (available, speed test, order, clean failure) | 1 | ✅ |
+| Export (H.264 vs preview + audio + tags, every codec, Quick Sync, fallback, cancel/replace, problems, transparency) | 7 | ✅ |
+| Render queue, Export dialog, export through the main window, Ctrl+M, old layouts | 5 | ✅ |
 | Screenshots (opt-in: `MF_SCREENSHOTS=<folder>`) | 1 | skipped by default |
-| **Total** | **135 + 1 opt-in** | **✅ all pass** (≈65 s) |
+| 1080p export speed (opt-in: `MF_PERF=1`) | 1 | skipped by default |
+| **Total** | **148 + 2 opt-in** | **✅ all pass** (≈80 s) |
 
 Golden images live in `tests/golden/` (26 files). They were reviewed visually as a contact sheet before being committed. To re-create them after an intended change: run the tests with `MF_UPDATE_GOLDEN=1`, review, commit.
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Verification on the real app (Phase 7)
+- Opened the existing "Phase 2 Demo" project in `MotionForge.exe` → Render Queue placed as a tab (after the layout fix) → Ctrl+M opened the Export dialog with `D:\MotionForge\Renders\Phase 2 Demo.mp4`, 2.6 s, about 2 MB, free space shown → cancelled, app closed normally ✅
+- Screenshot test (real Windows platform): generated Product Ad → Export dialog → Render Queue at 30 % ("38.3 fps · 0:09 left", also in the status bar) while the editor stayed usable → done → a frame taken from the finished MP4 by FFmpeg at 5 s matches the preview ✅
 
 ### Verification on the real app (Phase 6)
 - Started `MotionForge.exe` → Home page shows **Create Video from Template…**; Ctrl+Shift+N opened the wizard with the gallery and the Logo Reveal form ✅
@@ -249,6 +280,10 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | **Template + assets → editable timeline** (Phase 6 criterion: < 10 s), including import of 4 files and analysis of 40 s of music | **1.26 s** |
 | Building the timeline itself (generator only) | a few ms |
 | Generated templates rendering at ¼ size | 3–12 ms per frame |
+| Encoder speed alone at 1080p (synthetic frames) | OpenH264 **46–52 fps** · Quick Sync H.264 **25 fps** (2022 driver) |
+| **1080p30 export of a generated Product Ad** (16.9 s: photos, Ken Burns, transitions, glow, animated text, colour look, music) | OpenH264: **15.3 s = 33 fps (faster than real time)**, 19 MB · Quick Sync: 19.1 s = 26 fps, 12 MB |
+| Compositor alone at 1080p for that video | 45 fps (so rendering, not encoding, sets the export speed) |
+| Estimated export time for a 1-minute 1080p video like this | **about 1 minute** |
 
 ## License verification status
-See [02-licensing.md](02-licensing.md). Phase 6 adds no new dependencies (beat detection and the FFT are our own code). New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.
+See [02-licensing.md](02-licensing.md). Phase 6 adds no new dependencies (beat detection and the FFT are our own code). Phase 7 uses encoders already inside the LGPL FFmpeg build (OpenH264 BSD-2, Kvazaar BSD-3, SVT-AV1 BSD-3-Clause-Clear, libvpx BSD-3, Opus BSD-3); see the codec patent notes in 02-licensing.md. New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

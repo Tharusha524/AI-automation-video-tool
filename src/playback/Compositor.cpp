@@ -315,10 +315,10 @@ QImage Compositor::renderLayer(const RenderContext& ctx, const LayerState& L, co
     return image;
 }
 
-QImage Compositor::render(const RenderContext& ctx, Flicks t, QSize outSize)
+QImage Compositor::render(const RenderContext& ctx, Flicks t, QSize outSize, bool transparentBackground)
 {
     QImage frame(outSize, QImage::Format_ARGB32_Premultiplied);
-    frame.fill(Qt::black);
+    frame.fill(transparentBackground ? Qt::transparent : Qt::black);
     if (ctx.canvas.isEmpty())
         return frame;
     const QTransform view = QTransform::fromScale(double(outSize.width()) / ctx.canvas.width(),

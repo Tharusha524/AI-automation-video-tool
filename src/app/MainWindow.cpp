@@ -13,12 +13,15 @@
 #include "ClipInspector.h"
 #include "Effects.h"
 #include "EffectsPanel.h"
+#include "ExportDialog.h"
 #include "LayerOps.h"
 #include "KeyframeEditor.h"
 #include "Layers.h"
 #include "MonitorPanel.h"
 #include "PlaybackEngine.h"
 #include "Proxy.h"
+#include "RenderQueue.h"
+#include "RenderQueuePanel.h"
 #include "TimelineCommands.h"
 #include "TimelinePanel.h"
 #include "TimelineWidget.h"
@@ -99,6 +102,8 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     m_proxies = new ProxyManager(settings.folder(Folder::Proxies), this);
     m_engine = new PlaybackEngine(this);
     m_beatCache = std::make_unique<BeatCache>(settings.folder(Folder::Cache));
+    m_renderQueue = new RenderQueue(this);
+    m_renderQueue->setBenchmark(settings.encoderBenchmark());
 
     m_central = new QStackedWidget(this);
     m_home = new HomePage(settings, m_central);
@@ -129,6 +134,10 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     connect(m_home, &HomePage::newProjectRequested, this, &MainWindow::onNewProject);
     connect(m_home, &HomePage::openProjectRequested, this, &MainWindow::onOpenProject);
     connect(m_home, &HomePage::templateRequested, this, &MainWindow::onCreateFromTemplate);
+    connect(m_renderQueue, &RenderQueue::benchmarkUpdated, this,
+            [this] { m_settings.setEncoderBenchmark(m_renderQueue->benchmark()); });
+    connect(m_renderQueue, &RenderQueue::jobChanged, this, &MainWindow::updateRenderStatus);
+    connect(m_renderQueue, &RenderQueue::jobFinished, this, &MainWindow::onExportFinished);
     connect(m_home, &HomePage::openRecentRequested, this, &MainWindow::openProject);
     connect(m_importer, &MediaImporter::batchFinished, this, &MainWindow::onImportFinished);
     connect(m_importer, &MediaImporter::progress, this, [this](int done, int total) {
@@ -224,6 +233,7 @@ void MainWindow::createActions()
     m_actSave = make(tr("&Save"), QKeySequence::Save, [this] { saveProject(); });
     m_actSaveAs = make(tr("Save &As…"), QKeySequence::SaveAs, &MainWindow::onSaveAs);
     m_actImport = make(tr("&Import Media…"), QKeySequence(Qt::CTRL | Qt::Key_I), &MainWindow::onImport);
+    m_actExport = make(tr("&Export Video…"), QKeySequence(Qt::CTRL | Qt::Key_M), &MainWindow::onExport);
     m_actClose = make(tr("&Close Project"), QKeySequence(Qt::CTRL | Qt::Key_W), [this] { closeProject(); });
     m_actExit = make(tr("E&xit"), QKeySequence(Qt::CTRL | Qt::Key_Q), [this] { close(); });
 
@@ -345,6 +355,14 @@ void MainWindow::createDocks()
     addDockWidget(Qt::BottomDockWidgetArea, m_animDock);
     splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
 
+    m_queuePanel = new RenderQueuePanel(m_renderQueue, this);
+    m_queueDock = new QDockWidget(tr("Render Queue"), this);
+    m_queueDock->setObjectName(QStringLiteral("dock.renderQueue"));
+    m_queueDock->setWidget(m_queuePanel);
+    addDockWidget(Qt::BottomDockWidgetArea, m_queueDock);
+    tabifyDockWidget(m_animDock, m_queueDock);
+    m_animDock->raise();
+
     resizeDocks({m_libraryDock, m_inspectorDock}, {420, 320}, Qt::Horizontal);
 
     // Editing keys act on the timeline only while it (or the monitor) has focus,
@@ -398,6 +416,7 @@ void MainWindow::createMenus()
     file->addAction(m_actSaveAs);
     file->addSeparator();
     file->addAction(m_actImport);
+    file->addAction(m_actExport);
     file->addSeparator();
     file->addAction(m_actClose);
     file->addAction(m_actExit);
@@ -448,6 +467,7 @@ void MainWindow::createMenus()
     m_windowMenu->addAction(m_timelineDock->toggleViewAction());
     m_windowMenu->addAction(m_animDock->toggleViewAction());
     m_windowMenu->addAction(m_effectsDock->toggleViewAction());
+    m_windowMenu->addAction(m_queueDock->toggleViewAction());
     m_windowMenu->addSeparator();
     m_workspaceMenu = m_windowMenu->addMenu(tr("&Workspaces"));
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildWorkspaceMenu);
@@ -475,6 +495,10 @@ void MainWindow::createStatusBar()
     m_cancelImport->setText(tr("Cancel"));
     m_cancelImport->hide();
     connect(m_cancelImport, &QToolButton::clicked, m_importer, &MediaImporter::cancel);
+    m_renderLabel = new QLabel(this);
+    m_renderLabel->setStyleSheet(QStringLiteral("color:#8fb8ff; padding:0 8px;"));
+    m_renderLabel->hide();
+    statusBar()->addPermanentWidget(m_renderLabel);
     statusBar()->addPermanentWidget(m_progress);
     statusBar()->addPermanentWidget(m_cancelImport);
     statusBar()->addPermanentWidget(m_autosaveLabel);
@@ -491,6 +515,7 @@ void MainWindow::applySettings()
                          : m_settings.profile() == PerformanceProfile::Quality   ? 1.0
                                                                                  : 0.5;
     m_engine->setPreviewScale(scale);
+    m_renderQueue->setBenchmark(m_settings.encoderBenchmark());
     m_monitor->setPreviewScale(scale);
 }
 
@@ -757,7 +782,7 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
         showWorkspace();
         if (!p->workspaceState().isEmpty()) {
             restoreState(p->workspaceState());
-            ensureDocks();
+            ensureDocks(p->workspaceState());
         }
     } else {
         showHome();
@@ -1163,7 +1188,7 @@ void MainWindow::rebuildWorkspaceMenu()
     for (const QString& name : names) {
         m_workspaceMenu->addAction(name, this, [this, name] {
             restoreState(m_settings.workspace(name));
-            ensureDocks();
+            ensureDocks(m_settings.workspace(name));
         })
             ->setEnabled(m_workspaceVisible);
     }
@@ -1224,7 +1249,7 @@ void MainWindow::showWorkspace()
             m_libraryDock->show();
             m_inspectorDock->show();
         }
-        ensureDocks();
+        ensureDocks(m_workspaceLayout);
         // Layouts saved before the timeline existed (Phase 2) lack its dock.
         if (m_timelineDock->isHidden() || dockWidgetArea(m_timelineDock) == Qt::NoDockWidgetArea) {
             addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
@@ -1234,7 +1259,18 @@ void MainWindow::showWorkspace()
     }
 }
 
-void MainWindow::ensureDocks()
+bool layoutHasDock(const QByteArray& state, const QString& objectName)
+{
+    // Dock names are stored as UTF-16 (big-endian) strings by QDataStream.
+    QByteArray utf16;
+    for (const QChar c : objectName) {
+        utf16.append(char(c.unicode() >> 8));
+        utf16.append(char(c.unicode() & 0xFF));
+    }
+    return state.contains(utf16);
+}
+
+void MainWindow::ensureDocks(const QByteArray& restoredState)
 {
     // Panels added in later versions are missing from older saved layouts
     // (in settings or inside project files): place them sensibly.
@@ -1246,6 +1282,11 @@ void MainWindow::ensureDocks()
     if (m_animDock->isHidden() || dockWidgetArea(m_animDock) == Qt::NoDockWidgetArea) {
         splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
         m_animDock->show();
+    }
+    if (!restoredState.isEmpty() && !layoutHasDock(restoredState, m_queueDock->objectName())) {
+        tabifyDockWidget(m_animDock, m_queueDock); // added in v0.7
+        m_queueDock->show();
+        m_animDock->raise();
     }
 }
 
@@ -1274,6 +1315,10 @@ void MainWindow::applyDefaultLayout()
     m_animDock->show();
     splitDockWidget(m_timelineDock, m_animDock, Qt::Horizontal);
     resizeDocks({m_timelineDock, m_animDock}, {w * 64 / 100, w * 36 / 100}, Qt::Horizontal);
+    m_queueDock->setFloating(false);
+    m_queueDock->show();
+    tabifyDockWidget(m_animDock, m_queueDock);
+    m_animDock->raise();
 }
 
 void MainWindow::updateTitle()
@@ -1298,7 +1343,7 @@ void MainWindow::updateActions()
     for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
                        m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit, m_actAddText, m_actAddRect,
                        m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid, m_actAddAdjustment,
-                       m_actAddCamera, m_actDetectBeats})
+                       m_actAddCamera, m_actDetectBeats, m_actExport})
         a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
@@ -1335,6 +1380,18 @@ void MainWindow::warn(const QString& title, const QString& text)
 // ================================================================ events
 void MainWindow::closeEvent(QCloseEvent* e)
 {
+    if (const int pending = m_renderQueue->pendingCount(); pending > 0) {
+        if (m_interactive &&
+            QMessageBox::question(this, tr("Exports Running"),
+                                  tr("%n export(s) are not finished. Stop them and quit?\n\n"
+                                     "Unfinished videos are not saved (no broken files are left).", nullptr, pending)) !=
+                QMessageBox::Yes) {
+            e->ignore();
+            return;
+        }
+        m_renderQueue->cancelAll();
+        m_renderQueue->waitForIdle(60000);
+    }
     if (!closeProject()) {
         e->ignore();
         return;
@@ -1627,6 +1684,65 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     if (m_interactive)
         m_engine->play();
     return true;
+}
+
+// ================================================================ export
+void MainWindow::onExport()
+{
+    if (!m_project)
+        return;
+    m_engine->pause();
+    const RenderContextPtr ctx = buildRenderContext(*m_project, {}, false);
+    if (ctx->timeline.duration <= 0) {
+        info(tr("Export Video"), tr("The timeline is empty. Add some clips first."));
+        return;
+    }
+    ExportDialog dlg(ctx, m_project->settings().name, m_settings, m_renderQueue->benchmark(), this);
+    enableDarkTitleBar(&dlg);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    m_renderQueue->add(dlg.jobName(), ctx, dlg.exportSettings());
+    m_queueDock->show();
+    m_queueDock->raise();
+}
+
+int MainWindow::queueExport(const ExportSettings& settings, const QString& name)
+{
+    if (!m_project)
+        return -1;
+    return m_renderQueue->add(name, buildRenderContext(*m_project, {}, false), settings);
+}
+
+void MainWindow::updateRenderStatus()
+{
+    for (const RenderQueue::Job& j : m_renderQueue->jobs())
+        if (j.status == RenderQueue::Status::Rendering || j.status == RenderQueue::Status::Testing) {
+            const int waiting = m_renderQueue->pendingCount() - 1;
+            QString text = tr("Exporting %1: %2").arg(j.name, RenderQueue::statusText(j));
+            if (waiting > 0)
+                text += tr("  (+%n waiting)", nullptr, waiting);
+            m_renderLabel->setText(text);
+            m_renderLabel->show();
+            return;
+        }
+    m_renderLabel->hide();
+}
+
+void MainWindow::onExportFinished(int id)
+{
+    updateRenderStatus();
+    const RenderQueue::Job* j = m_renderQueue->job(id);
+    if (!j)
+        return;
+    if (j->status == RenderQueue::Status::Done) {
+        statusBar()->showMessage(tr("Exported %1 (%2 MB in %3 s). Double-click it in the Render Queue to play it.")
+                                     .arg(QFileInfo(j->result.path).fileName())
+                                     .arg(double(j->result.bytes) / (1 << 20), 0, 'f', 1)
+                                     .arg(j->result.seconds, 0, 'f', 1),
+                                 12000);
+    } else if (j->status == RenderQueue::Status::Failed) {
+        warn(tr("Export Failed"), tr("%1 could not be exported.\n\n%2").arg(j->name, j->result.error));
+    }
 }
 
 } // namespace mf

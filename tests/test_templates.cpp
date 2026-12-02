@@ -1,6 +1,9 @@
 #include "BeatDetector.h"
 #include "AppSettings.h"
 #include "Compositor.h"
+#include "ExportDialog.h"
+#include "Exporter.h"
+#include "RenderQueue.h"
 #include "Layers.h"
 #include "MainWindow.h"
 #include "PlaybackEngine.h"
@@ -17,6 +20,7 @@
 #include "UndoStack.h"
 
 #include <QDir>
+#include <QDockWidget>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -497,4 +501,88 @@ TEST(Screenshots, TemplateWizardAndGeneratedTimeline)
         QTest::qWait(200);
         w.grab().save(QDir(out).filePath(QStringLiteral("app_%1s.png").arg(sec)));
     }
+
+    // Export: the dialog, the queue while rendering and when done, and a
+    // frame taken from the finished MP4 by FFmpeg.
+    ExportDialog dlg(buildRenderContext(*w.project(), {}, false), w.project()->settings().name, *AppSettings::global(),
+                     w.renderQueue()->benchmark(), &w);
+    dlg.setOutputPath(QDir(out).filePath("Product Ad.mp4"));
+    dlg.show();
+    QTest::qWait(300);
+    dlg.grab().save(QDir(out).filePath("export_dialog.png"));
+    const ExportSettings es = dlg.exportSettings();
+    dlg.hide();
+    const int job = w.queueExport(es, dlg.jobName());
+    if (QDockWidget* qd = w.findChild<QDockWidget*>("dock.renderQueue")) {
+        qd->show();
+        qd->raise();
+    }
+    QElapsedTimer et;
+    et.start();
+    while (w.renderQueue()->job(job)->progress.frame < 150 && w.renderQueue()->pendingCount() > 0 && et.elapsed() < 60000)
+        QTest::qWait(50);
+    w.grab().save(QDir(out).filePath("export_running.png"));
+    ASSERT_TRUE(w.renderQueue()->waitForIdle(180000));
+    QTest::qWait(200);
+    w.grab().save(QDir(out).filePath("export_done.png"));
+    const RenderQueue::Job* j = w.renderQueue()->job(job);
+    ASSERT_EQ(j->status, RenderQueue::Status::Done) << j->result.error.toStdString();
+    QProcess ff;
+    ff.start(QStringLiteral(MF_TEST_FFMPEG_EXE), {"-v", "error", "-y", "-ss", "5", "-i", j->result.path, "-frames:v", "1",
+                                                  QDir(out).filePath("exported_frame_5s.png")});
+    ff.waitForFinished(60000);
+}
+
+// Real-world export speed (opt-in: MF_PERF=1): a generated 1080p Product Ad
+// (photos, Ken Burns, transitions, glow, text animation, colour look, music).
+TEST(Perf, Export1080pTemplateVideo)
+{
+    if (qEnvironmentVariable("MF_PERF").isEmpty())
+        GTEST_SKIP() << "set MF_PERF=1 to measure export speed";
+    const auto& tm = test::media();
+    QStringList photos;
+    const QStringList sources = {"mandelbrot=s=1920x1080:maxiter=200", "testsrc2=s=1920x1080",
+                                 "cellauto=s=1920x1080:rule=110", "smptehdbars=s=1920x1080"};
+    for (int i = 0; i < sources.size(); ++i) {
+        const QString f = QDir(tm.dir).filePath(QStringLiteral("demo_photo_%1.png").arg(i + 1));
+        if (!QFileInfo::exists(f)) {
+            QProcess p;
+            p.start(QStringLiteral(MF_TEST_FFMPEG_EXE), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                         sources[i], "-frames:v", "1", f});
+            p.waitForFinished(60000);
+        }
+        photos << f;
+    }
+    Project p;
+    GeneratorInput in;
+    for (const QString& f : photos)
+        in.lists["products"] << addMedia(p, f);
+    in.media["logo"] = addMedia(p, tm.svg);
+    in.media["music"] = addMedia(p, musicFile());
+    in.texts["headline"] = "Summer Collection 2026";
+    in.texts["captions"] = "Bold patterns\nBright colours\nMade to move\nClassic stripes";
+    const BeatInfo beats = detectBeats(p.findMedia(in.media["music"])->path);
+    const GeneratorResult r = generateVideo(templateById("product-ad"), in, p, &beats);
+    ASSERT_TRUE(r.ok);
+    applyGenerated(p, templateById("product-ad"), r);
+    const RenderContextPtr ctx = buildRenderContext(p, {}, false);
+    QTemporaryDir dir;
+    for (const QString& enc : {QStringLiteral("libopenh264"), QStringLiteral("h264_qsv")}) {
+        ExportSettings s;
+        s.encoder = enc;
+        s.outputPath = QDir(dir.path()).filePath(enc + ".mp4");
+        const ExportResult e = exportVideo(*ctx, s);
+        ASSERT_TRUE(e.ok) << e.error.toStdString();
+        std::cout << "[ perf ] 1080p30 Product Ad, " << time::toSeconds(ctx->timeline.duration) << " s video, "
+                  << e.frames << " frames with " << e.encoder.toStdString() << ": " << e.seconds << " s = "
+                  << e.frames / e.seconds << " fps (" << e.bytes / 1024 / 1024 << " MB)" << std::endl;
+    }
+    // Rendering alone (no encoding) for comparison.
+    Compositor comp;
+    QElapsedTimer t;
+    t.start();
+    const int n = 90;
+    for (int i = 0; i < n; ++i)
+        comp.render(*ctx, time::frameToFlicks(i * 5, {30, 1}), {1920, 1080});
+    std::cout << "[ perf ] compositor alone at 1920x1080: " << n * 1000.0 / t.elapsed() << " fps" << std::endl;
 }

@@ -26,8 +26,9 @@ add_executable(mf_tests
     test_compositing.cpp
     test_beats.cpp
     test_templates.cpp
+    test_export.cpp
 )
-target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation Qt6::Test GTest::gtest)
+target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE
     MF_TEST_FFMPEG_EXE="${MF_FFMPEG_EXE}"
     MF_TEST_MEDIA_DIR="${CMAKE_BINARY_DIR}/test-media"

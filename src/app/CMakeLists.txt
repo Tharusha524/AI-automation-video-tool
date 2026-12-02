@@ -14,12 +14,14 @@ add_library(mf_ui STATIC
     MonitorPanel.h MonitorPanel.cpp
     ClipInspector.h ClipInspector.cpp ClipInspectorFx.cpp
     TemplateWizard.h TemplateWizard.cpp
+    ExportDialog.h ExportDialog.cpp
+    RenderQueuePanel.h RenderQueuePanel.cpp
     LayerOps.h LayerOps.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
 )
 target_include_directories(mf_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mf_ui PUBLIC mf_core mf_project mf_media mf_playback mf_effects mf_automation Qt6::Widgets Qt6::Gui Qt6::Concurrent)
+target_link_libraries(mf_ui PUBLIC mf_core mf_project mf_media mf_playback mf_effects mf_automation mf_export Qt6::Widgets Qt6::Gui Qt6::Concurrent)
 if(WIN32)
     target_link_libraries(mf_ui PUBLIC psapi dwmapi)
 endif()

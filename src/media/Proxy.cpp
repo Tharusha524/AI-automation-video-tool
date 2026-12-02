@@ -90,6 +90,10 @@ ProxyResult generateProxy(const QString& source, const QString& target, int heig
     ectx->flags |= AV_CODEC_FLAG_QSCALE;
     ectx->global_quality = FF_QP2LAMBDA * 4; // good visual quality for editing
     ectx->thread_count = 2;
+    // Keep the source's YUV matrix (the scaler doesn't convert it) and tag it,
+    // so the proxy decodes to the same colours as the original.
+    ectx->colorspace = ff::effectiveColorspace(dctx->colorspace, dctx->height);
+    ectx->color_range = AVCOL_RANGE_JPEG;
     if (out->oformat->flags & AVFMT_GLOBALHEADER)
         ectx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (avcodec_open2(ectx.get(), enc, nullptr) < 0) {

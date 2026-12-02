@@ -53,8 +53,8 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 
 | Format | Patent situation | Our approach |
 |---|---|---|
-| H.264 | Patented, licensed through a patent pool | Prefer **Quick Sync** (hardware encoder). Note: the OpenH264 inside this FFmpeg build is compiled from source, so Cisco's royalty coverage, which applies only to Cisco's own binary, does **not** apply. For a wide commercial release, load Cisco's official `openh264.dll` instead. Fine for personal use and small-scale use. |
-| H.265 / HEVC | Several patent pools, messy | Optional. Off by default. Quick Sync only. |
+| H.264 | Patented, licensed through a patent pool | Both encoders are available. **Phase 7 measurement:** OpenH264 (software, 52 fps at 1080p) is twice as fast as Quick Sync (25 fps) with the current driver, so the automatic choice picks OpenH264. Note: the OpenH264 inside this FFmpeg build is compiled from source, so Cisco's royalty coverage, which applies only to Cisco's own binary, does **not** apply. Fine for personal and small-scale use. **Before a wide commercial release:** either load Cisco's official `openh264.dll`, or make Quick Sync the default (a one-line change in `knownEncoders()` / the benchmark ranking). |
+| H.265 / HEVC | Several patent pools, messy | Optional, never the default. Quick Sync (hardware) or Kvazaar (software, BSD-3-Clause). |
 | VP9, AV1 (WebM/MP4) | Royalty-free | Fully supported (SVT-AV1 and libvpx are BSD) |
 | AAC | Patented, but encoders are widely licensed | Use FFmpeg's native `aac`. Opus (royalty-free) for WebM. |
 

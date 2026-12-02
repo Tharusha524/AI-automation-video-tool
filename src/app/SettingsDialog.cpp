@@ -1,6 +1,7 @@
 #include "SettingsDialog.h"
 
 #include "AppSettings.h"
+#include "Encoders.h"
 #include "ThumbnailCache.h"
 
 #include <QComboBox>
@@ -190,6 +191,36 @@ QWidget* SettingsDialog::createPerformanceTab()
     mf->addRow(tr("Data drive"), m_disk);
     mf->addRow(tr("Processor"), new QLabel(tr("%1 logical cores").arg(QThread::idealThreadCount())));
     v->addWidget(mon);
+
+    // Export encoders: measured speeds; re-test after a driver update.
+    auto* enc = new QGroupBox(tr("Video export encoders (measured on this PC)"), w);
+    auto* ev = new QVBoxLayout(enc);
+    auto* encInfo = new QLabel(enc);
+    encInfo->setWordWrap(true);
+    auto refreshEnc = [this, encInfo] {
+        const QHash<QString, double> bench = m_settings.encoderBenchmark();
+        if (bench.isEmpty()) {
+            encInfo->setText(tr("Not measured yet: the encoders are tested automatically on the next export."));
+            return;
+        }
+        QStringList lines;
+        for (const EncoderInfo& e : knownEncoders())
+            if (bench.contains(e.name))
+                lines << (bench.value(e.name) > 0
+                              ? tr("%1 %2: %3 fps").arg(codecDisplayName(e.codec), e.label).arg(bench.value(e.name), 0, 'f', 0)
+                              : tr("%1 %2: not working").arg(codecDisplayName(e.codec), e.label));
+        encInfo->setText(lines.join(QLatin1Char('\n')));
+    };
+    refreshEnc();
+    auto* retest = new QPushButton(tr("Test Again on Next Export"), enc);
+    retest->setToolTip(tr("For example after updating the graphics driver (Quick Sync speed depends on it)."));
+    connect(retest, &QPushButton::clicked, this, [this, refreshEnc] {
+        m_settings.setEncoderBenchmark({});
+        refreshEnc();
+    });
+    ev->addWidget(encInfo);
+    ev->addWidget(retest, 0, Qt::AlignLeft);
+    v->addWidget(enc);
     v->addStretch(1);
 
     m_gpu->setText(QStringLiteral("%1\nOpenGL %2").arg(SystemMonitor::gpuRenderer(), SystemMonitor::openGlVersion()));

@@ -24,7 +24,9 @@ public:
     explicit Compositor(int decoderThreads = 2, int maxOpenDecoders = 8);
     ~Compositor();
 
-    QImage render(const RenderContext& ctx, Flicks t, QSize outSize);
+    // transparentBackground: start from transparent instead of black (export
+    // with an alpha channel).
+    QImage render(const RenderContext& ctx, Flicks t, QSize outSize, bool transparentBackground = false);
     void releaseResources();
     int openDecoders() const { return int(m_decoders.size()); }
 

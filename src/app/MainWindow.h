@@ -42,9 +42,16 @@ class ThumbnailCache;
 class ViewerPanel;
 struct ImportBatchResult;
 struct TemplateRequest;
+struct ExportSettings;
+class RenderQueue;
+class RenderQueuePanel;
 
 // Uses the dark window frame on Windows 10/11 so the title bar matches the theme.
 void enableDarkTitleBar(QWidget* window);
+
+// True if a QMainWindow::saveState() blob contains a dock with this object
+// name (layouts saved by older versions lack newer panels).
+bool layoutHasDock(const QByteArray& state, const QString& objectName);
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -93,6 +100,12 @@ public:
     int detectBeatsInTimeline();
     const BeatInfo* beatsFor(const MediaItem& m);
 
+    // --- export (Phase 7) ----------------------------------------------------
+    RenderQueue* renderQueue() const { return m_renderQueue; }
+    // Snapshots the current timeline and queues an export; returns the job id.
+    int queueExport(const ExportSettings& settings, const QString& name);
+    void onExport();
+
 public slots:
     void checkCrashRecovery();
 
@@ -111,7 +124,7 @@ private:
     void showHome();
     void showWorkspace();
     void applyDefaultLayout();
-    void ensureDocks();
+    void ensureDocks(const QByteArray& restoredState);
     void updateTitle();
     void updateActions();
     void rebuildRecentMenu();
@@ -155,6 +168,12 @@ private:
     WaveformCache* m_waves = nullptr;
     ProxyManager* m_proxies = nullptr;
     PlaybackEngine* m_engine = nullptr;
+    RenderQueue* m_renderQueue = nullptr;
+    RenderQueuePanel* m_queuePanel = nullptr;
+    QDockWidget* m_queueDock = nullptr;
+    QLabel* m_renderLabel = nullptr;
+    void onExportFinished(int id);
+    void updateRenderStatus();
     std::unique_ptr<BeatCache> m_beatCache;
     QHash<QString, BeatInfo> m_beats; // media id -> analysis (invalid = none cached)
     QTimer m_contextTimer;
@@ -226,6 +245,7 @@ private:
     QAction* m_actAddAdjustment = nullptr;
     QAction* m_actAddCamera = nullptr;
     QAction* m_actFromTemplate = nullptr;
+    QAction* m_actExport = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;

@@ -115,6 +115,28 @@ qint64 AppSettings::diskCacheLimitBytes() const
 
 void AppSettings::setDiskCacheLimitBytes(qint64 bytes) { m_s->setValue(QStringLiteral("performance/diskCacheLimit"), bytes); }
 
+QHash<QString, double> AppSettings::encoderBenchmark() const
+{
+    QHash<QString, double> out;
+    const QVariantMap m = m_s->value(QStringLiteral("export/encoderFps")).toMap();
+    for (auto it = m.cbegin(); it != m.cend(); ++it)
+        out[it.key()] = it.value().toDouble();
+    return out;
+}
+
+void AppSettings::setEncoderBenchmark(const QHash<QString, double>& fps)
+{
+    QVariantMap m;
+    for (auto it = fps.cbegin(); it != fps.cend(); ++it)
+        m[it.key()] = it.value();
+    m_s->setValue(QStringLiteral("export/encoderFps"), m);
+}
+
+QString AppSettings::lastExportPreset() const { return m_s->value(QStringLiteral("export/preset")).toString(); }
+void AppSettings::setLastExportPreset(const QString& id) { m_s->setValue(QStringLiteral("export/preset"), id); }
+int AppSettings::exportQuality() const { return std::clamp(m_s->value(QStringLiteral("export/quality"), 2).toInt(), 0, 2); }
+void AppSettings::setExportQuality(int q) { m_s->setValue(QStringLiteral("export/quality"), q); }
+
 QStringList AppSettings::recentProjects() const
 {
     return m_s->value(QStringLiteral("recent/projects")).toStringList();

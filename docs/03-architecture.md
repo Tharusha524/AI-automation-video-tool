@@ -75,6 +75,12 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D37 | **Generated scenes last a whole number of beats; the beat grid wins over the requested scene length** | Every cut lands exactly on a beat (within one frame), which is what makes edits feel "on the music". |
 | D38 | **Motion presets write ordinary keyframes; applied from the Inspector they are relative to the layer's resting size, place and opacity** | Presets stay editable in the curve editor. Re-applying presets never shrinks or hides a layer. |
 | D39 | **Tests run on the real Windows platform, not "offscreen"** | Offscreen has no real fonts on Windows, so text measurements were wrong. Windows are created but not shown. |
+| D40 | **Export = the preview compositor + a parallel encoder thread** (bounded queue of 3 frames) | What you export is what you saw (measured: 44 dB luma PSNR vs the preview). Rendering and encoding overlap, memory stays flat. Measured 33 fps for 1080p motion graphics. |
+| D41 | **Write `<file>.part`, rename only when complete** | Cancel, crashes and errors never leave a broken video, and an existing file is only replaced by a finished one. |
+| D42 | **Encoder chosen by a one-time speed test, with automatic fallback** | Quick Sync is slower than software with the current driver (25 vs 52 fps). Measuring instead of assuming adapts to driver updates; the fallback means a broken hardware encoder never stops an export. |
+| D43 | **All video is BT.709, tagged; decoding honours each file's colour tags** | Avoids the classic colour shift between editors and players (found and fixed in the decoder). |
+| D44 | **Render queue with timeline snapshots** | Exports run one at a time in the background; you keep editing, and later edits don't change a queued export. |
+| D45 | **Transparent export: ProRes 4444 or VP9 with alpha** | Logo reveals and lower thirds can be used as overlays in other editors. |
 
 ## 3. Source layout
 
@@ -91,7 +97,7 @@ d:\ai video genarator\
 │   ├── render\               GL context, compositor, shader effects, transitions, text, camera
 │   ├── graphics\             layers, shapes, paths, masks, particles
 │   ├── automation\           template engine (composition, beat sync), colour looks
-│   ├── export\               encoder selection, render queue, progress/ETA
+│   ├── export\              exporter, encoders + speed test, render queue (progress, ETA, cancel)
 │   ├── ai\                   optional plugin (ONNX Runtime / whisper.cpp)
 │   └── app\                  main window, panels, workspaces, settings, performance monitor
 ├── resources\                templates (built into the app); later: icons, presets, fonts (OFL)

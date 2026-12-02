@@ -38,4 +38,48 @@ inline QString errorString(int err)
 // Opens a media file (UTF-8 path, works with non-ASCII names on Windows).
 FormatPtr openInput(const QString& path, QString* error);
 
+// YUV matrix of a video: its tag, otherwise what players assume (BT.709 for
+// HD, BT.601 for SD). Returns an AVColorSpace.
+inline AVColorSpace effectiveColorspace(AVColorSpace tagged, int height)
+{
+    switch (tagged) {
+    case AVCOL_SPC_BT709:
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_SMPTE240M:
+    case AVCOL_SPC_FCC:
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:
+        return tagged;
+    default:
+        return height >= 720 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+    }
+}
+
+inline int swsColorspace(AVColorSpace cs)
+{
+    switch (cs) {
+    case AVCOL_SPC_BT709: return SWS_CS_ITU709;
+    case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
+    case AVCOL_SPC_FCC: return SWS_CS_FCC;
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL: return SWS_CS_BT2020;
+    default: return SWS_CS_ITU601;
+    }
+}
+
+// Makes a YUV -> RGB scaler use the frame's real matrix and range (FFmpeg's
+// default is always BT.601 limited, which shifts HD colours).
+inline void setYuvToRgbColours(SwsContext* sws, const AVFrame* f)
+{
+    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(AVPixelFormat(f->format));
+    if (!sws || !d || (d->flags & AV_PIX_FMT_FLAG_RGB))
+        return;
+    const bool full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P ||
+                      f->format == AV_PIX_FMT_YUVJ422P || f->format == AV_PIX_FMT_YUVJ444P;
+    const int cs = swsColorspace(effectiveColorspace(f->colorspace, f->height));
+    sws_setColorspaceDetails(sws, sws_getCoefficients(cs), full ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0,
+                             1 << 16, 1 << 16);
+}
+
 } // namespace mf::ff

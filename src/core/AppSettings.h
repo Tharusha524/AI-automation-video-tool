@@ -5,6 +5,7 @@
 #include "AppPaths.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QSettings>
 #include <QStringList>
 
@@ -45,6 +46,15 @@ public:
 
     qint64 diskCacheLimitBytes() const;
     void setDiskCacheLimitBytes(qint64 bytes);
+
+    // Export: measured encoder speeds (name -> fps, negative = failed) and
+    // the last choices in the Export dialog.
+    QHash<QString, double> encoderBenchmark() const;
+    void setEncoderBenchmark(const QHash<QString, double>& fps);
+    QString lastExportPreset() const;
+    void setLastExportPreset(const QString& id);
+    int exportQuality() const;
+    void setExportQuality(int q);
 
     QStringList recentProjects() const;
     void addRecentProject(const QString& path);
