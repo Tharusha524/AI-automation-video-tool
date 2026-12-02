@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QStringList>
 
+class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
@@ -16,6 +17,7 @@ struct AutoEditRequest {
     QString music;       // optional
     QString title;       // optional (never invented)
     int format = 0;      // 0 automatic, 1 landscape 16:9, 2 vertical 9:16
+    bool showEditing = true; // show the editing step by step
 };
 
 class AutoEditDialog : public QDialog {
@@ -24,6 +26,7 @@ public:
     explicit AutoEditDialog(QWidget* parent = nullptr);
     AutoEditRequest request() const;
     void addFiles(const QStringList& files);
+    void setShowEditing(bool on);
 
 protected:
     void dragEnterEvent(class QDragEnterEvent* e) override;
@@ -35,6 +38,7 @@ private:
     QLineEdit* m_music = nullptr;
     QLineEdit* m_title = nullptr;
     QComboBox* m_format = nullptr;
+    QCheckBox* m_show = nullptr;
     QPushButton* m_go = nullptr;
 };
 

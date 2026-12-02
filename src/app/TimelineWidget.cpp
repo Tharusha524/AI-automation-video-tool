@@ -129,6 +129,15 @@ const TimelineWidget::Row* TimelineWidget::rowAt(int y) const
     return nullptr;
 }
 
+QRect TimelineWidget::areaFor(const QString& trackId, Flicks start, Flicks end) const
+{
+    const Row* r = rowFor(trackId);
+    if (!r)
+        return {};
+    const int x0 = xFor(start), x1 = std::max(x0 + 4, xFor(end));
+    return QRect(QPoint(x0, r->y + 2), QPoint(x1, r->y + r->h - 3));
+}
+
 const TimelineWidget::Row* TimelineWidget::rowFor(const QString& trackId) const
 {
     for (const Row& r : m_rows)

@@ -14,6 +14,15 @@ Have clips but no time? Click **Auto Edit (one click)** on the start page (or **
 
 MotionForge looks at every clip and chooses a style by itself: an *event* style for people, parties, trips and sport, a *product* style for products, food and fashion, and the *vertical* style when most clips are vertical. Then it keeps the best part of each clip (sharp, well lit, steady), leaves out bad shots and near-duplicates, puts the clips in story order, cuts on the music's beats and adds transitions and a colour look.
 
+**Watch it edit.** While it works, MotionForge shows you each step on screen, like a person editing:
+
+1. **Look at the clips**: each clip is checked: sharp or blurry, well lit or dark, steady or shaky, people found, the best part, or why it was left out.
+2. **Choose**: the style, the format, the story order and the music's beat.
+3. **Edit**: a cursor puts every clip on the timeline, then adds the transitions, backgrounds, titles (with their animation) and the colour look. The Program monitor shows each new part.
+4. **Done**: the finished video plays.
+
+Everything shown is what was really done. Use **1× / 2× / 4×** to speed it up or **Skip** (Esc) to jump to the result. To turn it off, untick *Show me how it edits* in the Auto Edit window.
+
 It never makes up text: only your title is shown. The result is a normal timeline, so you can change anything before you export. Choosing the style and the story order uses the AI models (see section 7); without them clips are chosen by picture quality and the event style is used.
 
 ## 2. Make a video from a template in 5 minutes

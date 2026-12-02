@@ -3,6 +3,7 @@
 #include "MotionPath.h"
 #include "SaveTemplateDialog.h"
 #include "SmartClips.h"
+#include "AutoEditShow.h"
 #include "VideoDecoder.h"
 #include "VideoMatte.h"
 
@@ -2034,8 +2035,12 @@ void MainWindow::onAutoEdit()
     enableDarkTitleBar(&dlg);
     warmUpAi(QStringLiteral("understand"), configuredModel(m_settings, QStringLiteral("understand")));
     warmUpAi(QStringLiteral("faces"), configuredModel(m_settings, QStringLiteral("faces")));
-    if (dlg.exec() == QDialog::Accepted)
-        autoEdit(dlg.request());
+    dlg.setShowEditing(m_settings.autoEditShow());
+    if (dlg.exec() == QDialog::Accepted) {
+        const AutoEditRequest r = dlg.request();
+        m_settings.setAutoEditShow(r.showEditing);
+        autoEdit(r);
+    }
     releaseAiModels();
 }
 
@@ -2501,6 +2506,7 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     req.storyOrder = !perClip.isEmpty();
     req.preferPeople = !configuredModel(m_settings, QStringLiteral("faces")).isEmpty();
     req.askStory = false;
+    req.autoMode = true;
     req.newProject = false;
     req.canvas = tpl.canvas;
     req.fps = tpl.fps;
@@ -2513,14 +2519,167 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     m_lastAutoStyle = tpl.id;
     if (!createFromTemplate(req))
         return false;
+    m_lastShowSteps = 0;
+    if (r.showEditing && (m_interactive || m_forceAutoShow))
+        showAutoEditing(r, tpl, choice.why, ids);
     statusBar()->showMessage(tr("Auto Edit: %1 style (%2). Everything can be changed on the timeline; File → Export when ready.")
                                  .arg(tpl.name, choice.why),
                              12000);
+    if (m_interactive)
+        m_engine->play();
     return true;
+}
+
+void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tpl, const QString& why, const QStringList& ids)
+{
+    TimelineWidget* tl = m_timelinePanel->timeline();
+    const QVector<Track> finished = m_project->timeline()->tracks();
+    const QVector<EditAction> actions = replayEdit(finished, *m_project, m_createReport.bpm);
+    if (actions.isEmpty())
+        return;
+    auto firstUse = [&](const QString& mediaId) -> const Clip* {
+        for (const Track& t : finished)
+            if (t.type == TrackType::Video)
+                for (const Clip& c : t.clips)
+                    if (c.kind == ClipKind::Media && c.mediaId == mediaId)
+                        return &c;
+        return nullptr;
+    };
+    QVector<ShowStep> steps;
+    // 1. Every clip is checked.
+    for (const QString& id : ids) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m)
+            continue;
+        ShowStep s;
+        s.kind = ShowStep::Kind::Card;
+        s.phase = 0;
+        s.title = tr("Checking \u201C%1\u201D").arg(m->displayName());
+        s.picture = m_thumbs->getOrCreate(*m);
+        s.lines = clipNotes(m_createReport.moments.value(id), m->type == MediaType::Video, firstUse(id),
+                            m_createReport.leftOut.value(id), m_createReport.roles.value(id));
+        s.seconds = 0.7 + 0.32 * s.lines.size();
+        steps << s;
+    }
+    // 2. The choices.
+    {
+        ShowStep s;
+        s.kind = ShowStep::Kind::Choice;
+        s.phase = 1;
+        s.title = tr("Choosing how to edit");
+        const ProjectSettings ps = m_project->settings();
+        s.lines << tr("• Style: %1, because %2").arg(tpl.name, why);
+        s.lines << tr("• Format: %1 × %2 %3").arg(ps.width).arg(ps.height).arg(ps.height > ps.width ? tr("(vertical)") : tr("(landscape)"));
+        QStringList roles;
+        QVector<const Clip*> used;
+        for (const Track& t : finished)
+            if (t.type == TrackType::Video)
+                for (const Clip& c : t.clips)
+                    if (c.kind == ClipKind::Media)
+                        used << &c;
+        std::sort(used.begin(), used.end(), [](const Clip* a, const Clip* b) { return a->start < b->start; });
+        for (const Clip* c : used)
+            if (const QString role = m_createReport.roles.value(c->mediaId); !role.isEmpty() && (roles.isEmpty() || roles.last() != role))
+                roles << role;
+        if (roles.size() > 1)
+            s.lines << tr("• Story: %1").arg(roles.mid(0, 6).join(QStringLiteral(" → ")));
+        else
+            s.lines << tr("• Order: best clips first, no repeats");
+        if (!m_createReport.leftOut.isEmpty())
+            s.lines << tr("✗ Left out: %n clip(s) (bad or duplicate)", nullptr, int(m_createReport.leftOut.size()));
+        if (m_createReport.bpm > 0)
+            s.lines << tr("♪ Music at %1 BPM: every cut on the beat").arg(m_createReport.bpm, 0, 'f', 0);
+        else if (r.music.isEmpty())
+            s.lines << tr("• No music: even scene lengths");
+        s.lines << tr("• Transitions, titles and colour from the style");
+        s.seconds = 0.9 + 0.5 * s.lines.size();
+        steps << s;
+    }
+    // 3. The edit, on the real timeline.
+    for (const EditAction& a : actions) {
+        ShowStep s;
+        s.kind = ShowStep::Kind::Edit;
+        s.phase = 2;
+        s.title = a.caption;
+        const bool drag = a.kind == EditAction::Kind::Clip || a.kind == EditAction::Kind::Music;
+        s.seconds = drag ? 1.5 : 1.15;
+        const QString trackId = a.trackId;
+        const Flicks st = a.start, en = a.end;
+        const bool atEdge = a.kind == EditAction::Kind::Transition;
+        s.to = [this, tl, trackId, st, en, atEdge] {
+            const QRect area = tl->areaFor(trackId, st, en);
+            if (area.isEmpty() || !tl->isVisible())
+                return rect().center();
+            QPoint p = atEdge ? QPoint(area.left() + 4, area.center().y()) : area.center();
+            p.setX(std::clamp(p.x(), TimelineWidget::kHeaderWidth + 8, std::max(TimelineWidget::kHeaderWidth + 8, tl->width() - 8)));
+            return tl->mapTo(this, p);
+        };
+        if (drag && m_library && m_library->isVisible())
+            s.from = [this] { return m_library->mapTo(this, QPoint(m_library->width() / 2, std::min(110, m_library->height() / 2))); };
+        if (a.kind == EditAction::Kind::Clip)
+            if (const Clip* c = m_project->timeline()->findClip(a.clipId))
+                if (const MediaItem* m = m_project->findMedia(c->mediaId))
+                    s.picture = m_thumbs->getOrCreate(*m);
+        const QVector<Track> after = a.after;
+        const Flicks len = en - st;
+        const Flicks seekTo = a.kind == EditAction::Kind::Title ? st + std::min<Flicks>(len / 2, Flicks(1.5 * kFlicksPerSecond))
+                              : atEdge                          ? st + std::min<Flicks>(len / 4, kFlicksPerSecond / 4)
+                                                                : st + len / 3;
+        s.apply = [this, after, seekTo] {
+            m_project->timeline()->setTracks(after);
+            m_contextTimer.stop();
+            rebuildRenderContext();
+            m_engine->seek(seekTo);
+        };
+        steps << s;
+    }
+    // 4. Done.
+    {
+        ShowStep s;
+        s.kind = ShowStep::Kind::Done;
+        s.phase = 3;
+        s.title = tr("Done! Your video is ready");
+        int clips = 0;
+        for (const Track& t : finished)
+            if (t.type == TrackType::Video)
+                for (const Clip& c : t.clips)
+                    clips += c.kind == ClipKind::Media;
+        s.lines << tr("✓ %1 s, %n clip(s)", nullptr, clips).arg(time::toSeconds(m_project->timeline()->duration()), 0, 'f', 1);
+        s.lines << tr("• Playing it now. Everything can still be changed on the timeline.");
+        for (const QString& n : m_createReport.notes.mid(0, 3))
+            s.lines << QStringLiteral("✗ ") + n;
+        s.seconds = 2.2;
+        steps << s;
+    }
+    m_lastShowSteps = int(steps.size());
+
+    // Start from an empty timeline (same tracks).
+    m_engine->pause();
+    QVector<Track> empty = finished;
+    for (Track& t : empty)
+        t.clips.clear();
+    m_project->timeline()->setTracks(empty);
+    m_contextTimer.stop();
+    rebuildRenderContext();
+    m_engine->seek(0);
+    auto cardArea = [this] {
+        QWidget* mon = m_monitorTabs;
+        if (!mon || !mon->isVisible())
+            return rect();
+        return QRect(mon->mapTo(this, QPoint(0, 0)), mon->size());
+    };
+    AutoEditShow show(this, steps, cardArea, m_autoShowSpeed);
+    show.run([&] {
+        m_project->timeline()->setTracks(finished); // always the complete edit (also after Skip)
+        m_contextTimer.stop();
+        rebuildRenderContext();
+        m_engine->seek(0);
+    });
 }
 
 bool MainWindow::createFromTemplate(const TemplateRequest& req)
 {
+    m_createReport = {};
     // 0. Destination.
     const bool fresh = req.newProject || !m_project;
     if (!fresh && m_interactive && m_project->timeline()->duration() > 0) {
@@ -2642,6 +2801,7 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
         }
         if (req.bestMoments || lookFor || req.preferPeople || req.storyOrder)
             in.moments = moments;
+        m_createReport.moments = moments;
         if (req.smartOrder || req.storyOrder)
             for (auto it = in.lists.begin(); it != in.lists.end(); ++it) {
                 SmartOrderOptions opt;
@@ -2652,6 +2812,8 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
                 for (int i = 0; i < so.skipped.size(); ++i)
                     if (const MediaItem* m = project.findMedia(so.skipped[i]))
                         smartNotes << tr("Left out \"%1\": %2").arg(m->displayName(), so.reasons.value(i));
+                for (int i = 0; i < so.skipped.size(); ++i)
+                    m_createReport.leftOut[so.skipped[i]] = so.reasons.value(i);
                 if (!req.storyOrder)
                     continue;
                 const StoryPlan plan = planClipStory(it.value(), moments, req.tpl.category);
@@ -2673,8 +2835,10 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
                 const QHash<QString, double> w = plan.weights();
                 for (auto wi = w.cbegin(); wi != w.cend(); ++wi)
                     in.sceneWeights.insert(wi.key(), wi.value());
-                for (const StoryClip& sc : plan.clips)
+                for (const StoryClip& sc : plan.clips) {
                     qInfo().noquote() << "Story:" << storyRoleName(sc.role) << sc.id << sc.importance;
+                    m_createReport.roles[sc.id] = storyRoleName(sc.role);
+                }
             }
     }
 
@@ -2746,9 +2910,11 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     QStringList notes = r.warnings;
     for (const QString& f : failed)
         notes << tr("Not imported: %1").arg(f);
-    if (!notes.isEmpty())
+    m_createReport.bpm = r.bpm;
+    m_createReport.notes = notes;
+    if (!notes.isEmpty() && !req.autoMode)
         info(tr("Video Created — Notes"), summary + QStringLiteral("\n\n• ") + notes.join(QStringLiteral("\n• ")));
-    if (m_interactive)
+    if (m_interactive && !req.autoMode)
         m_engine->play();
     return true;
 }

@@ -2,6 +2,7 @@
 
 #include "TemplateWizard.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
@@ -53,6 +54,9 @@ AutoEditDialog::AutoEditDialog(QWidget* parent) : QDialog(parent)
     form->addRow(tr("Music"), musicRow);
     form->addRow(tr("Title"), m_title);
     form->addRow(tr("Format"), m_format);
+    m_show = new QCheckBox(tr("Show me how it edits (you can skip it any time)"), this);
+    m_show->setChecked(true);
+    form->addRow(QString(), m_show);
     auto* note = new QLabel(tr("The style, the best moments and the story order use the AI models when they are set up "
                                "(Tools → AI Model Manager); without them clips are chosen by picture quality."),
                             this);
@@ -105,6 +109,8 @@ void AutoEditDialog::addFiles(const QStringList& files)
     update();
 }
 
+void AutoEditDialog::setShowEditing(bool on) { m_show->setChecked(on); }
+
 void AutoEditDialog::update() { m_go->setEnabled(m_list->count() > 0); }
 
 void AutoEditDialog::dragEnterEvent(QDragEnterEvent* e)
@@ -130,6 +136,7 @@ AutoEditRequest AutoEditDialog::request() const
     r.music = QDir::fromNativeSeparators(m_music->text().trimmed());
     r.title = m_title->text().trimmed();
     r.format = m_format->currentIndex();
+    r.showEditing = m_show->isChecked();
     return r;
 }
 

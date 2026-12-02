@@ -68,6 +68,10 @@ public:
     qint64 lastStartMsecs() const;
     void setLastStartMsecs(qint64 ms);
 
+    // Auto Edit: show the editing step by step (on by default).
+    bool autoEditShow() const;
+    void setAutoEditShow(bool on);
+
     QStringList recentProjects() const;
     void addRecentProject(const QString& path);
     void removeRecentProject(const QString& path);

@@ -1,6 +1,7 @@
 // Smart clip choice: ordering, CLIP, and the generator / app using the best moments.
 #include "AiService.h"
 #include "AppSettings.h"
+#include "AutoEditShow.h"
 #include "ClipAnalysis.h"
 #include "LayerContent.h"
 #include "MainWindow.h"
@@ -581,3 +582,87 @@ TEST(MainWindow, AutoEditStyleFromRealPictures)
     EXPECT_EQ(timelineMediaClips(w.project()), 2);
     QFile::remove(w.project()->filePath());
 }
+
+TEST(AutoEdit, ReplayBuildsTheEditStepByStep)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    QTemporaryDir dir;
+    const QString photo = QDir(dir.path()).filePath("beach.png");
+    ASSERT_TRUE(beachPicture(640, 360).save(photo));
+    AutoEditRequest r;
+    r.files = {momentsVideo(), photo};
+    r.title = QStringLiteral("Our Trip");
+    r.format = 1;
+    ASSERT_TRUE(w.autoEdit(r));
+    const QVector<Track> finished = w.project()->timeline()->tracks();
+    const QVector<EditAction> steps = replayEdit(finished, *w.project(), 0);
+    ASSERT_GE(steps.size(), 3);
+    EXPECT_EQ(steps.last().after, finished) << "the last step is the finished edit";
+    int before = 0;
+    bool clip1 = false, title = false;
+    for (const EditAction& a : steps) {
+        int n = 0;
+        for (const Track& t : a.after)
+            n += int(t.clips.size());
+        EXPECT_GE(n, before) << "each step adds to the edit";
+        before = n;
+        clip1 = clip1 || (a.caption.startsWith("Clip ") && a.caption.contains(": moments_8s.mp4 (best part"));
+        title = title || a.caption.startsWith(QStringLiteral("Text “Our Trip”"));
+        std::cout << "[ step ] " << a.caption.toStdString() << std::endl;
+    }
+    EXPECT_TRUE(clip1);
+    EXPECT_TRUE(title);
+    // Many clips: at most maxEach single steps per kind.
+    EXPECT_LE(replayEdit(finished, *w.project(), 0, 1).size(), steps.size());
+    QFile::remove(w.project()->filePath());
+}
+
+TEST(AutoEdit, ClipNotesSayWhatWasFound)
+{
+    ClipAnalysis a = analyseClip(momentsVideo(), true);
+    ASSERT_TRUE(a.valid);
+    Clip sharp;
+    sharp.sourceIn = 2 * S;
+    sharp.duration = 2 * S;
+    const QStringList good = clipNotes(a, true, &sharp, {}, "Action");
+    for (const QString& l : good)
+        std::cout << "[ note ] " << l.toStdString() << std::endl;
+    EXPECT_TRUE(good.contains(QStringLiteral("✓ Sharp")));
+    EXPECT_TRUE(good.contains(QStringLiteral("✓ Best part: 0:02-0:04")));
+    EXPECT_TRUE(good.contains(QStringLiteral("• Story: Action")));
+    Clip dark;
+    dark.sourceIn = 6 * S + S / 4;
+    dark.duration = S + S / 2;
+    EXPECT_TRUE(clipNotes(a, true, &dark, {}, {}).contains(QStringLiteral("✗ Too dark or too bright")));
+    EXPECT_TRUE(clipNotes(a, true, nullptr, "blurry, dark or shaky", {}).contains(QStringLiteral("✗ Left out: blurry, dark or shaky")));
+}
+
+TEST(MainWindow, AutoEditShowEndsOnTheFinishedEdit)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    w.resize(1400, 900);
+    w.setAutoEditShowForTests(400.0);
+    QTemporaryDir dir;
+    const QString photo = QDir(dir.path()).filePath("beach.png");
+    ASSERT_TRUE(beachPicture(640, 360).save(photo));
+    AutoEditRequest r;
+    r.files = {momentsVideo(), photo};
+    r.title = QStringLiteral("Our Trip");
+    r.format = 1;
+    QElapsedTimer t;
+    t.start();
+    ASSERT_TRUE(w.autoEdit(r));
+    std::cout << "[ info ] show: " << w.lastAutoEditShowSteps() << " steps, " << t.elapsed() << " ms in all" << std::endl;
+    EXPECT_GE(w.lastAutoEditShowSteps(), 2 + 1 + 3 + 1) << "2 clip checks, choices, edit steps, done";
+    const QVector<Track> shown = w.project()->timeline()->tracks();
+    EXPECT_EQ(timelineMediaClips(w.project()), 2);
+    EXPECT_TRUE(timelineTexts(w.project()).contains("Our Trip"));
+    // The show left exactly the generated edit: undo / redo agree with it.
+    w.project()->undoStack()->undo();
+    w.project()->undoStack()->redo();
+    EXPECT_EQ(w.project()->timeline()->tracks(), shown);
+    QFile::remove(w.project()->filePath());
+}
+

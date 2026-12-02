@@ -58,6 +58,10 @@ public:
     Flicks contentDuration() const; // timeline length + margin
     Flicks visibleDuration() const;
 
+    // Where [start, end) on a track is drawn (widget coordinates); empty if
+    // the track is not shown.
+    QRect areaFor(const QString& trackId, Flicks start, Flicks end) const;
+
     static constexpr int kHeaderWidth = 150;
     static constexpr int kRulerHeight = 28;
 

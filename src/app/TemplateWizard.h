@@ -52,6 +52,7 @@ struct TemplateRequest {
     bool storyOrder = false;                // opening, people, action, reactions, details, ending (CLIP)
     bool preferPeople = false;              // moments / clips with (smiling) faces first (face model)
     bool askStory = true;                   // show the story order before making the video (interactive)
+    bool autoMode = false;                  // Auto Edit: no notes window, no auto-play (the caller shows the result)
     double sceneSeconds = 0;                // 0 = template default
     QString look;                           // "" = template default
     bool newProject = true;

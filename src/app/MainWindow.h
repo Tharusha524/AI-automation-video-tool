@@ -109,6 +109,9 @@ public:
     // option on. Returns false if nothing could be made (or cancelled).
     bool autoEdit(const AutoEditRequest& request);
     QString lastAutoEditStyle() const { return m_lastAutoStyle; }
+    // Tests: play the Auto Edit show even when not interactive, at this speed.
+    void setAutoEditShowForTests(double speed) { m_autoShowSpeed = speed; m_forceAutoShow = true; }
+    int lastAutoEditShowSteps() const { return m_lastShowSteps; }
     // Saves the timeline as a user template (<data>/Templates); returns the file path.
     QString saveTimelineAsTemplate(const TemplateBuildSpec& spec);
     void onCreateFromTemplate();
@@ -354,6 +357,18 @@ private:
     void warmUpAi(const QString& task, const QString& path);
     QList<QFuture<void>> m_warming;
     QString m_lastAutoStyle;
+    // What the last template video did (for the Auto Edit show).
+    struct CreateReport {
+        QHash<QString, ClipAnalysis> moments;
+        QHash<QString, QString> leftOut; // media id -> reason
+        QHash<QString, QString> roles;   // media id -> story role
+        double bpm = 0;
+        QStringList notes;
+    } m_createReport;
+    void showAutoEditing(const AutoEditRequest& r, const TemplateDef& tpl, const QString& why, const QStringList& ids);
+    double m_autoShowSpeed = 1.0;
+    bool m_forceAutoShow = false;
+    int m_lastShowSteps = 0;
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_particleMenu = nullptr;

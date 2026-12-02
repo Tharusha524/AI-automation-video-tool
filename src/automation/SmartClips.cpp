@@ -260,7 +260,7 @@ AutoStyleChoice chooseAutoStyle(const QVector<QHash<QString, double>>& perClip, 
     }
     if (perClip.isEmpty() || event + product <= 0) {
         c.templateId = QStringLiteral("event-slideshow");
-        c.why = QStringLiteral("general style (the clips' content was not analysed)");
+        c.why = QStringLiteral("it suits any clips (the AI models are not set up)");
     } else if (product > event) {
         c.templateId = QStringLiteral("product-ad");
         c.why = QStringLiteral("the clips show products / food");
