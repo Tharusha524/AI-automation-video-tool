@@ -155,7 +155,8 @@ public:
     // Removes the background of a video clip in the background (status bar
     // shows progress, Cancel stops it). When done the clip uses the cut-out
     // (transparent) video. Returns false if it can't start.
-    bool removeVideoBackground(const QString& clipId, const QString& modelPath);
+    // people: modelPath is the fast people model (PP-HumanSeg), else U²-Net.
+    bool removeVideoBackground(const QString& clipId, const QString& modelPath, bool people = false);
     bool videoMatteRunning() const { return m_matte != nullptr; }
     void cancelVideoMatte();
     // Tests: waits for the job (processing events). Returns false on timeout.

@@ -108,6 +108,9 @@ public:
     // Faces (YuNet face_detection_yunet_2023mar.onnx).
     QVector<DetectedFace> detectFaces(const QString& modelPath, const QImage& image, float threshold = 0.6f,
                                       QString* error = nullptr);
+    // People cut-out (PP-HumanSeg): alpha mask (Grayscale8, image size),
+    // edges refined on the full-size picture. People only, not objects.
+    QImage segmentPeople(const QString& modelPath, const QImage& image, QString* error = nullptr);
     // How much a face (crop) smiles, 0..1 (CLIP; a ranking hint, not a reading of feelings).
     double smileScore(const QString& clipDir, const QImage& faceCrop);
     bool supportsTranslation(); // plugin version 2 or newer

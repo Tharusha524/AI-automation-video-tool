@@ -42,6 +42,7 @@ add_executable(mf_tests
     test_speech_text.cpp
     test_beats_dynamic.cpp
     test_faces.cpp
+    test_people_matte.cpp
 )
 target_include_directories(mf_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/ai)
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)

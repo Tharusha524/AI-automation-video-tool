@@ -11,7 +11,7 @@ namespace mf {
 
 VideoMatteResult matteVideo(AiService& ai, const QString& modelPath, const QString& videoPath, Flicks from, Flicks span,
                             const QString& outPath, QSize maxSize, const std::function<void(int)>& progress,
-                            const std::atomic<bool>* cancel)
+                            const std::atomic<bool>* cancel, bool people)
 {
     VideoMatteResult r;
     VideoDecoder dec;
@@ -33,7 +33,7 @@ VideoMatteResult matteVideo(AiService& ai, const QString& modelPath, const QStri
         r.error = err;
         return r;
     }
-    QImage prevAlpha;
+    QImage prevAlpha, prevGray;
     for (int i = 0; i < frames; ++i) {
         if (cancel && cancel->load()) {
             r.cancelled = true;
@@ -44,10 +44,38 @@ VideoMatteResult matteVideo(AiService& ai, const QString& modelPath, const QStri
             r.error = QObject::tr("Could not read frame %1 of the video.").arg(i + 1);
             return r;
         }
-        QImage cut = ai.removeBackground(modelPath, frame, &err);
-        if (cut.isNull()) {
-            r.error = err;
-            return r;
+        QImage cut;
+        if (people) {
+            const QImage alpha = ai.segmentPeople(modelPath, frame, &err);
+            if (alpha.isNull()) {
+                r.error = err;
+                return r;
+            }
+            cut = frame.convertToFormat(QImage::Format_ARGB32);
+            // Steadier edges: where the picture didn't change since the last
+            // frame, blend with the last matte (no flicker); where it moved,
+            // use the new one (no ghosting).
+            const QImage gray = frame.convertToFormat(QImage::Format_Grayscale8);
+            for (int y = 0; y < cut.height(); ++y) {
+                QRgb* row = reinterpret_cast<QRgb*>(cut.scanLine(y));
+                const uchar* a = alpha.constScanLine(y);
+                const uchar* pa = prevAlpha.isNull() ? nullptr : prevAlpha.constScanLine(y);
+                const uchar* g = gray.constScanLine(y);
+                const uchar* pg = prevGray.isNull() ? nullptr : prevGray.constScanLine(y);
+                for (int x = 0; x < cut.width(); ++x) {
+                    int v = a[x];
+                    if (pa && pg && std::abs(int(g[x]) - int(pg[x])) < 12)
+                        v = (v + pa[x] + 1) / 2;
+                    row[x] = qRgba(qRed(row[x]), qGreen(row[x]), qBlue(row[x]), v);
+                }
+            }
+            prevGray = gray;
+        } else {
+            cut = ai.removeBackground(modelPath, frame, &err);
+            if (cut.isNull()) {
+                r.error = err;
+                return r;
+            }
         }
         cut = cut.convertToFormat(QImage::Format_ARGB32);
         // Steadier edges: a little of the previous frame's matte (each frame is
@@ -59,7 +87,7 @@ VideoMatteResult matteVideo(AiService& ai, const QString& modelPath, const QStri
             const uchar* p = prevAlpha.isNull() ? nullptr : prevAlpha.constScanLine(y);
             for (int x = 0; x < cut.width(); ++x) {
                 int v = qAlpha(row[x]);
-                if (p)
+                if (p && !people) // (people mode is steadied above)
                     v = (v * 3 + p[x] + 2) / 4;
                 a[x] = uchar(v);
                 row[x] = qRgba(qRed(row[x]), qGreen(row[x]), qBlue(row[x]), v);

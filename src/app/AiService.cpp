@@ -36,6 +36,9 @@ const QVector<AiModelInfo>& aiModels()
          "MIT (OpenAI CLIP)", true, "Understands what clips show: best shot first, similar shots together, skips duplicates."},
         {"yunet", "YuNet face detector", "faces", "face_detection_yunet_2023mar.onnx", "yunet", 0.23,
          "MIT (Shiqi Yu, OpenCV Zoo)", true, "Finds faces: shots with people and smiles are preferred, crops keep faces in view."},
+        {"pphumanseg", "PP-HumanSeg (fast people cut-out)", "people", "human_segmentation_pphumanseg_2023mar.onnx",
+         "pphumanseg", 6, "Apache 2.0 (PaddlePaddle, OpenCV Zoo)", true,
+         "Cuts people out of videos many times faster than U²-Net (people only, not objects)."},
         {"voice-si-roshan", "Sinhala voice: Roshan (male)", "voice", "model.onnx", "voice-si-roshan", 109,
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
         {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
@@ -398,6 +401,161 @@ QVector<DetectedFace> AiService::detectFaces(const QString& modelPath, const QIm
             faces << f;
     }
     return faces;
+}
+
+namespace {
+// Guided filter (He et al.): smooths p while following the edges of the guide.
+// With meanA / meanB set, the smoothed coefficients are returned instead
+// (q = meanA * I + meanB), so they can be applied at another resolution.
+std::vector<float> guidedFilter(const std::vector<float>& I, const std::vector<float>& p, int w, int h, int r, float eps,
+                                std::vector<float>* meanA = nullptr, std::vector<float>* meanB = nullptr)
+{
+    auto boxMean = [&](const std::vector<float>& src) {
+        // Integral image, then the mean over (2r+1)^2 windows (clipped at the borders).
+        std::vector<double> ii(size_t(w + 1) * (h + 1), 0.0);
+        for (int y = 0; y < h; ++y) {
+            double row = 0;
+            for (int x = 0; x < w; ++x) {
+                row += src[size_t(y) * w + x];
+                ii[size_t(y + 1) * (w + 1) + x + 1] = ii[size_t(y) * (w + 1) + x + 1] + row;
+            }
+        }
+        std::vector<float> out(src.size());
+        for (int y = 0; y < h; ++y) {
+            const int y0 = std::max(0, y - r), y1 = std::min(h, y + r + 1);
+            for (int x = 0; x < w; ++x) {
+                const int x0 = std::max(0, x - r), x1 = std::min(w, x + r + 1);
+                const double s = ii[size_t(y1) * (w + 1) + x1] - ii[size_t(y0) * (w + 1) + x1] - ii[size_t(y1) * (w + 1) + x0] +
+                                 ii[size_t(y0) * (w + 1) + x0];
+                out[size_t(y) * w + x] = float(s / double((x1 - x0) * (y1 - y0)));
+            }
+        }
+        return out;
+    };
+    const size_t n = I.size();
+    std::vector<float> Ip(n), II(n);
+    for (size_t i = 0; i < n; ++i) {
+        Ip[i] = I[i] * p[i];
+        II[i] = I[i] * I[i];
+    }
+    const std::vector<float> mI = boxMean(I), mp = boxMean(p), mIp = boxMean(Ip), mII = boxMean(II);
+    std::vector<float> a(n), b(n);
+    for (size_t i = 0; i < n; ++i) {
+        const float var = mII[i] - mI[i] * mI[i], cov = mIp[i] - mI[i] * mp[i];
+        a[i] = cov / (var + eps);
+        b[i] = mp[i] - a[i] * mI[i];
+    }
+    const std::vector<float> ma = boxMean(a), mb = boxMean(b);
+    if (meanA && meanB) {
+        *meanA = ma;
+        *meanB = mb;
+        return {};
+    }
+    std::vector<float> q(n);
+    for (size_t i = 0; i < n; ++i)
+        q[i] = std::clamp(ma[i] * I[i] + mb[i], 0.0f, 1.0f);
+    return q;
+}
+} // namespace
+
+QImage AiService::segmentPeople(const QString& modelPath, const QImage& image, QString* error)
+{
+    if (!supportsClip()) { // version 2 plugin (runModel)
+        if (error) *error = available() ? QObject::tr("The AI plugin is too old. Please update it.") : m_error;
+        return {};
+    }
+    if (image.isNull())
+        return {};
+    // Model input: 192x192 RGB, (x / 255 - 0.5) / 0.5.
+    constexpr int S = 192;
+    const QImage small = image.scaled(S, S, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    std::vector<float> input(size_t(3) * S * S);
+    for (int y = 0; y < S; ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+        for (int x = 0; x < S; ++x) {
+            input[size_t(y) * S + x] = (qRed(row[x]) / 255.0f - 0.5f) / 0.5f;
+            input[size_t(S) * S + size_t(y) * S + x] = (qGreen(row[x]) / 255.0f - 0.5f) / 0.5f;
+            input[size_t(2) * S * S + size_t(y) * S + x] = (qBlue(row[x]) / 255.0f - 0.5f) / 0.5f;
+        }
+    }
+    std::vector<float> out(size_t(2) * S * S);
+    int count = 0;
+    char err[512] = {};
+    const long long dims[4] = {1, 3, S, S};
+    const QByteArray model = QDir::toNativeSeparators(modelPath).toUtf8();
+    if (m_api->runModel(model.constData(), 0, input.data(), dims, 4, out.data(), int(out.size()), &count,
+                        std::max(1, QThread::idealThreadCount() / 2), err, int(sizeof(err))) != 0 ||
+        count < 2 * S * S) {
+        if (error) *error = QString::fromUtf8(err);
+        return {};
+    }
+    // Person probability (channel 1), scaled up to the picture (bilinear).
+    const int w = image.width(), h = image.height();
+    const float* prob = out.data() + size_t(S) * S;
+    std::vector<float> p(size_t(w) * h), I(size_t(w) * h);
+    const QImage rgb = image.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < h; ++y) {
+        const double sy = std::clamp((y + 0.5) * S / h - 0.5, 0.0, double(S - 1));
+        const int y0 = int(sy), y1 = std::min(S - 1, y0 + 1);
+        const float fy = float(sy - y0);
+        const QRgb* row = reinterpret_cast<const QRgb*>(rgb.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const double sx = std::clamp((x + 0.5) * S / w - 0.5, 0.0, double(S - 1));
+            const int x0 = int(sx), x1 = std::min(S - 1, x0 + 1);
+            const float fx = float(sx - x0);
+            const float a = prob[y0 * S + x0] + (prob[y0 * S + x1] - prob[y0 * S + x0]) * fx;
+            const float b = prob[y1 * S + x0] + (prob[y1 * S + x1] - prob[y1 * S + x0]) * fx;
+            p[size_t(y) * w + x] = a + (b - a) * fy;
+            I[size_t(y) * w + x] = (0.299f * qRed(row[x]) + 0.587f * qGreen(row[x]) + 0.114f * qBlue(row[x])) / 255.0f;
+        }
+    }
+    // Edges: follow the real outline of the full-size picture. Fast guided
+    // filter: the coefficients are found at a reduced size (<= ~480 px) and
+    // applied to the full-size picture.
+    const int sub = std::max(1, std::max(w, h) / 480);
+    const int sw = std::max(1, w / sub), sh = std::max(1, h / sub);
+    std::vector<float> Is(size_t(sw) * sh), ps(size_t(sw) * sh);
+    for (int y = 0; y < sh; ++y)
+        for (int x = 0; x < sw; ++x) {
+            double si = 0, sp = 0;
+            int n = 0;
+            for (int dy = 0; dy < sub && y * sub + dy < h; ++dy)
+                for (int dx = 0; dx < sub && x * sub + dx < w; ++dx) {
+                    const size_t k = size_t(y * sub + dy) * w + x * sub + dx;
+                    si += I[k];
+                    sp += p[k];
+                    ++n;
+                }
+            Is[size_t(y) * sw + x] = float(si / n);
+            ps[size_t(y) * sw + x] = float(sp / n);
+        }
+    std::vector<float> A, B;
+    guidedFilter(Is, ps, sw, sh, std::max(2, std::min(sw, sh) / 80), 1e-3f, &A, &B);
+    std::vector<float> q(size_t(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const double sy = std::clamp((y + 0.5) / sub - 0.5, 0.0, double(sh - 1));
+        const int y0 = int(sy), y1 = std::min(sh - 1, y0 + 1);
+        const float fy = float(sy - y0);
+        for (int x = 0; x < w; ++x) {
+            const double sx = std::clamp((x + 0.5) / sub - 0.5, 0.0, double(sw - 1));
+            const int x0 = int(sx), x1 = std::min(sw - 1, x0 + 1);
+            const float fx = float(sx - x0);
+            auto lerp = [&](const std::vector<float>& v) {
+                const float a = v[size_t(y0) * sw + x0] + (v[size_t(y0) * sw + x1] - v[size_t(y0) * sw + x0]) * fx;
+                const float b = v[size_t(y1) * sw + x0] + (v[size_t(y1) * sw + x1] - v[size_t(y1) * sw + x0]) * fx;
+                return a + (b - a) * fy;
+            };
+            const size_t k = size_t(y) * w + x;
+            q[k] = std::clamp(lerp(A) * I[k] + lerp(B), 0.0f, 1.0f);
+        }
+    }
+    QImage alpha(w, h, QImage::Format_Grayscale8);
+    for (int y = 0; y < h; ++y) {
+        uchar* row = alpha.scanLine(y);
+        for (int x = 0; x < w; ++x)
+            row[x] = uchar(std::lround(q[size_t(y) * w + x] * 255.0f));
+    }
+    return alpha;
 }
 
 double AiService::smileScore(const QString& clipDir, const QImage& face)

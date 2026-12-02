@@ -725,7 +725,21 @@ void MainWindow::createMenus()
                     info(tr("Remove Background"), tr("A video is already being processed. Wait for it or cancel it first."));
                     return;
                 }
-                removeVideoBackground(sel.first(), model);
+                // People: the fast people model (when set up); anything else: U²-Net.
+                const QString peopleModel = configuredModel(m_settings, QStringLiteral("people"));
+                bool people = false;
+                if (!peopleModel.isEmpty()) {
+                    QMessageBox box(QMessageBox::Question, tr("Remove Background"),
+                                    tr("What should stay in the video?"), QMessageBox::Cancel, this);
+                    QPushButton* p = box.addButton(tr("People (fast)"), QMessageBox::AcceptRole);
+                    box.addButton(tr("Anything (slower)"), QMessageBox::AcceptRole);
+                    enableDarkTitleBar(&box);
+                    box.exec();
+                    if (box.clickedButton() == box.button(QMessageBox::Cancel))
+                        return;
+                    people = box.clickedButton() == p;
+                }
+                removeVideoBackground(sel.first(), people ? peopleModel : model, people);
                 return;
             }
         }
@@ -3011,7 +3025,7 @@ QString MainWindow::addVoiceOver(const QString& voiceDir, const QString& text, d
     return c.id;
 }
 
-bool MainWindow::removeVideoBackground(const QString& clipId, const QString& modelPath)
+bool MainWindow::removeVideoBackground(const QString& clipId, const QString& modelPath, bool people)
 {
     if (!m_project || m_matte || !ai().available())
         return false;
@@ -3042,8 +3056,9 @@ bool MainWindow::removeVideoBackground(const QString& clipId, const QString& mod
     const QString path = m->path;
     const QSize maxSize(m_project->settings().width, m_project->settings().height);
     AiService* service = &ai();
-    j->future = QtConcurrent::run([service, modelPath, path, from, span, out, maxSize, j] {
-        return matteVideo(*service, modelPath, path, from, span, out, maxSize, [j](int p) { j->progress = p; }, &j->cancel);
+    j->future = QtConcurrent::run([service, modelPath, path, from, span, out, maxSize, j, people] {
+        return matteVideo(*service, modelPath, path, from, span, out, maxSize, [j](int p) { j->progress = p; }, &j->cancel,
+                          people);
     });
     // Status bar: progress + cancel; editing goes on meanwhile.
     j->label = new QLabel(this);

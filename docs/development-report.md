@@ -172,6 +172,7 @@ Built before the release so nothing from the feature list is missing.
 | **3D layers in depth order**: nearer 3D layers are drawn in front whatever the track order | `evaluateLayers` | compositing test |
 | **Story order** (CLIP): opening wide shot, people, action, reactions, details, ending; important shots get longer scenes; the order can be changed in a dialog before the video is made | `planStory`, `MainWindow::planClipStory`, `StoryDialog` | planner, scene-length and real-photo tests |
 | **Faces and smiles** (YuNet + CLIP, optional): "Prefer shots with people and smiles", story roles from faces, face-centred crops for vertical videos | `AiService::detectFaces`, `applyPeople`, generator | matches OpenCV's YuNet on reference photos; 14–26 ms per 1080p frame |
+| **Fast people cut-out for video** (PP-HumanSeg + fast guided filter + steady edges): ~6–12× faster than U²-Net, half the edge flicker; U²-Net still used for objects | `AiService::segmentPeople`, `matteVideo(people)` | reference masks from OpenCV, speed and flicker comparison |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
@@ -186,7 +187,7 @@ Built before the release so nothing from the feature list is missing.
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
 | Editing a saved template's layout without a timeline (templates are made from timelines or JSON) | Later, if needed |
 | Hardware decoding | Only if a driver update makes it faster than software |
-| Faster video background removal | Built, but slow: ~1 s per frame at small sizes on this PC (a 10 s clip at 30 fps takes ~5 min, in the background). A faster model would help |
+| Video background removal of objects (not people) | Still U²-Net: ~1.3 s per frame; people use the fast model (~0.1–0.2 s) |
 | MODNet portrait matting | Not used: its original license is non-commercial |
 | Depth from photos | Possible later with the same plugin |
 | Choosing moments by meaning (e.g. "the moment the person smiles") | Later: best moments are picked by picture quality; CLIP describes whole clips |
