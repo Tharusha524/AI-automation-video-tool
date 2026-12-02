@@ -167,6 +167,7 @@ Built before the release so nothing from the feature list is missing.
 | **CLIP (AI, optional)** understands what clips show: similar shots grouped, duplicates found, picture quality rated; tokenizer identical to the reference, embeddings match the Python reference of the same model | `ClipBpe`, plugin `runModel`, `AiService::clipImageEmbedding` | tests incl. a beach picture vs a page of text |
 | **Look for** (CLIP, optional): pick the moments / clips that show what you ask ("people smiling", "a product close-up"...); blurry or dark frames can never win | `applyWish`, `MainWindow::applyLookFor`, wizard | test with a video of beach / blurry text / sharp text parts |
 | **Sinhala voice reads numbers and English**: numbers, money, %, dates, times, phone numbers and English words (CMU dictionary, same voice) are turned into sayable words before the voice | `SpeechText.*`, `AiService::speak` | 30+ cases, real voice test |
+| **Beats with changing tempo and any metre**: tempo curve instead of one tempo, beats per bar 2/3/4/6 from bass accents, Timeline → Beat Grid corrections (saved per music file) | `BeatDetector.*`, `MainWindow::editBeatGrid` | click-track tests (ramp, jump, 2/4, 3/4, 4/4), app test |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
@@ -182,7 +183,6 @@ Built before the release so nothing from the feature list is missing.
 | Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
 | Editing a saved template's layout without a timeline (templates are made from timelines or JSON) | Later, if needed |
-| Beat detection for music with tempo changes (one steady tempo is assumed; downbeats assume 4/4) | Later |
 | Hardware decoding | Only if a driver update makes it faster than software |
 | Faster video background removal | Built, but slow: ~1 s per frame at small sizes on this PC (a 10 s clip at 30 fps takes ~5 min, in the background). A faster model would help |
 | MODNet portrait matting | Not used: its original license is non-commercial |

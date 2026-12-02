@@ -563,6 +563,26 @@ void MainWindow::createMenus()
     tlMenu->addSeparator();
     tlMenu->addAction(m_actSnap);
     tlMenu->addAction(m_actDetectBeats);
+    {
+        // Correct the beat grid of the music under the playhead.
+        QMenu* grid = tlMenu->addMenu(tr("Beat &Grid"));
+        auto add = [this, grid](const QString& text, BeatEdit e, int v = 0) {
+            grid->addAction(text, this, [this, e, v] {
+                if (!editBeatGrid(e, v))
+                    statusBar()->showMessage(tr("Put the playhead on a music clip with beat markers (Detect Beats in Music first)."), 6000);
+            });
+        };
+        QMenu* bar = grid->addMenu(tr("Beats per Bar"));
+        for (int n : {2, 3, 4, 6})
+            bar->addAction(tr("%1 beats (%2)").arg(n).arg(n == 3 ? tr("waltz, 3/4") : n == 6 ? tr("6/8") : n == 2 ? tr("march, 2/4") : tr("most music, 4/4")),
+                           this, [this, n] { editBeatGrid(BeatEdit::BeatsPerBar, n); });
+        add(tr("Start a Bar at the Playhead"), BeatEdit::BarStartHere);
+        add(tr("Move Nearest Beat to the Playhead (shift all)"), BeatEdit::MoveBeatHere);
+        add(tr("Add a Beat at the Playhead"), BeatEdit::AddBeat);
+        add(tr("Remove the Beat at the Playhead"), BeatEdit::RemoveBeat);
+        grid->addSeparator();
+        add(tr("Detect Beats Again (discard corrections)"), BeatEdit::DetectAgain);
+    }
     tlMenu->addSeparator();
     tlMenu->addAction(m_actNormalize);
     tlMenu->addAction(m_actDuck);
@@ -1813,6 +1833,75 @@ const BeatInfo* MainWindow::beatsFor(const MediaItem& m)
     return it->valid() ? &*it : nullptr;
 }
 
+bool MainWindow::editBeatGrid(BeatEdit edit, int value)
+{
+    if (!m_project)
+        return false;
+    // The music clip: selected audio clip, else the audio clip under the playhead.
+    const Flicks t = m_engine->position();
+    const Clip* clip = nullptr;
+    for (const QString& id : m_timelinePanel->timeline()->selectedClips()) {
+        QString trackId;
+        const Clip* c = m_project->timeline()->findClip(id, &trackId);
+        if (c && m_project->timeline()->track(trackId)->type == TrackType::Audio)
+            clip = c;
+    }
+    if (!clip)
+        for (const Track& tr : m_project->timeline()->tracks())
+            if (tr.type == TrackType::Audio)
+                for (const Clip& c : tr.clips)
+                    if (!clip && c.contains(t) && m_project->findMedia(c.mediaId))
+                        clip = &c;
+    if (!clip)
+        return false;
+    const MediaItem* m = m_project->findMedia(clip->mediaId);
+    if (!m)
+        return false;
+    if (edit == BeatEdit::DetectAgain) {
+        QFile::remove(m_beatCache->filePathFor(*m));
+        m_beats.remove(m->id);
+        detectBeatsInTimeline();
+        return beatsFor(*m) != nullptr;
+    }
+    const BeatInfo* current = beatsFor(*m);
+    if (!current)
+        return false;
+    BeatInfo b = *current;
+    const Flicks st = clip->sourceTime(std::clamp(t, clip->start, clip->end() - 1)); // time in the music file
+    const Flicks tolerance = std::max<Flicks>(b.beatIntervalAt(st) / 3, kFlicksPerSecond / 20);
+    QString done;
+    switch (edit) {
+    case BeatEdit::BeatsPerBar:
+        b.setBeatsPerBar(value, b.downbeats.isEmpty() ? -1 : b.downbeats.first());
+        done = tr("%n beat(s) per bar.", nullptr, value);
+        break;
+    case BeatEdit::BarStartHere:
+        b.setBeatsPerBar(b.beatsPerBar, st);
+        done = tr("Bars now start at the playhead's beat.");
+        break;
+    case BeatEdit::MoveBeatHere:
+        b.shiftTo(st, st); // the beat nearest the playhead lands on it, the rest follow
+        done = tr("Beat grid moved to the playhead.");
+        break;
+    case BeatEdit::AddBeat:
+        b.addBeat(st);
+        done = tr("Beat added.");
+        break;
+    case BeatEdit::RemoveBeat:
+        if (!b.removeBeat(st, tolerance))
+            return false;
+        done = tr("Beat removed.");
+        break;
+    case BeatEdit::DetectAgain:
+        break;
+    }
+    m_beats[m->id] = b;
+    m_beatCache->store(*m, b);
+    m_timelinePanel->timeline()->update();
+    statusBar()->showMessage(done + tr(" (Saved for \"%1\".)").arg(m->displayName()), 5000);
+    return true;
+}
+
 int MainWindow::detectBeatsInTimeline()
 {
     if (!m_project)
@@ -1845,10 +1934,13 @@ int MainWindow::detectBeatsInTimeline()
         if (results[i].valid()) {
             m_beats[todo[i].id] = results[i];
             ++n;
-            qInfo().noquote() << QStringLiteral("Beats: %1 — %2 BPM, %3 beats")
+            qInfo().noquote() << QStringLiteral("Beats: %1 — %2 BPM (%3-%4), %5 beats, %6 per bar")
                                      .arg(todo[i].displayName())
                                      .arg(results[i].bpm, 0, 'f', 1)
-                                     .arg(results[i].beats.size());
+                                     .arg(results[i].minBpm, 0, 'f', 0)
+                                     .arg(results[i].maxBpm, 0, 'f', 0)
+                                     .arg(results[i].beats.size())
+                                     .arg(results[i].beatsPerBar);
         }
     m_timelinePanel->timeline()->update();
     return n;

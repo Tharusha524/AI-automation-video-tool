@@ -108,6 +108,11 @@ public:
     // Analyses every music clip on the timeline that has no beat data yet.
     int detectBeatsInTimeline();
     const BeatInfo* beatsFor(const MediaItem& m);
+    // Beat grid corrections on the music clip under the playhead (or the
+    // selected audio clip). Saved for that music file; false if there is no
+    // music clip with beats there.
+    enum class BeatEdit { BeatsPerBar, BarStartHere, MoveBeatHere, AddBeat, RemoveBeat, DetectAgain };
+    bool editBeatGrid(BeatEdit edit, int value = 0);
 
     // --- audio studio (Phase 8) ---------------------------------------------
     // Audio-track clips among `clipIds` (a selected video clip brings its

@@ -666,7 +666,7 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
                 look.in.type = list.at(sc.index % list.size()).toString();
                 Flicks d = time::fromSeconds(sc.section.value("transitionDuration").toDouble(0.5));
                 if (sc.beats)
-                    d = std::min(d, sc.beats->beatInterval());
+                    d = std::min(d, sc.beats->beatIntervalAt(c.start));
                 look.in.duration = std::min(d, c.duration / 2);
             }
         } else {
@@ -770,7 +770,7 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
         if (!sc.beats)
             return t;
         // Nearest beat that isn't more than half a beat earlier than t.
-        return sc.beats->nextBeat(t - sc.beats->beatInterval() / 2);
+        return sc.beats->nextBeat(t - sc.beats->beatIntervalAt(t) / 2);
     };
 
     QVector<Placed> placed;
@@ -790,8 +790,12 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
             if (sc.beats) {
                 const double beatSec = 60.0 / sc.beats->bpm;
                 beatsPerScene = std::max(1, int(std::lround(sceneSec / beatSec)));
-                if (beatsPerScene > 2 && beatsPerScene % 2)
-                    ++beatsPerScene; // phrases are usually even
+                // Scenes follow the bars (4/4: even counts, 3/4: multiples of 3).
+                const int bar = std::max(1, sc.beats->beatsPerBar);
+                if (beatsPerScene > bar)
+                    beatsPerScene = std::max(bar, int(std::lround(double(beatsPerScene) / bar)) * bar);
+                else if (bar % 2 == 0 && beatsPerScene > 2 && beatsPerScene % 2)
+                    ++beatsPerScene;
                 t = snapToBeat(t);
                 beatIdx = std::lower_bound(sc.beats->beats.begin(), sc.beats->beats.end(), t) - sc.beats->beats.begin();
             }
