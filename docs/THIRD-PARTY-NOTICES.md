@@ -60,6 +60,8 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 |---|---|---|
 | Whisper Small / Large Turbo | MIT (OpenAI) | ✅ |
 | U²-Net | Apache-2.0 | ✅ |
+| M2M-100 418M (translation, ONNX export) | MIT (Meta) | ✅ |
+| SinhalaVITS voices Roshan / Sanuki (Dialog / University of Moratuwa) | MPL-2.0 | ✅ (unmodified model files; MPL source-file terms apply only if they are changed) |
 | Whisper Sinhala fine-tune | Unknown | ⚠ personal use only (flagged in the app) |
 | MODNet | Original project: CC BY-NC-SA | ❌ not supported by MotionForge |
 

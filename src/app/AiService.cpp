@@ -9,6 +9,9 @@
 #include <QFileInfo>
 #include <QThread>
 
+#include <algorithm>
+#include <cmath>
+
 namespace mf {
 
 const QVector<AiModelInfo>& aiModels()
@@ -22,7 +25,13 @@ const QVector<AiModelInfo>& aiModels()
          "Unknown (community model)", false,
          "Better Sinhala, but its license is unknown: personal use only until the source is verified."},
         {"u2net", "U²-Net (background removal)", "matte", "model.onnx", "u2net", 176, "Apache 2.0", true,
-         "Cuts out the main subject of a photo (people, products, animals)."},
+         "Cuts out the main subject of a photo or video (people, products, animals)."},
+        {"m2m100", "M2M-100 (translation)", "translate", "encoder.onnx", "m2m100", 755, "MIT (Meta M2M-100)", true,
+         "Translates subtitles between 100 languages (English, Sinhala, Tamil, Hindi...)."},
+        {"voice-si-roshan", "Sinhala voice: Roshan (male)", "voice", "model.onnx", "voice-si-roshan", 109,
+         "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
+        {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
+         "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
     };
     return list;
 }
@@ -88,7 +97,7 @@ bool AiService::available()
                 m_error = QObject::tr("The AI plugin could not be loaded: %1").arg(m_lib.errorString());
             } else if (auto fn = reinterpret_cast<MfAiApiFn>(m_lib.resolve("mf_ai_api"))) {
                 const MfAiApi* api = fn();
-                if (api && api->version == MF_AI_API_VERSION)
+                if (api && api->version >= 1 && api->version <= MF_AI_API_VERSION) // older plugins: fewer features
                     m_api = api;
                 else
                     m_error = QObject::tr("The AI plugin is a different version. Please reinstall it.");
@@ -192,6 +201,165 @@ QImage AiService::removeBackground(const QString& modelPath, const QImage& image
         }
     }
     return out;
+}
+
+AiService::~AiService() { releaseModels(); }
+
+void AiService::releaseModels()
+{
+    if (m_api && m_api->version >= 2 && m_api->release)
+        m_api->release();
+}
+
+bool AiService::supportsTranslation() { return available() && m_api->version >= 2 && m_api->generate; }
+bool AiService::supportsSpeech() { return available() && m_api->version >= 2 && m_api->synthesize; }
+
+QStringList AiService::translationLanguages(const QString& modelDir)
+{
+    QStringList out;
+    if (!m_tokenizer || m_tokenizerPath != modelDir) {
+        auto tk = std::make_unique<SentencePieceBpe>();
+        if (!tk->load(QDir(modelDir).filePath(QStringLiteral("tokenizer.tsv"))))
+            return out;
+        m_tokenizer = std::move(tk);
+        m_tokenizerPath = modelDir;
+    }
+    for (const char* c : {"en", "si", "ta", "hi", "es", "fr", "de", "pt", "ar", "zh", "ja", "ko", "ru", "it", "ms", "id",
+                          "th", "vi", "bn", "ur"})
+        if (m_tokenizer->languageId(QString::fromLatin1(c)) >= 0)
+            out << QString::fromLatin1(c);
+    return out;
+}
+
+AiService::Translation AiService::translate(const QString& modelDir, const QStringList& lines, const QString& from,
+                                            const QString& to, const std::function<void(int)>& progress,
+                                            const std::atomic<bool>* cancel)
+{
+    Translation t;
+    if (!supportsTranslation()) {
+        t.error = available() ? QObject::tr("The AI plugin is too old for translation. Please update it.") : m_error;
+        return t;
+    }
+    if (translationLanguages(modelDir).isEmpty() || !m_tokenizer) {
+        t.error = QObject::tr("The translation model is incomplete (tokenizer.tsv is missing in %1).")
+                      .arg(QDir::toNativeSeparators(modelDir));
+        return t;
+    }
+    const qint64 src = m_tokenizer->languageId(from), dst = m_tokenizer->languageId(to);
+    if (src < 0 || dst < 0) {
+        t.error = QObject::tr("The translation model doesn't know this language.");
+        return t;
+    }
+    const QByteArray dir = QDir::toNativeSeparators(modelDir).toUtf8();
+    const int threads = std::max(1, QThread::idealThreadCount() / 2);
+    for (int i = 0; i < lines.size(); ++i) {
+        if (cancel && cancel->load()) {
+            t.cancelled = true;
+            return t;
+        }
+        const QString line = lines[i].trimmed();
+        if (line.isEmpty()) {
+            t.lines << QString();
+            continue;
+        }
+        QVector<qint64> ids = m_tokenizer->encode(line);
+        if (ids.size() > 250)
+            ids.resize(250); // the model reads at most ~1000 characters at once
+        std::vector<long long> in;
+        in.reserve(size_t(ids.size()) + 2);
+        in.push_back(src);
+        for (qint64 id : ids)
+            in.push_back(id);
+        in.push_back(m_tokenizer->eos());
+        const int maxOut = std::min(400, int(ids.size()) * 3 + 16);
+        std::vector<long long> out(static_cast<size_t>(maxOut), 0);
+        int n = 0;
+        char err[512] = {};
+        const int rc = m_api->generate(dir.constData(), in.data(), int(in.size()), m_tokenizer->decoderStart(), dst,
+                                       m_tokenizer->eos(), maxOut, out.data(), &n, threads, nullptr, err, int(sizeof(err)));
+        if (rc != 0) {
+            t.error = QString::fromUtf8(err);
+            return t;
+        }
+        t.lines << m_tokenizer->decode(QVector<qint64>(out.begin(), out.begin() + n));
+        if (progress)
+            progress(int(100.0 * (i + 1) / lines.size()));
+    }
+    t.ok = true;
+    return t;
+}
+
+AiService::Speech AiService::speak(const QString& voiceDir, const QString& text, double speed,
+                                   const std::function<void(int)>& progress, const std::atomic<bool>* cancel)
+{
+    Speech sp;
+    if (!supportsSpeech()) {
+        sp.error = available() ? QObject::tr("The AI plugin is too old for voice-overs. Please update it.") : m_error;
+        return sp;
+    }
+    if (!m_voice || m_voicePath != voiceDir) {
+        auto v = std::make_unique<VitsVoice>();
+        QString e;
+        if (!v->load(QDir(voiceDir).filePath(QStringLiteral("voice.json")), &e)) {
+            sp.error = QObject::tr("The voice is incomplete: %1").arg(e);
+            return sp;
+        }
+        m_voice = std::move(v);
+        m_voicePath = voiceDir;
+    }
+    sp.sampleRate = m_voice->sampleRate();
+    const QStringList sentences = VitsVoice::sentences(text);
+    if (sentences.isEmpty()) {
+        sp.error = QObject::tr("There is no text to read.");
+        return sp;
+    }
+    const QByteArray model = QDir::toNativeSeparators(QDir(voiceDir).filePath(QStringLiteral("model.onnx"))).toUtf8();
+    const int threads = std::max(1, QThread::idealThreadCount() / 2);
+    const float length = float(m_voice->length() / std::clamp(speed, 0.5, 2.0));
+    const size_t pause = size_t(sp.sampleRate * 0.35); // between sentences
+    for (int i = 0; i < sentences.size(); ++i) {
+        if (cancel && cancel->load()) {
+            sp.cancelled = true;
+            return sp;
+        }
+        const QVector<qint64> ids = m_voice->ids(sentences[i]);
+        if (ids.size() < 3)
+            continue; // nothing the voice can say (only digits / other scripts)
+        const std::vector<long long> in(ids.begin(), ids.end());
+        std::vector<float> audio;
+        char err[512] = {};
+        const int rc = m_api->synthesize(
+            model.constData(), in.data(), int(in.size()), m_voice->noise(), length, m_voice->noiseWidth(),
+            [](const float* s, int n, void* u) { static_cast<std::vector<float>*>(u)->assign(s, s + n); }, &audio,
+            threads, err, int(sizeof(err)));
+        if (rc != 0) {
+            sp.error = QString::fromUtf8(err);
+            return sp;
+        }
+        if (!sp.samples.empty())
+            sp.samples.insert(sp.samples.end(), pause, 0.0f);
+        const double start = double(sp.samples.size()) / sp.sampleRate;
+        sp.samples.insert(sp.samples.end(), audio.begin(), audio.end());
+        sp.lines.push_back({time::fromSeconds(start), time::fromSeconds(double(sp.samples.size()) / sp.sampleRate),
+                            sentences[i]});
+        if (progress)
+            progress(int(100.0 * (i + 1) / sentences.size()));
+    }
+    if (sp.samples.empty()) {
+        sp.error = QObject::tr("The voice can't read this text (it reads Sinhala script; numbers should be written as words).");
+        return sp;
+    }
+    // Gentle peak normalisation (-1 dBFS) so voice-overs have a usable level.
+    float peak = 0;
+    for (float v : sp.samples)
+        peak = std::max(peak, std::abs(v));
+    if (peak > 1e-4f) {
+        const float g = 0.89f / peak;
+        for (float& v : sp.samples)
+            v *= g;
+    }
+    sp.ok = true;
+    return sp;
 }
 
 } // namespace mf

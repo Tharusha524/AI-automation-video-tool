@@ -129,6 +129,20 @@ public:
     // "Subtitles" track (one undo step). clipIds empty = the whole timeline
     // mix. Returns the number of lines, or -1 on error (message shown/logged).
     int generateSubtitles(const QString& modelPath, const QString& language, const QStringList& clipIds);
+    // Translates every subtitle line onto a new subtitle track (one undo step).
+    // Returns the number of lines, -1 on error / cancel.
+    int translateSubtitles(const QString& modelDir, const QString& from, const QString& to, bool hideOriginal);
+    // Reads `text` with a voice and puts it on a new audio track at `at`
+    // (optionally with subtitles). Returns the new audio clip id ("" on error).
+    QString addVoiceOver(const QString& voiceDir, const QString& text, double speed, Flicks at, bool subtitles);
+    // Removes the background of a video clip in the background (status bar
+    // shows progress, Cancel stops it). When done the clip uses the cut-out
+    // (transparent) video. Returns false if it can't start.
+    bool removeVideoBackground(const QString& clipId, const QString& modelPath);
+    bool videoMatteRunning() const { return m_matte != nullptr; }
+    void cancelVideoMatte();
+    // Tests: waits for the job (processing events). Returns false on timeout.
+    bool waitForVideoMatte(int timeoutMs);
     bool exportSubtitles(const QString& srtPath);
     int importSubtitles(const QString& srtPath);
     // Cut-outs (transparent PNG) of library images, imported as new media.
@@ -293,6 +307,10 @@ private:
     QAction* m_actNormalize = nullptr;
     QMenu* m_toolsMenu = nullptr;
     std::unique_ptr<AiService> m_ai;
+    struct VideoMatteJob;
+    std::unique_ptr<VideoMatteJob> m_matte;
+    void finishVideoMatte();
+    void releaseAiModels();
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_particleMenu = nullptr;

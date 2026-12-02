@@ -4,6 +4,7 @@
 // model the AI commands explain what is missing and everything else works.
 
 #include "Subtitles.h"
+#include "TextTokenizers.h"
 
 #include <QImage>
 #include <QLibrary>
@@ -12,6 +13,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <vector>
 
 struct MfAiApi;
@@ -42,6 +44,7 @@ class AiService {
 public:
     // pluginPath empty = MotionForgeAI.dll next to the executable.
     explicit AiService(const QString& pluginPath = {});
+    ~AiService(); // frees the plugin's models
 
     bool available();           // loads the plugin on first use
     QString status();           // human readable (versions, or why it's off)
@@ -58,6 +61,42 @@ public:
                           int maxCharsPerLine = 42);
     // Image with the background made transparent (ARGB32); null on error.
     QImage removeBackground(const QString& modelPath, const QImage& image, QString* error = nullptr);
+
+    // Translation (M2M-100 folder with encoder.onnx, decoder.onnx, tokenizer.tsv).
+    // Languages are ISO codes ("en", "si", "ta"...). Empty lines stay empty.
+    struct Translation {
+        bool ok = false;
+        bool cancelled = false;
+        QString error;
+        QStringList lines;
+    };
+    Translation translate(const QString& modelDir, const QStringList& lines, const QString& from, const QString& to,
+                          const std::function<void(int)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+    // Language codes the translation model knows (empty if it can't be read).
+    QStringList translationLanguages(const QString& modelDir);
+
+    // Text to speech with a VITS voice folder (model.onnx + voice.json).
+    // speed: 1 = normal, 1.2 = 20 % faster.
+    struct Speech {
+        bool ok = false;
+        bool cancelled = false;
+        QString error;
+        std::vector<float> samples; // mono
+        int sampleRate = 22050;
+        QVector<SubtitleSegment> lines; // each spoken sentence and when (from the start of the audio)
+    };
+    Speech speak(const QString& voiceDir, const QString& text, double speed = 1.0,
+                 const std::function<void(int)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+    // Frees the models the plugin keeps loaded (0.2-2 GB); called after each AI task.
+    void releaseModels();
+    bool supportsTranslation(); // plugin version 2 or newer
+    bool supportsSpeech();
+
+private:
+    std::unique_ptr<SentencePieceBpe> m_tokenizer;
+    QString m_tokenizerPath;
+    std::unique_ptr<VitsVoice> m_voice;
+    QString m_voicePath;
 
 private:
     QString m_path;

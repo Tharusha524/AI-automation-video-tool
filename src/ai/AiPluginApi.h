@@ -14,7 +14,9 @@
 extern "C" {
 #endif
 
-#define MF_AI_API_VERSION 1
+/* Version 2 adds generate() (translation) and synthesize() (text to speech).
+ * The struct only grows at the end: check version before using newer fields. */
+#define MF_AI_API_VERSION 2
 
 #if defined(_WIN32) && defined(MF_AI_BUILDING)
 #define MF_AI_EXPORT __declspec(dllexport)
@@ -30,6 +32,7 @@ typedef struct MfAiSegment {
 
 typedef void (*MfAiSegmentFn)(const MfAiSegment* segment, void* user);
 typedef void (*MfAiProgressFn)(int percent, void* user);
+typedef void (*MfAiAudioFn)(const float* samples, int count, void* user);
 
 typedef struct MfAiApi {
     int version; /* MF_AI_API_VERSION */
@@ -50,6 +53,27 @@ typedef struct MfAiApi {
      * bytes, 255 = foreground. */
     int (*matte)(const char* modelPath, const unsigned char* rgba, int width, int height, int stride,
                  unsigned char* alphaOut, int threads, char* err, int errLen);
+
+    /* ---- version 2 ---- */
+    /* Sequence to sequence (translation): encoder.onnx + decoder.onnx in
+     * modelDir (M2M-100 export: decoder with step and key/value cache).
+     * Greedy decoding from startToken; forcedToken (>= 0) is the first output
+     * (the target language); stops at eosToken. outIds receives at most maxOut
+     * ids (forced token and eos not included), count in *outCount. */
+    int (*generate)(const char* modelDir, const long long* ids, int count, long long startToken, long long forcedToken,
+                    long long eosToken, int maxOut, long long* outIds, int* outCount, int threads,
+                    const volatile int* cancel, char* err, int errLen);
+
+    /* Text to speech (VITS ONNX: inputs "input", "input_lengths", "scales").
+     * ids: the voice's letter ids. noise / length / noiseW: model scales
+     * (length > 1 speaks slower). onAudio receives the samples (mono float,
+     * the voice's sample rate). */
+    int (*synthesize)(const char* modelPath, const long long* ids, int count, float noise, float length, float noiseW,
+                      MfAiAudioFn onAudio, void* user, int threads, char* err, int errLen);
+
+    /* Frees every cached model (they take 0.2-2 GB). The next call loads
+     * its model again. Waits for calls in progress. */
+    void (*release)(void);
 } MfAiApi;
 
 typedef const MfAiApi* (*MfAiApiFn)(void);

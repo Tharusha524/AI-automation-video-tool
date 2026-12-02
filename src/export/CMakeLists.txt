@@ -1,6 +1,7 @@
 add_library(mf_export STATIC
     Encoders.h Encoders.cpp
     CodecSession.h CodecSession.cpp
+    FrameWriter.h FrameWriter.cpp
     Exporter.h Exporter.cpp
     RenderQueue.h RenderQueue.cpp
 )

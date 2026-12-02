@@ -3,7 +3,10 @@
 
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
+class QPlainTextEdit;
+class QSpinBox;
 class QLabel;
 class QTreeWidget;
 
@@ -29,6 +32,42 @@ private:
     QLabel* m_status = nullptr;
     QTreeWidget* m_list = nullptr;
 };
+
+// Translate the subtitles on the timeline into another language.
+class TranslateDialog : public QDialog {
+    Q_OBJECT
+public:
+    // languages: codes the model knows; sample: some subtitle text (guesses the source language).
+    TranslateDialog(const QStringList& languages, const QString& sample, QWidget* parent = nullptr);
+    QString from() const;
+    QString to() const;
+    bool hideOriginal() const;
+
+private:
+    QComboBox* m_from = nullptr;
+    QComboBox* m_to = nullptr;
+    QCheckBox* m_hide = nullptr;
+};
+
+// Sinhala voice-over: text, voice, speed.
+class VoiceOverDialog : public QDialog {
+    Q_OBJECT
+public:
+    VoiceOverDialog(AppSettings& settings, const QString& text, QWidget* parent = nullptr);
+    bool hasVoice() const;
+    QString voiceDir() const;
+    QString text() const;
+    double speed() const;     // 1 = normal
+    bool addSubtitles() const;
+
+private:
+    QComboBox* m_voice = nullptr;
+    QPlainTextEdit* m_text = nullptr;
+    QSpinBox* m_speed = nullptr;
+    QCheckBox* m_subs = nullptr;
+};
+
+QString languageName(const QString& code);
 
 class SubtitleDialog : public QDialog {
     Q_OBJECT

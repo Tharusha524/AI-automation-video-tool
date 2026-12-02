@@ -226,18 +226,18 @@ int splitAtTimes(Project& project, const QStringList& clipIds, const QVector<Fli
     return pushIfChanged(project, QStringLiteral("Split at Scene Changes"), before, after) ? cuts : 0;
 }
 
-QString addTrackWithClips(Project& project, const QString& name, const QVector<Clip>& clips)
+QString addTrackWithClips(Project& project, const QString& name, const QVector<Clip>& clips, TrackType type)
 {
     Timeline* tl = project.timeline();
     Track t;
     t.id = Timeline::newId();
-    t.type = TrackType::Video;
+    t.type = type;
     t.name = name;
     for (const Clip& c : clips)
         edit::overwrite(t.clips, c);
     int index = 0;
     for (int i = 0; i < tl->tracks().size(); ++i)
-        if (tl->tracks()[i].type == TrackType::Video)
+        if (type == TrackType::Audio || tl->tracks()[i].type == TrackType::Video)
             index = i + 1;
     project.undoStack()->push(std::make_unique<AddTrackCommand>(tl, index, t));
     return t.id;

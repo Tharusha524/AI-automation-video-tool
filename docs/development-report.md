@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (end of Phase 9)_
+_Last updated: 2026-12-02 (after Phase 9: the remaining features)_
 
 ## Completed
 
@@ -149,27 +149,41 @@ _Last updated: 2026-12-02 (end of Phase 9)_
 | Export **range**: whole timeline, selected clips, or custom start/end | `ExportDialog` | Test (exact frames, first frame = range start) |
 | **Template gallery thumbnails** (rendered previews with sample media) | `TemplateWizard` | Test: all 12 templates render a thumbnail |
 
+### After Phase 9: the remaining features (v0.9.5)
+Built before the release so nothing from the feature list is missing.
+
+| Feature | Where | Verified by |
+|---|---|---|
+| **Speed ramps**: smooth speed changes inside a clip (slow motion in the middle, slow down, speed up, hero ramp, freeze) with slowest / fastest speed; picture and sound follow; split / trim keep the content | `SpeedRamp.*`, `Clip::sourceTime`, `AudioMixer` | 5 tests (curve, video frames, audio pitch, split/trim, save) |
+| **Audio effects** per clip: low cut, bass / mids / treble EQ, one-knob compressor, *Voice Enhance* preset | `AudioMixer::applyEffects` | 2 tests (measured filter responses, continuous across blocks) |
+| **Motion paths**: curved movement between position keyframes with even speed; Smooth / Straight path; Orient along path; drag keys and handles on the monitor (Alt pulls out handles) | `MotionPath.*`, `PathEditing.*`, `MonitorPanel` | 5 tests incl. the monitor UI |
+| **Pen (Bezier) masks**: draw on the monitor (click = corner, drag = curve, click the first point / Enter = done); edit points and handles; feather, invert, add/subtract | `MaskRef::Shape::Path`, `PathEditing.*`, `Compositor::buildMask` | 2 tests (render, UI pen + undo) |
+| **Save Timeline as Template**: the timeline becomes a template in the wizard; texts, pictures, videos, colours and music become inputs; everything else (keyframes, effects, masks, paths, parenting) is kept; scales to other canvas sizes | `TemplateBuilder.*`, `SaveTemplateDialog`, template layer kind `"clip"` | 2 tests (round trip, new inputs, other canvas size, whole app flow) |
+| **Translate Subtitles (AI, offline)**: M2M-100, 100 languages (English ↔ Sinhala, Tamil, Hindi...); new subtitle track with the same timing and style, original hidden; one undo step | `TextTokenizers.*` (tokenizer), plugin `generate`, `translateSubtitles` | tokenizer identical to the reference on 11 test sentences; translations identical to the Python reference of the same model; app flow test |
+| **Sinhala Voice-over (AI, offline)**: two voices (Roshan, Sanuki), speed 50–200 %, sentence pauses; WAV on a new audio track at the playhead; optional subtitles timed to the voice | `VitsVoice` (romaniser), plugin `synthesize`, `addVoiceOver` | romanisation and letter ids identical to the reference (6 sentences × 2 voices); length matches the original model's reading; app flow test |
+| **Remove Background for video (AI)**: every frame of the clip's range is cut out (U²-Net) into a transparent ProRes 4444 .mov; runs in the background (status-bar progress, Cancel); the clip switches to the cut-out in one undo step, animation stays in place | `VideoMatte.*`, `FrameWriter.*`, `MainWindow::removeVideoBackground` | test (subject kept, background transparent, cancel leaves nothing, undo) |
+| AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
+
 ## In progress
-- None. Phase 9 is complete; waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
+- None. Waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
 |---|---|
 | Clip grouping beyond video+audio links, rubber-band multi-selection | Later |
-| Free-form (Bezier) masks; masks drawn directly in the monitor | Later |
-| Motion paths (drawing a curved path in the monitor) | Later |
-| Speed ramps (animated speed); audio time-stretch without pitch change | Later (speed is constant per clip; audio pitch follows speed) |
+| Audio time-stretch without pitch change (speed changes and ramps change the pitch, like tape) | Later |
 | 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
 | GPU-accelerated effects | Later, if needed: the heaviest style (Cinematic Depth) previews at 16 fps at ½ size and exports at ~17 fps; everything else is real time |
 | Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
-| Visual template editor (templates are JSON files for now; format documented in [templates.md](templates.md)) | Later, if needed |
+| Editing a saved template's layout without a timeline (templates are made from timelines or JSON) | Later, if needed |
 | Beat detection for music with tempo changes (one steady tempo is assumed; downbeats assume 4/4) | Later |
 | Hardware decoding | Only if a driver update makes it faster than software |
-| Background removal for **video** (per frame) | Not built: U²-Net takes ~1 s per frame on this PC; would need a faster model |
+| Faster video background removal | Built, but slow: ~1 s per frame at small sizes on this PC (a 10 s clip at 30 fps takes ~5 min, in the background). A faster model would help |
 | MODNet portrait matting | Not used: its original license is non-commercial |
-| Subtitle translation (m2m100), Sinhala text-to-speech, depth from photos, smart clip selection (CLIP) | Possible later with the same plugin; models are on the PC |
-| Audio EQ / compressor effects, track (bus) volume | Later (clip volume, fades, pan, ducking, loudness and limiter are done) |
+| Depth from photos, smart clip selection (CLIP) | Possible later with the same plugin; models are on the PC |
+| Sinhala voice reads digits only as words (numbers must be written out) | Number-to-words later |
+| Track (bus) volume and effects | Later (clip EQ, compressor, volume, fades, pan, ducking, loudness and limiter are done) |
 
 ## Known issues / limitations
 | Issue | Impact | Plan |

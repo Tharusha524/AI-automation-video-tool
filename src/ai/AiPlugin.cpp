@@ -222,7 +222,183 @@ int matte(const char* modelPath, const unsigned char* rgba, int width, int heigh
     }
 }
 
-const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte};
+// --------------------------------------------------------------- shared ONNX helpers
+Ort::Env& ortEnv()
+{
+    static std::once_flag once;
+    static std::unique_ptr<Ort::Env> env;
+    std::call_once(once, [] { env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "MotionForgeAI.v2"); });
+    return *env;
+}
+
+std::unique_ptr<Ort::Session> openSession(const std::string& path, int threads)
+{
+    Ort::SessionOptions so;
+    so.SetIntraOpNumThreads(std::max(1, threads));
+    so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+#ifdef _WIN32
+    return std::make_unique<Ort::Session>(ortEnv(), widen(path.c_str()).c_str(), so);
+#else
+    return std::make_unique<Ort::Session>(ortEnv(), path.c_str(), so);
+#endif
+}
+
+// --------------------------------------------------------------- translation
+std::mutex g_mtMutex;
+std::string g_mtDir;
+std::unique_ptr<Ort::Session> g_mtEncoder, g_mtDecoder;
+
+int generate(const char* modelDir, const long long* ids, int count, long long startToken, long long forcedToken,
+             long long eosToken, int maxOut, long long* outIds, int* outCount, int threads, const volatile int* cancel,
+             char* err, int errLen)
+{
+    try {
+        std::lock_guard lk(g_mtMutex);
+        if (outCount)
+            *outCount = 0;
+        if (count <= 0 || maxOut <= 0)
+            return 0;
+        std::string dir = modelDir;
+        if (!dir.empty() && dir.back() != '/' && dir.back() != '\\')
+            dir += '/';
+        if (!g_mtEncoder || g_mtDir != dir) {
+            g_mtEncoder.reset();
+            g_mtDecoder.reset();
+            g_mtEncoder = openSession(dir + "encoder.onnx", threads);
+            g_mtDecoder = openSession(dir + "decoder.onnx", threads);
+            g_mtDir = dir;
+        }
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<int64_t> input(ids, ids + count), mask(size_t(count), 1);
+        const int64_t inDims[2] = {1, count};
+        Ort::Value encIn[2] = {Ort::Value::CreateTensor<int64_t>(mem, input.data(), input.size(), inDims, 2),
+                               Ort::Value::CreateTensor<int64_t>(mem, mask.data(), mask.size(), inDims, 2)};
+        const char* encInNames[] = {"input_ids", "attention_mask"};
+        const char* encOutNames[] = {"cross_k", "cross_v"};
+        auto cross = g_mtEncoder->Run(Ort::RunOptions{nullptr}, encInNames, encIn, 2, encOutNames, 2);
+
+        // Empty key/value cache shaped like the cross attention ones, time = 0.
+        auto shape = cross[0].GetTensorTypeAndShapeInfo().GetShape(); // [layers, b, heads, s, dim]
+        shape[3] = 0;
+        float dummy = 0;
+        Ort::Value pastK = Ort::Value::CreateTensor<float>(mem, &dummy, 0, shape.data(), shape.size());
+        Ort::Value pastV = Ort::Value::CreateTensor<float>(mem, &dummy, 0, shape.data(), shape.size());
+
+        const char* decInNames[] = {"tokens", "step", "cross_k", "cross_v", "source_mask", "past_k", "past_v"};
+        const char* decOutNames[] = {"logits", "new_k", "new_v"};
+        int64_t token = startToken, step = 0;
+        const int64_t tokDims[2] = {1, 1}, stepDims[1] = {1};
+        int n = 0;
+        for (int i = 0; i < maxOut + 1; ++i, ++step) {
+            if (cancel && *cancel) {
+                setError(err, errLen, "cancelled");
+                return 1;
+            }
+            Ort::Value in[7] = {Ort::Value::CreateTensor<int64_t>(mem, &token, 1, tokDims, 2),
+                                Ort::Value::CreateTensor<int64_t>(mem, &step, 1, stepDims, 1),
+                                std::move(cross[0]),
+                                std::move(cross[1]),
+                                Ort::Value::CreateTensor<int64_t>(mem, mask.data(), mask.size(), inDims, 2),
+                                std::move(pastK),
+                                std::move(pastV)};
+            auto out = g_mtDecoder->Run(Ort::RunOptions{nullptr}, decInNames, in, 7, decOutNames, 3);
+            cross[0] = std::move(in[2]); // reused every step
+            cross[1] = std::move(in[3]);
+            pastK = std::move(out[1]);
+            pastV = std::move(out[2]);
+            int64_t next;
+            if (i == 0 && forcedToken >= 0) {
+                next = forcedToken;
+            } else {
+                const auto info = out[0].GetTensorTypeAndShapeInfo();
+                const int64_t vocab = info.GetShape().back();
+                const float* logits = out[0].GetTensorData<float>();
+                next = int64_t(std::max_element(logits, logits + vocab) - logits);
+            }
+            if (next == eosToken)
+                break;
+            if (!(i == 0 && forcedToken >= 0)) {
+                if (n >= maxOut)
+                    break;
+                outIds[n++] = next;
+            }
+            token = next;
+        }
+        if (outCount)
+            *outCount = n;
+        return 0;
+    } catch (const std::exception& e) {
+        setError(err, errLen, std::string("Translation failed: ") + e.what());
+        return 1;
+    }
+}
+
+// --------------------------------------------------------------- text to speech
+std::mutex g_ttsMutex;
+std::string g_ttsPath;
+std::unique_ptr<Ort::Session> g_tts;
+
+int synthesize(const char* modelPath, const long long* ids, int count, float noise, float length, float noiseW,
+               MfAiAudioFn onAudio, void* user, int threads, char* err, int errLen)
+{
+    try {
+        std::lock_guard lk(g_ttsMutex);
+        if (count <= 0)
+            return 0;
+        if (!g_tts || g_ttsPath != modelPath) {
+            g_tts.reset();
+            g_tts = openSession(modelPath, threads);
+            g_ttsPath = modelPath;
+        }
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<int64_t> input(ids, ids + count);
+        int64_t len = count;
+        float scales[3] = {noise, length, noiseW};
+        const int64_t inDims[2] = {1, count}, lenDims[1] = {1}, scaleDims[1] = {3};
+        Ort::Value in[3] = {Ort::Value::CreateTensor<int64_t>(mem, input.data(), input.size(), inDims, 2),
+                            Ort::Value::CreateTensor<int64_t>(mem, &len, 1, lenDims, 1),
+                            Ort::Value::CreateTensor<float>(mem, scales, 3, scaleDims, 1)};
+        const char* inNames[] = {"input", "input_lengths", "scales"};
+        const char* outNames[] = {"output"};
+        auto out = g_tts->Run(Ort::RunOptions{nullptr}, inNames, in, 3, outNames, 1);
+        const size_t n = out[0].GetTensorTypeAndShapeInfo().GetElementCount();
+        if (onAudio)
+            onAudio(out[0].GetTensorData<float>(), int(n), user);
+        return 0;
+    } catch (const std::exception& e) {
+        setError(err, errLen, std::string("Speech synthesis failed: ") + e.what());
+        return 1;
+    }
+}
+
+void release()
+{
+    {
+        std::lock_guard lk(g_whisperMutex);
+        if (g_whisper)
+            whisper_free(g_whisper);
+        g_whisper = nullptr;
+        g_whisperPath.clear();
+    }
+    {
+        std::lock_guard lk(g_ortMutex);
+        g_session.reset();
+        g_sessionPath.clear();
+    }
+    {
+        std::lock_guard lk(g_mtMutex);
+        g_mtEncoder.reset();
+        g_mtDecoder.reset();
+        g_mtDir.clear();
+    }
+    {
+        std::lock_guard lk(g_ttsMutex);
+        g_tts.reset();
+        g_ttsPath.clear();
+    }
+}
+
+const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release};
 
 } // namespace
 

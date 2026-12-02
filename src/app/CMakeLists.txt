@@ -23,6 +23,7 @@ add_library(mf_ui STATIC
     LayerOps.h LayerOps.cpp
     PathEditing.h PathEditing.cpp
     SaveTemplateDialog.h SaveTemplateDialog.cpp
+    VideoMatte.h VideoMatte.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
 )
