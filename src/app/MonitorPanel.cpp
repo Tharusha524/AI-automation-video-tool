@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -96,6 +97,87 @@ void FrameView::paintEvent(QPaintEvent*)
         p.drawLine(a - QPointF(9, 0), a + QPointF(9, 0));
         p.drawLine(a - QPointF(0, 9), a + QPointF(0, 9));
     }
+    if (m_overlay && !m_edit.isEmpty()) {
+        p.setRenderHint(QPainter::Antialiasing);
+        const QTransform cv = canvasToView();
+        const QColor accent(0xff, 0x8a, 0x3d);
+        p.setBrush(Qt::NoBrush);
+        for (const QPolygonF& poly : m_edit.paths) {
+            p.setPen(QPen(QColor(0, 0, 0, 140), 3));
+            p.drawPolyline(cv.map(poly));
+            p.setPen(QPen(accent, 1.5, Qt::DashLine));
+            p.drawPolyline(cv.map(poly));
+        }
+        for (const EditHandle& h : m_edit.handles) {
+            const QPointF v = cv.map(h.pos);
+            switch (h.kind) {
+            case EditHandle::Kind::Tangent:
+                p.setPen(QPen(accent, 1));
+                p.drawLine(cv.map(h.lineFrom), v);
+                p.setBrush(accent);
+                p.drawEllipse(v, 3.5, 3.5);
+                p.setBrush(Qt::NoBrush);
+                break;
+            case EditHandle::Kind::Key:
+                p.setPen(QPen(accent, 1.5));
+                p.setBrush(Qt::white);
+                p.drawRect(QRectF(v - QPointF(4.5, 4.5), QSizeF(9, 9)));
+                p.setBrush(Qt::NoBrush);
+                break;
+            case EditHandle::Kind::Point:
+                p.setPen(QPen(accent, 1.5));
+                p.setBrush(QColor(0x20, 0x20, 0x24));
+                p.drawRect(QRectF(v - QPointF(4, 4), QSizeF(8, 8)));
+                p.setBrush(Qt::NoBrush);
+                break;
+            }
+        }
+    }
+    if (m_pen) {
+        p.setPen(QColor(0xff, 0x8a, 0x3d));
+        p.drawText(rect().adjusted(10, 8, -10, -8), Qt::AlignTop | Qt::AlignLeft,
+                   tr("Pen: click to add points, drag for curves. Click the first point or press Enter to finish."));
+    }
+}
+
+void FrameView::setPenMode(bool on)
+{
+    m_pen = on;
+    m_penDown = false;
+    if (on) {
+        setCursor(Qt::CrossCursor);
+        setFocus();
+    } else {
+        unsetCursor();
+    }
+    update();
+}
+
+int FrameView::handleAt(QPointF v) const
+{
+    if (!m_overlay)
+        return -1;
+    const QTransform cv = canvasToView();
+    int best = -1;
+    double bestD = 9.0;
+    // Last drawn = on top: tangents are listed after their keys, so they win ties.
+    for (const EditHandle& h : m_edit.handles) {
+        const double d = QLineF(cv.map(h.pos), v).length();
+        if (d <= bestD) {
+            bestD = d;
+            best = h.id;
+        }
+    }
+    return best;
+}
+
+void FrameView::keyPressEvent(QKeyEvent* e)
+{
+    if (m_pen && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Escape)) {
+        emit penFinished();
+        return;
+    }
+    QWidget::keyPressEvent(e);
 }
 
 void FrameView::mousePressEvent(QMouseEvent* e)
@@ -106,6 +188,17 @@ void FrameView::mousePressEvent(QMouseEvent* e)
     const QPointF v = e->position();
     const QPointF canvas = canvasToView().inverted().map(v);
     m_drag = -1;
+    m_dragHandle = -1;
+    if (m_pen) {
+        m_penDown = true;
+        emit penInput(canvas, 0);
+        return;
+    }
+    m_dragHandle = handleAt(v);
+    if (m_dragHandle >= 0) {
+        emit handleDragged(m_dragHandle, canvas, false, e->modifiers() & Qt::AltModifier);
+        return;
+    }
     if (m_overlay && m_sel.valid) {
         const QPolygonF poly = selectionPolygon();
         if (QLineF(rotateHandle(), v).length() < 10)
@@ -127,6 +220,20 @@ void FrameView::mousePressEvent(QMouseEvent* e)
 
 void FrameView::mouseMoveEvent(QMouseEvent* e)
 {
+    if (m_pen) {
+        if (m_penDown && (e->buttons() & Qt::LeftButton))
+            emit penInput(canvasToView().inverted().map(e->position()), 1);
+        return;
+    }
+    if (m_dragHandle >= 0 && (e->buttons() & Qt::LeftButton)) {
+        emit handleDragged(m_dragHandle, canvasToView().inverted().map(e->position()), false,
+                           e->modifiers() & Qt::AltModifier);
+        return;
+    }
+    if (handleAt(e->position()) >= 0) {
+        setCursor(Qt::PointingHandCursor);
+        return;
+    }
     if (m_drag >= 0 && (e->buttons() & Qt::LeftButton)) {
         emit transformDrag(m_drag, m_dragStart, canvasToView().inverted().map(e->position()), false);
         return;
@@ -149,6 +256,18 @@ void FrameView::mouseMoveEvent(QMouseEvent* e)
 
 void FrameView::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (m_pen) {
+        if (m_penDown)
+            emit penInput(canvasToView().inverted().map(e->position()), 2);
+        m_penDown = false;
+        return;
+    }
+    if (m_dragHandle >= 0) {
+        emit handleDragged(m_dragHandle, canvasToView().inverted().map(e->position()), true,
+                           e->modifiers() & Qt::AltModifier);
+        m_dragHandle = -1;
+        return;
+    }
     if (m_drag >= 0)
         emit transformDrag(m_drag, m_dragStart, canvasToView().inverted().map(e->position()), true);
     m_drag = -1;

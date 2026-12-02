@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 
+#include "MotionPath.h"
+
 #include "AiDialogs.h"
 #include "AiService.h"
 #include "AppPaths.h"
@@ -211,6 +213,25 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     FrameView* view = m_monitor->view();
     connect(view, &FrameView::layerPicked, this, &MainWindow::onLayerPicked);
     connect(view, &FrameView::transformDrag, this, &MainWindow::onTransformDrag);
+    connect(view, &FrameView::handleDragged, this, &MainWindow::onHandleDragged);
+    connect(view, &FrameView::penInput, this, [this](QPointF canvas, int phase) {
+        const RenderContextPtr ctx = m_engine->context();
+        path_edit::LayerSpace space;
+        if (!m_project || !ctx || m_pen.clipId.isEmpty() ||
+            !path_edit::layerSpace(*ctx, m_pen.clipId, m_engine->position(), space)) {
+            if (phase == 0)
+                statusBar()->showMessage(tr("The layer isn't visible at the playhead: move the playhead onto it."), 4000);
+            return;
+        }
+        const double scale = m_monitor->view()->canvasToView().m11();
+        const double closeDistance = 10.0 / (scale > 0 ? scale : 1.0);
+        if (path_edit::penInput(*m_project, space, m_pen, m_engine->position(), canvas, phase, closeDistance))
+            finishPenMask();
+        else
+            updateGizmo();
+    });
+    connect(view, &FrameView::penFinished, this, &MainWindow::finishPenMask);
+    connect(m_clipInspector, &ClipInspector::penMaskRequested, this, &MainWindow::startPenMask);
     connect(m_effectsPanel, &EffectsPanel::applyRequested, this, [this](const QString& kind, const QString& id) {
         const QStringList sel = m_timelinePanel->timeline()->selectedClips();
         for (const QString& clipId : sel)
@@ -751,6 +772,67 @@ void MainWindow::updateGizmo()
             }
     }
     view->setSelection(sel);
+    // Motion path / path mask handles of the selected layer.
+    FrameView::EditOverlay overlay;
+    if (sel.valid) {
+        path_edit::LayerSpace space;
+        const Clip* c = m_project->timeline()->findClip(ids.first());
+        if (c && path_edit::layerSpace(*ctx, ids.first(), m_engine->position(), space))
+            overlay = path_edit::buildOverlay(*c, space, m_engine->position());
+    }
+    view->setEditOverlay(overlay);
+    if (!m_pen.clipId.isEmpty() && (ids.size() != 1 || ids.first() != m_pen.clipId))
+        finishPenMask(); // selection moved away from the layer being drawn on
+}
+
+void MainWindow::onHandleDragged(int id, QPointF canvasPos, bool finished, bool alt)
+{
+    const QStringList ids = m_timelinePanel->timeline()->selectedClips();
+    const RenderContextPtr ctx = m_engine->context();
+    if (!m_project || !ctx || ids.size() != 1)
+        return;
+    if (m_pathDrag != id) {
+        m_pathDrag = id;
+        ++m_pathDragSerial;
+        m_project->undoStack()->breakMerge();
+    }
+    path_edit::LayerSpace space;
+    if (path_edit::layerSpace(*ctx, ids.first(), m_engine->position(), space))
+        path_edit::dragHandle(*m_project, space, ids.first(), m_engine->position(), id, canvasPos, alt,
+                              QStringLiteral("path-drag-%1").arg(m_pathDragSerial));
+    if (finished) {
+        m_pathDrag = -1;
+        m_project->undoStack()->breakMerge();
+    }
+    updateGizmo();
+}
+
+void MainWindow::startPenMask(const QString& clipId)
+{
+    if (!m_project || clipId.isEmpty())
+        return;
+    finishPenMask();
+    m_engine->pause();
+    m_pen = {};
+    m_pen.clipId = clipId;
+    m_monitorTabs->setCurrentWidget(m_monitor);
+    m_monitor->view()->setPenMode(true);
+    statusBar()->showMessage(tr("Pen: click to add points, drag for curves. Click the first point or press Enter to finish."));
+}
+
+void MainWindow::finishPenMask()
+{
+    if (m_pen.clipId.isEmpty())
+        return;
+    const bool drew = !m_pen.maskUid.isEmpty();
+    const bool kept = m_project && path_edit::penFinish(*m_project, m_pen);
+    m_pen = {};
+    m_monitor->view()->setPenMode(false);
+    statusBar()->showMessage(kept ? tr("Path mask added. Drag its points on the monitor to adjust.")
+                             : drew ? tr("A path mask needs at least 3 points: removed.")
+                                    : QString(),
+                             4000);
+    updateGizmo();
 }
 
 void MainWindow::onLayerPicked(QPointF canvasPos)
@@ -785,8 +867,9 @@ void MainWindow::onTransformDrag(int mode, QPointF start, QPointF current, bool 
         m_gizmo = {};
         m_gizmo.clipId = id;
         m_gizmo.finished = false; // this drag is now in progress
-        m_gizmo.posX = c->value(prop::PosX, t);
-        m_gizmo.posY = c->value(prop::PosY, t);
+        const QPointF pos = layerPosition(*c, t); // where the layer really is (motion path)
+        m_gizmo.posX = pos.x();
+        m_gizmo.posY = pos.y();
         m_gizmo.scaleX = c->value(prop::ScaleX, t);
         m_gizmo.scaleY = c->value(prop::ScaleY, t);
         m_gizmo.rotation = c->value(prop::Rotation, t);
@@ -899,6 +982,9 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
     m_clipInspector->setClip(nullptr, {});
     m_keyframes->setClip(nullptr, {});
     m_monitor->view()->setSelection({});
+    m_monitor->view()->setEditOverlay({});
+    m_monitor->view()->setPenMode(false);
+    m_pen = {};
     m_inspectorStack->setCurrentWidget(m_inspector);
     m_viewer->showMedia(nullptr);
     m_project = std::move(project);

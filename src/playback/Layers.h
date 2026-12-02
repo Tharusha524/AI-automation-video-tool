@@ -48,6 +48,8 @@ QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t);
 
 // Layer transform helpers
 QTransform localTransform(const Clip& c, Flicks t);
+// Closed bezier outline of a path mask (mask-local coordinates).
+QPainterPath maskPointsPath(const QVector<MaskPoint>& points);
 QRectF contentRect(const RenderContext& ctx, const Clip& c, Flicks t);
 
 // -------------------------------------------------------------- text

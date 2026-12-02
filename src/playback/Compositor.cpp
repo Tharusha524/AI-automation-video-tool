@@ -212,7 +212,9 @@ QImage Compositor::buildMask(const LayerState& L, const LayerLook& look, Flicks 
         const double h = v("h") > 0 ? v("h") : L.content.height();
         QPainterPath shape;
         const QRectF r(-w / 2, -h / 2, w, h);
-        if (m.shape == MaskRef::Shape::Ellipse)
+        if (m.shape == MaskRef::Shape::Path)
+            shape = maskPointsPath(m.points);
+        else if (m.shape == MaskRef::Shape::Ellipse)
             shape.addEllipse(r);
         else
             shape.addRect(r);

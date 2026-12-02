@@ -6,6 +6,7 @@
 #include "Animation.h"
 
 #include <QJsonObject>
+#include <QPointF>
 #include <QString>
 
 namespace mf {
@@ -100,13 +101,20 @@ struct EffectRef {
     friend bool operator==(const EffectRef&, const EffectRef&) = default;
 };
 
+struct MaskPoint {
+    QPointF p;            // layer content coordinates (relative to the content centre)
+    QPointF in, out;      // bezier handles, relative to p (0,0 = sharp corner)
+    friend bool operator==(const MaskPoint&, const MaskPoint&) = default;
+};
+
 struct MaskRef {
-    enum class Shape { Rectangle = 0, Ellipse };
+    enum class Shape { Rectangle = 0, Ellipse, Path };
     enum class Mode { Add = 0, Subtract, Intersect };
     QString uid;
     Shape shape = Shape::Rectangle;
     Mode mode = Mode::Add;
     bool invert = false;
+    QVector<MaskPoint> points; // Shape::Path (closed); drawn with the pen tool
     friend bool operator==(const MaskRef&, const MaskRef&) = default;
 };
 

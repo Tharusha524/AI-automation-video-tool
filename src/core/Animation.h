@@ -15,6 +15,7 @@
 
 #include <QJsonObject>
 #include <QMap>
+#include <QPointF>
 #include <QString>
 #include <QVector>
 
@@ -45,6 +46,9 @@ struct Keyframe {
     Flicks time = 0; // source time
     double value = 0.0;
     Easing out;      // easing towards the next keyframe
+    // Motion paths (only on position X keys): bezier handles of the movement
+    // path at this key, relative to the key's position (0,0 = straight).
+    QPointF spatialIn, spatialOut;
 
     friend bool operator==(const Keyframe&, const Keyframe&) = default;
 };
@@ -91,10 +95,21 @@ inline const QString CamFocus = QStringLiteral("camera.focus");       // focus d
 inline const QString CamAperture = QStringLiteral("camera.aperture"); // depth-of-field blur (0 = off)
 // Audio clips (Phase 8)
 inline const QString PathOffset = QStringLiteral("text.pathOffset"); // px along the text path
+// Speed ramp (time remap): keyframe time = offset from the clip start
+// (timeline time), value = source position in seconds. The slope between
+// keys is the playback speed. Overrides the clip's constant speed.
+inline const QString TimeRemap = QStringLiteral("time.remap");
+inline const QString AutoOrient = QStringLiteral("motion.orient"); // 1 = rotate along the motion path
 inline const QString Volume = QStringLiteral("audio.volume");   // dB, 0 = unchanged (keyframeable)
 inline const QString Pan = QStringLiteral("audio.pan");         // -100 (left) .. 100 (right)
 inline const QString FadeIn = QStringLiteral("audio.fadeIn");   // seconds
 inline const QString FadeOut = QStringLiteral("audio.fadeOut"); // seconds
+// Audio effects (static per clip; applied before volume and fades)
+inline const QString LowCut = QStringLiteral("audio.lowCut");   // Hz, 0 = off (removes rumble / wind)
+inline const QString EqLow = QStringLiteral("audio.eqLow");     // dB, low shelf at 120 Hz
+inline const QString EqMid = QStringLiteral("audio.eqMid");     // dB, bell at 1.5 kHz
+inline const QString EqHigh = QStringLiteral("audio.eqHigh");   // dB, high shelf at 6 kHz
+inline const QString Compressor = QStringLiteral("audio.comp"); // 0..100 %: evens out loud and quiet parts
 
 double defaultValue(const QString& name);
 QString displayName(const QString& name);

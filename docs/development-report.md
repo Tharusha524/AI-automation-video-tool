@@ -136,7 +136,7 @@ _Last updated: 2026-12-02 (end of Phase 9)_
 ### Phase 9: Testing & optimization (v0.9.0)
 | Work | Where | Result |
 |---|---|---|
-| **One-hour soak test**: real main window, repeated full sessions (template video with photos + music, scrub, play, split, effects, motion presets, undo/redo, export through the queue, logo previews, save, close) | `tests/test_soak.cpp` (`MF_SOAK_MINUTES=60`; a 6-session version runs with every test run) | **543 sessions in 60 min: memory 118 MB → 139 MB, peak 181 MB, flat over the last 15 min** (no unbounded growth). Final code re-run: see "Performance results" |
+| **One-hour soak test**: real main window, repeated full sessions (template video with photos + music, scrub, play, split, effects, motion presets, undo/redo, export through the queue, logo previews, save, close) | `tests/test_soak.cpp` (`MF_SOAK_MINUTES=60`; a 6-session version runs with every test run) | **543 sessions in 60 min: memory 118 MB → 139 MB, peak 181 MB, flat over the last 15 min** (no unbounded growth). Final code re-run (background saves, fixes): **501 sessions in 60 min, memory 111 → 143 MB, peak 173 MB: PASSED** |
 | Leak bisection per operation (diagnostic, `MF_LEAK_HUNT=n`) | `test_soak.cpp` | Growth per operation 0–80 KB (bounded caches); the playback frame cache grows to its limit by design (1 GB in Balanced) and empties on every edit |
 | **Real crash tests**: the test runner starts itself as a child and kills it with TerminateProcess (like a crash / power cut) | `tests/test_crash.cpp` | Killed mid-export: no broken video, partial file removed at the next start. Killed mid-save (5 random moments, 600-layer project): the project always opens intact |
 | **Crash reports**: minidump + readable stack trace (function names, source lines) in `Logs\crashes`; the next start logs it | `src/core/CrashHandler.*` | Verified with a deliberate crash in a child process |
@@ -355,6 +355,7 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | U²-Net background removal, 640×480 photo | 1.8 s including model load |
 | Logo Reveal Studio previews (8 styles × 18 frames) | a few seconds in the background; the window stays responsive |
 | **One-hour soak** (543 full sessions) | memory 118 → 139 MB (peak 181 MB), flat at the end: **no unbounded growth** |
+| One-hour soak, final Phase 9 code (501 sessions) | memory 111 → 143 MB (peak 173 MB): **passed** |
 | App start → project open (real exe) | **0.43 s** |
 | 1500-clip project | open **16 ms**, save 1.3 s (592 KB), timeline paint 19 ms, 7-layer frame at ½ size 4.8 ms |
 | Inspector refresh per playhead move (1500-clip project) | 83 ms → **0.3 ms** |

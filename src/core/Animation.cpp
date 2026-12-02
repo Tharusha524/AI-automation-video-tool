@@ -145,7 +145,10 @@ QString displayName(const QString& name)
         {CamX, QStringLiteral("Camera X")},        {CamY, QStringLiteral("Camera Y")},
         {CamZ, QStringLiteral("Camera Dolly")},    {CamZoom, QStringLiteral("Camera Zoom")},
         {CamFocus, QStringLiteral("Focus Distance")}, {CamAperture, QStringLiteral("Aperture (blur)")},
-        {PathOffset, QStringLiteral("Path Offset")}, {Volume, QStringLiteral("Volume")},        {Pan, QStringLiteral("Pan")},
+        {PathOffset, QStringLiteral("Path Offset")}, {Volume, QStringLiteral("Volume")},
+        {TimeRemap, QStringLiteral("Speed Ramp (source s)")}, {AutoOrient, QStringLiteral("Orient Along Path")}, {LowCut, QStringLiteral("Low Cut")},
+        {EqLow, QStringLiteral("Bass")}, {EqMid, QStringLiteral("Mids")}, {EqHigh, QStringLiteral("Treble")},
+        {Compressor, QStringLiteral("Compressor")},        {Pan, QStringLiteral("Pan")},
         {FadeIn, QStringLiteral("Fade In")},       {FadeOut, QStringLiteral("Fade Out")},
     };
     if (auto it = names.constFind(name); it != names.constEnd())
@@ -206,6 +209,10 @@ QJsonObject propertiesToJson(const PropertyMap& props)
                 jk[QStringLiteral("t")] = QString::number(k.time); // 64-bit safe
                 jk[QStringLiteral("v")] = k.value;
                 jk[QStringLiteral("e")] = easingToJson(k.out);
+                if (!k.spatialIn.isNull())
+                    jk[QStringLiteral("si")] = QJsonArray{k.spatialIn.x(), k.spatialIn.y()};
+                if (!k.spatialOut.isNull())
+                    jk[QStringLiteral("so")] = QJsonArray{k.spatialOut.x(), k.spatialOut.y()};
                 keys.append(jk);
             }
             p[QStringLiteral("k")] = keys;
@@ -228,6 +235,11 @@ PropertyMap propertiesFromJson(const QJsonObject& obj)
             k.time = jk.value(QStringLiteral("t")).toString().toLongLong();
             k.value = jk.value(QStringLiteral("v")).toDouble();
             k.out = easingFromJson(jk.value(QStringLiteral("e")).toObject());
+            const QJsonArray si = jk.value(QStringLiteral("si")).toArray(), so = jk.value(QStringLiteral("so")).toArray();
+            if (si.size() == 2)
+                k.spatialIn = QPointF(si[0].toDouble(), si[1].toDouble());
+            if (so.size() == 2)
+                k.spatialOut = QPointF(so[0].toDouble(), so[1].toDouble());
             prop.keys.push_back(k);
         }
         std::sort(prop.keys.begin(), prop.keys.end(), [](const Keyframe& a, const Keyframe& b) { return a.time < b.time; });

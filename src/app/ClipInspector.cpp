@@ -1,5 +1,6 @@
 #include "ClipInspector.h"
 
+#include "MotionPath.h"
 #include "MotionPresets.h"
 #include "Particles.h"
 #include "Project.h"
@@ -325,6 +326,58 @@ void ClipInspector::rebuild()
     addRow(tf, prop::AnchorY, -20000, 20000, 1, QStringLiteral(" px"));
 
     tf->addRow(tr("Motion"), motionRow(tg, false));
+    // Motion path: curved movement between position keys (edit on the monitor).
+    {
+        auto* pathRow = new QWidget(tg);
+        auto* h = new QHBoxLayout(pathRow);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto* smooth = new QToolButton(pathRow);
+        smooth->setText(tr("Smooth Path"));
+        smooth->setToolTip(tr("Curved movement through the position keyframes. Drag the orange handles on the "
+                              "monitor to shape it (Alt-drag a point to pull out handles)."));
+        auto* straight = new QToolButton(pathRow);
+        straight->setText(tr("Straight"));
+        straight->setToolTip(tr("Straight lines between the position keyframes"));
+        auto* orient = new QCheckBox(tr("Orient along path"), pathRow);
+        orient->setToolTip(tr("Turns the layer to face the direction it moves"));
+        h->addWidget(smooth);
+        h->addWidget(straight);
+        h->addWidget(orient, 1);
+        tf->addRow(tr("Path"), pathRow);
+        connect(smooth, &QToolButton::clicked, this, [this] {
+            if (m_project)
+                timeline_ops::updateClip(*m_project, m_clipId, [](Clip& c) { smoothMotionPath(c); },
+                                         tr("Smooth Motion Path"));
+        });
+        connect(straight, &QToolButton::clicked, this, [this] {
+            if (m_project)
+                timeline_ops::updateClip(*m_project, m_clipId, [](Clip& c) { straightMotionPath(c); },
+                                         tr("Straight Motion Path"));
+        });
+        connect(orient, &QCheckBox::toggled, this, [this](bool on) {
+            if (!m_project || m_refreshing)
+                return;
+            timeline_ops::updateClip(*m_project, m_clipId, [on](Clip& c) {
+                if (on) {
+                    Property p;
+                    p.value = 1;
+                    c.props[prop::AutoOrient] = p;
+                } else {
+                    c.props.remove(prop::AutoOrient);
+                }
+            }, on ? tr("Orient Along Path") : tr("Stop Orienting Along Path"));
+        });
+        m_refreshers.push_back([this, smooth, straight, orient] {
+            const Clip* c = clip();
+            if (!c)
+                return;
+            const bool keys = motionPathKeys(*c).size() >= 2;
+            smooth->setEnabled(keys);
+            straight->setEnabled(keys && hasMotionPath(*c));
+            const QSignalBlocker b(orient);
+            orient->setChecked(c->props.value(prop::AutoOrient).value >= 0.5);
+        });
+    }
     m_layout->addWidget(tg);
 
     if (c->kind == ClipKind::Media) {
@@ -708,6 +761,43 @@ void ClipInspector::buildAudioSection()
     addRow(af, prop::Pan, -100, 100, 1, QString())->spin()->setToolTip(tr("-100 = left, 0 = centre, 100 = right"));
     addRow(af, prop::FadeIn, 0, 60, 0.1, tr(" s"))->setKeyframeable(false);
     addRow(af, prop::FadeOut, 0, 60, 0.1, tr(" s"))->setKeyframeable(false);
+    // Effects (applied before volume and fades)
+    addRow(af, prop::LowCut, 0, 500, 10, tr(" Hz"))->setKeyframeable(false);
+    addRow(af, prop::EqLow, -15, 15, 0.5, tr(" dB"))->setKeyframeable(false);
+    addRow(af, prop::EqMid, -15, 15, 0.5, tr(" dB"))->setKeyframeable(false);
+    addRow(af, prop::EqHigh, -15, 15, 0.5, tr(" dB"))->setKeyframeable(false);
+    addRow(af, prop::Compressor, 0, 100, 5, QStringLiteral(" %"))->setKeyframeable(false);
+    auto* fxRow = new QHBoxLayout;
+    auto* voice = new QPushButton(tr("Voice Enhance"), ag);
+    voice->setToolTip(tr("Clearer speech: removes rumble, adds presence and evens out the level"));
+    auto* resetFx = new QPushButton(tr("Reset Effects"), ag);
+    fxRow->addWidget(voice);
+    fxRow->addWidget(resetFx);
+    af->addRow(QString(), fxRow);
+    auto setFx = [this](const QMap<QString, double>& values, const QString& text) {
+        if (!m_project)
+            return;
+        timeline_ops::updateClip(*m_project, m_clipId, [&](Clip& c) {
+            for (auto it = values.cbegin(); it != values.cend(); ++it) {
+                if (it.value() == 0.0) {
+                    c.props.remove(it.key());
+                } else {
+                    Property p;
+                    p.value = it.value();
+                    c.props[it.key()] = p;
+                }
+            }
+        }, text);
+        refresh();
+    };
+    connect(voice, &QPushButton::clicked, this, [setFx] {
+        setFx({{prop::LowCut, 90}, {prop::EqLow, -2}, {prop::EqMid, 3}, {prop::EqHigh, 2}, {prop::Compressor, 50}},
+              tr("Voice Enhance"));
+    });
+    connect(resetFx, &QPushButton::clicked, this, [setFx] {
+        setFx({{prop::LowCut, 0}, {prop::EqLow, 0}, {prop::EqMid, 0}, {prop::EqHigh, 0}, {prop::Compressor, 0}},
+              tr("Reset Audio Effects"));
+    });
     auto* normalize = new QPushButton(tr("Normalize Loudness (−14 LUFS)"), ag);
     normalize->setToolTip(tr("Sets the volume so this clip is as loud as YouTube / Spotify expect, "
                              "with the peak kept below −1 dB."));

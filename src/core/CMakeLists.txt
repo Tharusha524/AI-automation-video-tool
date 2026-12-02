@@ -10,6 +10,8 @@ add_library(mf_core STATIC
     TimelineCommands.h TimelineCommands.cpp
     MotionPresets.h MotionPresets.cpp
     AudioGain.h AudioGain.cpp
+    SpeedRamp.h SpeedRamp.cpp
+    MotionPath.h MotionPath.cpp
     Particles.h Particles.cpp
     Subtitles.h Subtitles.cpp
     AppPaths.h AppPaths.cpp

@@ -150,6 +150,68 @@ void Timeline::touch()
 }
 
 // ========================================================================
+// ---------------------------------------------------------------- speed ramps
+Flicks Clip::rampSourceTime(Flicks t) const
+{
+    return time::fromSeconds(props.value(prop::TimeRemap).valueAt(t - start));
+}
+
+double Clip::speedAt(Flicks t) const
+{
+    if (!hasSpeedRamp())
+        return reversed ? -speed : speed;
+    const Flicks h = kFlicksPerSecond / 100;
+    const Property& p = props.value(prop::TimeRemap);
+    const Flicks local = std::clamp<Flicks>(t - start, h, std::max<Flicks>(h, duration - h));
+    return (p.valueAt(local + h) - p.valueAt(local - h)) / (2.0 * time::toSeconds(h));
+}
+
+Flicks Clip::rampSourceSpan() const
+{
+    const Property& p = props.value(prop::TimeRemap);
+    double lo = 1e300, hi = -1e300;
+    for (int i = 0; i <= 64; ++i) {
+        const double v = p.valueAt(Flicks(double(duration) * i / 64.0));
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    return time::fromSeconds(std::max(0.0, hi - lo));
+}
+
+Flicks Clip::rampTimelineTime(Flicks st) const
+{
+    // First time the (normally increasing) remap curve reaches st.
+    const Property& p = props.value(prop::TimeRemap);
+    const double target = time::toSeconds(st);
+    constexpr int kSteps = 256;
+    double prev = p.valueAt(0);
+    if (prev >= target)
+        return start;
+    for (int i = 1; i <= kSteps; ++i) {
+        const Flicks t1 = Flicks(double(duration) * i / kSteps);
+        const double v = p.valueAt(t1);
+        if (v >= target) {
+            Flicks a = Flicks(double(duration) * (i - 1) / kSteps), b = t1;
+            for (int k = 0; k < 40 && b - a > 1; ++k) {
+                const Flicks m = a + (b - a) / 2;
+                (p.valueAt(m) >= target ? b : a) = m;
+            }
+            return start + b;
+        }
+        prev = v;
+    }
+    return start + duration;
+}
+
+void Clip::shiftRampKeys(Flicks delta)
+{
+    auto it = props.find(prop::TimeRemap);
+    if (it == props.end() || delta == 0)
+        return;
+    for (Keyframe& k : it->keys)
+        k.time -= delta;
+}
+
 namespace edit {
 
 namespace {
@@ -183,6 +245,7 @@ void overwrite(QVector<Clip>& clips, const Clip& clip)
             Clip right = c;
             right.start = e;
             right.sourceIn = c.sourceTime(e);
+            right.shiftRampKeys(e - c.start);
             right.duration = c.end() - e;
             if (c.start < s) {
                 right.id = Timeline::newId();
@@ -238,6 +301,7 @@ QStringList split(ClipLists& lists, const QStringList& clipIds, Flicks at)
             right.id = Timeline::newId();
             right.start = at;
             right.sourceIn = c.sourceTime(at);
+            right.shiftRampKeys(at - c.start);
             right.duration = c.end() - at;
             if (!c.linkId.isEmpty()) {
                 if (!newLinks.contains(c.linkId))
@@ -308,6 +372,7 @@ Flicks trim(QVector<Clip>& clips, const QString& clipId, Edge edge, Flicks t, Fl
         t = std::clamp(t, lo, hi);
         const Flicks d = t - c.start;
         c.sourceIn = c.sourceTime(t);
+        c.shiftRampKeys(d);
         c.start += d;
         c.duration -= d;
         return t;

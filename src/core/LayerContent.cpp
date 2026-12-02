@@ -248,8 +248,16 @@ QJsonObject LayerLook::toJson() const
     }
     if (!masks.isEmpty()) {
         QJsonArray a;
-        for (const MaskRef& m : masks)
-            a.append(QJsonObject{{"uid", m.uid}, {"shape", int(m.shape)}, {"mode", int(m.mode)}, {"invert", m.invert}});
+        for (const MaskRef& m : masks) {
+            QJsonObject mo{{"uid", m.uid}, {"shape", int(m.shape)}, {"mode", int(m.mode)}, {"invert", m.invert}};
+            if (!m.points.isEmpty()) {
+                QJsonArray pts;
+                for (const MaskPoint& p : m.points)
+                    pts.append(QJsonArray{p.p.x(), p.p.y(), p.in.x(), p.in.y(), p.out.x(), p.out.y()});
+                mo["points"] = pts;
+            }
+            a.append(mo);
+        }
         o["masks"] = a;
     }
     return o;
@@ -273,7 +281,13 @@ LayerLook LayerLook::fromJson(const QJsonObject& o)
         const QJsonObject m = v.toObject();
         MaskRef r;
         r.uid = m.value("uid").toString();
-        r.shape = MaskRef::Shape(std::clamp(m.value("shape").toInt(), 0, 1));
+        r.shape = MaskRef::Shape(std::clamp(m.value("shape").toInt(), 0, 2));
+        for (const QJsonValue& pv : m.value("points").toArray()) {
+            const QJsonArray a = pv.toArray();
+            if (a.size() >= 6)
+                r.points.push_back({QPointF(a[0].toDouble(), a[1].toDouble()), QPointF(a[2].toDouble(), a[3].toDouble()),
+                                    QPointF(a[4].toDouble(), a[5].toDouble())});
+        }
         r.mode = MaskRef::Mode(std::clamp(m.value("mode").toInt(), 0, 2));
         r.invert = m.value("invert").toBool();
         l.masks.push_back(r);

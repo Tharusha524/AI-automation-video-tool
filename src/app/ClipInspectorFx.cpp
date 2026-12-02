@@ -3,6 +3,8 @@
 
 #include "ClipInspector.h"
 
+#include "SpeedRamp.h"
+
 #include "Effects.h"
 #include "LayerOps.h"
 #include "Layers.h"
@@ -12,6 +14,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -78,7 +81,48 @@ void ClipInspector::buildTimeSection()
     f->addRow(tr("Speed"), speed);
     f->addRow(tr("Reverse"), reverse);
     f->addRow(note(tr("Speed keeps the same content and changes the clip length. Audio pitch follows the speed."), g));
+    // Speed ramp: smooth slow motion / speed-up inside the clip.
+    auto* ramp = new QComboBox(g);
+    for (const SpeedRampPreset& p : speedRampPresets()) {
+        ramp->addItem(p.name, p.id);
+        ramp->setItemData(ramp->count() - 1, p.description, Qt::ToolTipRole);
+    }
+    ramp->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    ramp->setMinimumContentsLength(8);
+    auto* slow = new QSpinBox(g);
+    slow->setRange(5, 100);
+    slow->setValue(30);
+    slow->setSuffix(tr(" % slowest"));
+    auto* fast = new QSpinBox(g);
+    fast->setRange(100, 1000);
+    fast->setValue(250);
+    fast->setSuffix(tr(" % fastest"));
+    auto* applyRamp = new QToolButton(g);
+    applyRamp->setText(tr("Apply"));
+    auto* rampRow = new QHBoxLayout;
+    rampRow->addWidget(ramp, 1);
+    rampRow->addWidget(applyRamp);
+    auto* rampSpeeds = new QHBoxLayout;
+    rampSpeeds->addWidget(slow);
+    rampSpeeds->addWidget(fast);
+    f->addRow(tr("Speed ramp"), rampRow);
+    f->addRow(QString(), rampSpeeds);
+    auto* rampNote = note(QString(), g);
+    f->addRow(rampNote);
     m_layout->addWidget(g);
+    connect(applyRamp, &QToolButton::clicked, this, [this, ramp, slow, fast] {
+        const Clip* c = clip();
+        if (!m_project || !c)
+            return;
+        const MediaItem* m = m_project->findMedia(c->mediaId);
+        const Flicks mediaLen = m && m->type != MediaType::Image && m->type != MediaType::Vector ? m->info.duration : 0;
+        const QString id = ramp->currentData().toString();
+        const double s = slow->value() / 100.0, fs = fast->value() / 100.0;
+        // The clip and its linked audio / video get the same ramp (stay in sync).
+        timeline_ops::updateClips(*m_project, m_project->timeline()->withLinked({m_clipId}),
+                                  [&](Clip& cl) { applySpeedRamp(cl, id, s, fs, mediaLen); },
+                                  tr("Speed Ramp \"%1\"").arg(ramp->currentText()));
+    });
     connect(speed, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         if (!m_refreshing && m_project)
             timeline_ops::setSpeed(*m_project, m_clipId, v / 100.0);
@@ -87,13 +131,19 @@ void ClipInspector::buildTimeSection()
         if (!m_refreshing && m_project)
             timeline_ops::setReversed(*m_project, m_clipId, on);
     });
-    m_refreshers.push_back([this, speed, reverse] {
+    m_refreshers.push_back([this, speed, reverse, rampNote] {
         const Clip* c = clip();
         if (!c)
             return;
         const QSignalBlocker b1(speed), b2(reverse);
         speed->setValue(c->speed * 100.0);
         reverse->setChecked(c->reversed);
+        const bool ramped = c->hasSpeedRamp();
+        speed->setEnabled(!ramped);
+        reverse->setEnabled(!ramped);
+        rampNote->setText(ramped ? tr("Speed ramp active (speed now %1 % at the playhead). Choose \"Normal speed\" to remove it.")
+                                       .arg(std::lround(c->speedAt(m_time) * 100))
+                                 : tr("Ramps keep the clip length and change the speed smoothly inside it."));
     });
 }
 
@@ -230,8 +280,13 @@ void ClipInspector::buildMasksSection()
     auto* buttons = new QHBoxLayout;
     auto* addRect = new QPushButton(tr("+ Rectangle"), g);
     auto* addEllipse = new QPushButton(tr("+ Ellipse"), g);
+    auto* addPen = new QPushButton(tr("+ Pen"), g);
+    addPen->setToolTip(tr("Draw a free shape on the monitor: click to add points, drag for curves, "
+                          "click the first point (or press Enter) to finish"));
     buttons->addWidget(addRect);
     buttons->addWidget(addEllipse);
+    buttons->addWidget(addPen);
+    connect(addPen, &QPushButton::clicked, this, [this] { emit penMaskRequested(m_clipId); });
     buttons->addStretch(1);
     outer->addLayout(buttons);
     auto add = [this](MaskRef::Shape shape) {
@@ -254,7 +309,10 @@ void ClipInspector::buildMasksSection()
     connect(addEllipse, &QPushButton::clicked, this, [add] { add(MaskRef::Shape::Ellipse); });
 
     for (const MaskRef& m : look.masks) {
-        auto* mg = section(m.shape == MaskRef::Shape::Ellipse ? tr("Ellipse mask") : tr("Rectangle mask"), g);
+        auto* mg = section(m.shape == MaskRef::Shape::Path      ? tr("Path mask (%1 points)").arg(m.points.size())
+                           : m.shape == MaskRef::Shape::Ellipse ? tr("Ellipse mask")
+                                                                : tr("Rectangle mask"),
+                           g);
         auto* f = form(mg);
         auto* top = new QHBoxLayout;
         auto* mode = new QComboBox(mg);
@@ -273,7 +331,8 @@ void ClipInspector::buildMasksSection()
             {"rotation", "Rotation", -36000, 36000, 1, "°"}, {"feather", "Feather", 0, 1000, 0.5, " px"},
             {"opacity", "Opacity", 0, 100, 1, " %"}};
         for (const auto& [key, label, mn, mx, st, suf] : rows)
-            addRow(f, maskPropertyName(m.uid, QString::fromLatin1(key)), mn, mx, st, QString::fromLatin1(suf),
+            if (m.shape != MaskRef::Shape::Path || (qstrcmp(key, "w") != 0 && qstrcmp(key, "h") != 0))
+                addRow(f, maskPropertyName(m.uid, QString::fromLatin1(key)), mn, mx, st, QString::fromLatin1(suf),
                    tr(label));
         outer->addWidget(mg);
         const QString uid = m.uid;

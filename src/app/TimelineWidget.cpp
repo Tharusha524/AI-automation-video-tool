@@ -670,7 +670,9 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                     name = QStringLiteral("✦ ") + pp.name;
         } else if (c.kind == ClipKind::Camera)
             name = tr("Camera");
-        if (c.speed != 1.0 || c.reversed)
+        if (c.hasSpeedRamp())
+            name += tr("  [ramp]");
+        else if (c.speed != 1.0 || c.reversed)
             name += QStringLiteral("  [%1%2]").arg(c.reversed ? QStringLiteral("◀ ") : QString())
                         .arg(QString::number(c.speed * 100, 'f', 0) + QLatin1Char('%'));
         else if (m && m->missing)

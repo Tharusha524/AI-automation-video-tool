@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PathEditing.h"
+
 #include "BeatDetector.h"
 #include "LayerContent.h"
 #include "Project.h"
@@ -169,6 +171,9 @@ private:
     void updateGizmo();
     void onLayerPicked(QPointF canvasPos);
     void onTransformDrag(int mode, QPointF start, QPointF current, bool finished);
+    void onHandleDragged(int id, QPointF canvasPos, bool finished, bool alt);
+    void startPenMask(const QString& clipId);
+    void finishPenMask();
     void onRemoveMedia(const QStringList& ids);
     void onRelinkMedia(const QString& id);
     void onFindMissing();
@@ -233,6 +238,9 @@ private:
         double turned = 0;      // accumulated rotation (degrees)
         bool finished = true;
     } m_gizmo;
+    path_edit::PenState m_pen;
+    int m_pathDrag = -1;      // handle being dragged
+    int m_pathDragSerial = 0; // one undo step per drag
     QDockWidget* m_libraryDock = nullptr;
     QDockWidget* m_inspectorDock = nullptr;
     QByteArray m_workspaceLayout; // remembered while the home page is shown

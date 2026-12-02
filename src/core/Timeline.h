@@ -41,21 +41,42 @@ struct Clip {
     // the content when the clip is moved, trimmed or split.
     Flicks sourceTime(Flicks t) const
     {
+        if (hasSpeedRamp())
+            return rampSourceTime(t);
         const Flicks d = Flicks(double(t - start) * speed);
         return reversed ? sourceIn - d : sourceIn + d;
     }
+    // Speed ramp (time remap curve) instead of a constant speed.
+    bool hasSpeedRamp() const
+    {
+        const auto it = props.constFind(prop::TimeRemap);
+        return it != props.constEnd() && it->keys.size() >= 2;
+    }
+    Flicks rampSourceTime(Flicks t) const;
+    // Speed (source seconds per timeline second) at timeline time t.
+    double speedAt(Flicks t) const;
     // Source time of the media frame to show at t. A reversed clip covers
     // the source range that *ends* at sourceIn, so it shows the frame just
     // before the mapped time (otherwise it would be one frame late).
-    Flicks mediaTime(Flicks t) const { return reversed ? sourceTime(t) - 1 : sourceTime(t); }
+    Flicks mediaTime(Flicks t) const
+    {
+        return reversed && !hasSpeedRamp() ? sourceTime(t) - 1 : sourceTime(t);
+    }
     // Amount of source material covered by the clip.
-    Flicks sourceSpan() const { return Flicks(double(duration) * speed); }
+    Flicks sourceSpan() const { return hasSpeedRamp() ? rampSourceSpan() : Flicks(double(duration) * speed); }
+    Flicks rampSourceSpan() const;
     // Inverse of sourceTime(): timeline time at which source time st is shown.
     Flicks timelineTime(Flicks st) const
     {
+        if (hasSpeedRamp())
+            return rampTimelineTime(st);
         const double d = double(reversed ? sourceIn - st : st - sourceIn) / (speed > 0 ? speed : 1.0);
         return start + Flicks(d);
     }
+    Flicks rampTimelineTime(Flicks st) const;
+    // Keeps a speed ramp attached to the content when the clip's start moves
+    // by `delta` (splits, trims): its keys are relative to the clip start.
+    void shiftRampKeys(Flicks delta);
     double value(const QString& name, Flicks t) const { return propertyValue(props, name, sourceTime(t)); }
     friend bool operator==(const Clip&, const Clip&) = default;
 };

@@ -33,6 +33,8 @@ add_executable(mf_tests
     test_soak.cpp
     test_crash.cpp
     test_perf.cpp
+    test_ramp_fx.cpp
+    test_paths.cpp
 )
 target_include_directories(mf_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/ai)
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)

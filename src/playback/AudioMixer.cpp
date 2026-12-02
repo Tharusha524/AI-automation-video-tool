@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace mf {
 
@@ -72,29 +73,54 @@ void AudioMixer::mix(const RenderContext& ctx, std::int64_t start, int frames, f
                         m_gain[size_t(i)] = g0 + (g1 - g0) * float(i - b0) / float(b1 - b0);
                 }
             }
+            if (m_clip.size() < size_t(n) * kAudioChannels)
+                m_clip.resize(size_t(n) * kAudioChannels);
             auto add = [&](int i, float l, float r) {
-                const float g = unity ? 1.0f : m_gain[size_t(i)];
-                dst[size_t(i) * kAudioChannels] += l * g * panL;
-                dst[size_t(i) * kAudioChannels + 1] += r * g * panR;
+                m_clip[size_t(i) * kAudioChannels] = l;
+                m_clip[size_t(i) * kAudioChannels + 1] = r;
             };
-            if (!c.reversed && std::abs(c.speed - 1.0) < 1e-9) {
+            // Effects, then volume / fades / pan into the mix.
+            auto finishClip = [&] {
+                applyEffects(c, from, n);
+                for (int i = 0; i < n; ++i) {
+                    const float g = unity ? 1.0f : m_gain[size_t(i)];
+                    dst[size_t(i) * kAudioChannels] += m_clip[size_t(i) * kAudioChannels] * g * panL;
+                    dst[size_t(i) * kAudioChannels + 1] += m_clip[size_t(i) * kAudioChannels + 1] * g * panR;
+                }
+            };
+            if (!c.reversed && std::abs(c.speed - 1.0) < 1e-9 && !c.hasSpeedRamp()) {
                 d->read(flicksToSamples(c.sourceIn) + (from - cs), n, m_tmp.data());
                 for (int i = 0; i < n; ++i)
                     add(i, m_tmp[size_t(i) * kAudioChannels], m_tmp[size_t(i) * kAudioChannels + 1]);
+                finishClip();
                 continue;
             }
             // Speed change / reverse: read the source span and resample it
             // with linear interpolation (pitch follows speed, like tape).
-            const double rate = c.reversed ? -c.speed : c.speed;
-            const double s0 = double(flicksToSamples(c.sourceTime(samplesToFlicks(from))));
-            const double s1 = s0 + rate * (n - 1);
-            const std::int64_t lo = std::int64_t(std::floor(std::min(s0, s1)));
-            const int span = int(std::ceil(std::abs(s1 - s0))) + 3;
+            // The source position is evaluated every 64 samples (exact for
+            // constant speed, smooth for speed ramps) and interpolated.
+            if (m_pos.size() < size_t(n))
+                m_pos.resize(size_t(n));
+            auto srcPos = [&](std::int64_t sample) {
+                return double(c.sourceTime(samplesToFlicks(sample))) / 14700.0; // flicks -> 48 kHz samples
+            };
+            double lo0 = 1e300, hi0 = -1e300;
+            constexpr int kBlock = 64;
+            for (int b0 = 0; b0 < n; b0 += kBlock) {
+                const int b1 = std::min(n, b0 + kBlock);
+                const double p0 = srcPos(from + b0), p1 = srcPos(from + b1);
+                for (int i = b0; i < b1; ++i)
+                    m_pos[size_t(i)] = p0 + (p1 - p0) * double(i - b0) / double(b1 - b0);
+                lo0 = std::min({lo0, p0, p1});
+                hi0 = std::max({hi0, p0, p1});
+            }
+            const std::int64_t lo = std::int64_t(std::floor(lo0));
+            const int span = int(std::ceil(hi0 - double(lo))) + 3;
             if (m_src.size() < size_t(span) * kAudioChannels)
                 m_src.resize(size_t(span) * kAudioChannels);
             d->read(lo, span, m_src.data());
             for (int i = 0; i < n; ++i) {
-                const double pos = s0 + rate * i - double(lo);
+                const double pos = m_pos[size_t(i)] - double(lo);
                 const int k = std::clamp(int(pos), 0, span - 2);
                 const float f = float(pos - k);
                 float v[2];
@@ -105,10 +131,99 @@ void AudioMixer::mix(const RenderContext& ctx, std::int64_t start, int frames, f
                 }
                 add(i, v[0], v[1]);
             }
+            finishClip();
         }
     }
     for (int i = 0; i < frames * kAudioChannels; ++i)
         out[i] = audio::softLimit(out[i]);
+}
+
+namespace {
+// RBJ audio-EQ-cookbook biquads at 48 kHz (double precision).
+struct Coef {
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+};
+constexpr double kFs = 48000.0;
+
+Coef highpass(double f, double q = 0.7071)
+{
+    const double w = 2 * std::numbers::pi * f / kFs, c = std::cos(w), al = std::sin(w) / (2 * q), a0 = 1 + al;
+    return {(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0};
+}
+Coef peaking(double f, double q, double db)
+{
+    const double A = std::pow(10.0, db / 40), w = 2 * std::numbers::pi * f / kFs, c = std::cos(w), al = std::sin(w) / (2 * q);
+    const double a0 = 1 + al / A;
+    return {(1 + al * A) / a0, -2 * c / a0, (1 - al * A) / a0, -2 * c / a0, (1 - al / A) / a0};
+}
+Coef shelf(double f, double db, bool high)
+{
+    const double A = std::pow(10.0, db / 40), w = 2 * std::numbers::pi * f / kFs, c = std::cos(w), s = std::sin(w);
+    const double al = s / 2 * std::sqrt(2.0); // shelf slope S = 1
+    const double sq = 2 * std::sqrt(A) * al;
+    if (!high) {
+        const double a0 = (A + 1) + (A - 1) * c + sq;
+        return {A * ((A + 1) - (A - 1) * c + sq) / a0, 2 * A * ((A - 1) - (A + 1) * c) / a0,
+                A * ((A + 1) - (A - 1) * c - sq) / a0, -2 * ((A - 1) + (A + 1) * c) / a0,
+                ((A + 1) + (A - 1) * c - sq) / a0};
+    }
+    const double a0 = (A + 1) - (A - 1) * c + sq;
+    return {A * ((A + 1) + (A - 1) * c + sq) / a0, -2 * A * ((A - 1) + (A + 1) * c) / a0,
+            A * ((A + 1) + (A - 1) * c - sq) / a0, 2 * ((A - 1) - (A + 1) * c) / a0,
+            ((A + 1) - (A - 1) * c - sq) / a0};
+}
+inline double run(const Coef& k, double* z, double x) // transposed direct form II
+{
+    const double y = k.b0 * x + z[0];
+    z[0] = k.b1 * x - k.a1 * y + z[1];
+    z[1] = k.b2 * x - k.a2 * y;
+    return y;
+}
+} // namespace
+
+void AudioMixer::applyEffects(const Clip& c, std::int64_t from, int n)
+{
+    const double lowCut = c.props.value(prop::LowCut).value;
+    const double eq[3] = {c.props.value(prop::EqLow).value, c.props.value(prop::EqMid).value,
+                          c.props.value(prop::EqHigh).value};
+    const double comp = std::clamp(c.props.value(prop::Compressor).value, 0.0, 100.0);
+    if (lowCut <= 0 && eq[0] == 0 && eq[1] == 0 && eq[2] == 0 && comp <= 0)
+        return; // nothing to do (most clips)
+    if (m_dsp.size() > 64)
+        m_dsp.clear();
+    ClipDsp& st = m_dsp[c.id];
+    if (st.next != from)
+        st = ClipDsp{}; // seek / first block: start fresh
+    st.next = from + n;
+    Coef k[4];
+    bool on[4] = {lowCut > 0, eq[0] != 0, eq[1] != 0, eq[2] != 0};
+    if (on[0]) k[0] = highpass(std::clamp(lowCut, 20.0, 2000.0));
+    if (on[1]) k[1] = shelf(120.0, std::clamp(eq[0], -24.0, 24.0), false);
+    if (on[2]) k[2] = peaking(1500.0, 0.8, std::clamp(eq[1], -24.0, 24.0));
+    if (on[3]) k[3] = shelf(6000.0, std::clamp(eq[2], -24.0, 24.0), true);
+    // One-knob compressor: threshold -10..-35 dB, ratio 1..6:1, fast attack,
+    // gentle release, automatic make-up gain.
+    const double thr = -10.0 - 0.25 * comp, ratio = 1.0 + comp * 0.05;
+    const double makeup = -thr * (1.0 - 1.0 / ratio) * 0.35;
+    const double att = std::exp(-1.0 / (0.005 * kFs)), rel = std::exp(-1.0 / (0.15 * kFs));
+    for (int i = 0; i < n; ++i) {
+        double s[2] = {m_clip[size_t(i) * 2], m_clip[size_t(i) * 2 + 1]};
+        for (int f = 0; f < 4; ++f)
+            if (on[f])
+                for (int ch = 0; ch < 2; ++ch)
+                    s[ch] = run(k[f], st.z[f][ch], s[ch]);
+        if (comp > 0) {
+            const double x = std::max(std::abs(s[0]), std::abs(s[1]));
+            st.env = x > st.env ? att * st.env + (1 - att) * x : rel * st.env + (1 - rel) * x;
+            const double level = st.env > 1e-6 ? 20.0 * std::log10(st.env) : -120.0;
+            const double reduce = level > thr ? (level - thr) * (1.0 - 1.0 / ratio) : 0.0;
+            const double g = std::pow(10.0, (makeup - reduce) / 20.0);
+            s[0] *= g;
+            s[1] *= g;
+        }
+        m_clip[size_t(i) * 2] = float(s[0]);
+        m_clip[size_t(i) * 2 + 1] = float(s[1]);
+    }
 }
 
 } // namespace mf

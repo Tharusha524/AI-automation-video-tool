@@ -1,5 +1,6 @@
 #include "Layers.h"
 
+#include "MotionPath.h"
 #include "Particles.h"
 
 #include <QFontMetricsF>
@@ -21,11 +22,34 @@ namespace mf {
 QTransform localTransform(const Clip& c, Flicks t)
 {
     QTransform m;
-    m.translate(c.value(prop::PosX, t), c.value(prop::PosY, t));
-    m.rotate(c.value(prop::Rotation, t));
+    const QPointF pos = layerPosition(c, t); // follows the motion path when there is one
+    m.translate(pos.x(), pos.y());
+    double rot = c.value(prop::Rotation, t);
+    if (c.value(prop::AutoOrient, t) >= 0.5)
+        rot += pathAngle(c, t);
+    m.rotate(rot);
     m.scale(c.value(prop::ScaleX, t) / 100.0, c.value(prop::ScaleY, t) / 100.0);
     m.translate(-c.value(prop::AnchorX, t), -c.value(prop::AnchorY, t));
     return m;
+}
+
+QPainterPath maskPointsPath(const QVector<MaskPoint>& pts)
+{
+    QPainterPath path;
+    if (pts.size() < 2)
+        return path;
+    path.moveTo(pts.first().p);
+    const int n = int(pts.size());
+    for (int i = 1; i <= n; ++i) {
+        const MaskPoint& a = pts[i - 1];
+        const MaskPoint& b = pts[i % n];
+        if (a.out.isNull() && b.in.isNull())
+            path.lineTo(b.p);
+        else
+            path.cubicTo(a.p + a.out, b.p + b.in, b.p);
+    }
+    path.closeSubpath();
+    return path;
 }
 
 QRectF contentRect(const RenderContext& ctx, const Clip& c, Flicks t)

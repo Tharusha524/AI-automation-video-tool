@@ -64,6 +64,8 @@ public:
 signals:
     // Audio clips: "Normalize Loudness" pressed (MainWindow measures it).
     void normalizeRequested(const QString& clipId);
+    // "Draw with Pen" pressed: MainWindow starts the pen tool on the monitor.
+    void penMaskRequested(const QString& clipId);
 
 protected:
     bool eventFilter(QObject* obj, QEvent* e) override;
