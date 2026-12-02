@@ -70,7 +70,7 @@ Missing required inputs are listed in the wizard ("Still needed: …"), and the 
 
 | Key | Meaning |
 |---|---|
-| `kind` | `text`, `shape`, `solid`, `media`, `adjustment`, `camera` |
+| `kind` | `text`, `shape`, `solid`, `media`, `adjustment`, `camera`, `particles` |
 | `layer` | Track order: higher numbers are drawn on top. One video track is made per distinct value. |
 | `start` / `end` / `duration` | Seconds from the section start. A negative `end` counts from the section end. `"beat:N"` / `"downbeat:N"` = the N-th beat or bar after the section start (with no music, 120 BPM is assumed). Default: the whole section. Times snap to frames. |
 | `if` | Slot id. The layer is skipped when that input is empty (e.g. an optional logo or caption). |
@@ -83,10 +83,13 @@ Missing required inputs are listed in the wizard ("Still needed: …"), and the 
 Kind-specific keys:
 - **text:** `text` and `style`.
   - `style`: `family` (font name), `size`, `weight`, `italic`, `fill`, `stroke`, `strokeWidth`, `align`, `lineSpacing`.
-  - `in` / `out` animators: `{type: Fade|SlideUp|SlideDown|Pop|Typewriter|Tracking, unit: Character|Word|Line, order: Forward|Backward|FromCentre|Random, duration, stagger, easing}`.
+  - `in` / `out` animators: `{type: Fade|SlideUp|SlideDown|Pop|Typewriter|Tracking|Scramble|Glitch, unit: Character|Word|Line, order: Forward|Backward|FromCentre|Random, duration, stagger, easing}`.
+  - Gradient fill: `fill2` (second colour, may be a slot like `"{{accent}}"`) and `gradientAngle` (degrees, 90 = top to bottom).
+  - Text on a path: `pathType` 1 = arc (`pathRadius`, + arches up, − smiles), 2 = wave (`waveAmplitude`, `waveLength`); animate `text.pathOffset` to move text along it.
   - `maxWidth` is a fraction of the canvas width (default 0.9). Long text is first **wrapped onto 2–4 balanced lines** and then shrunk only if it still doesn't fit (also at most 60 % of the canvas height).
 - **shape:** `shape` = `{type: rectangle|ellipse|polygon|star, width, height, corner, points, innerRatio, fill, stroke, strokeWidth}`.
 - **solid:** `color`.
+- **particles:** `preset` (`confetti`, `snow`, `sparks`, `embers`, `dust`, `burst`, `rain`, `bubbles`, `stars`) and optional `particles` overrides, e.g. `{"rate": 20, "size": 40, "colors": ["{{accent}}", "#ffffffff"], "prewarm": false}`. Pixel values (origin, emitter size, speed, gravity, size, sway) are scaled to the canvas.
 - **media:** `media` and `fit`.
   - `fit`: `contain` (default), `cover` (fills the canvas, for photos) or `box` with `"box": [w, h]` (logos).
   - Template `scale.x` / `scale.y` values and motion presets are **relative to the fitted size**.
@@ -95,6 +98,7 @@ Kind-specific keys:
 **Easing names:** `linear`, `hold`, `easeIn`, `easeOut`, `easeInOut` (default), `backOut`, `expoOut`.
 
 **Property names:**
+- Audio clips: `audio.volume` (dB), `audio.pan`, `audio.fadeIn`, `audio.fadeOut` (seconds).
 - Transform: `position.x`, `position.y`, `position.z`, `scale.x`, `scale.y`, `rotation`, `opacity`, `anchor.x`, `anchor.y`.
 - Crop: `crop.left`, `crop.right`, `crop.top`, `crop.bottom`.
 - Text and shapes: `text.tracking`, `shape.trimStart`, `shape.trimEnd`.
@@ -123,7 +127,9 @@ Kind-specific keys:
 
 **Transition types:** `dissolve`, `dipblack`, `flash`, `zoom`, `slide`, `push`, `wipe`, `blur`, `spin`, `glitch`, `lightleak`, `iris`.
 
-**Motion presets:** `none`, `kenburns-in`, `kenburns-out`, `pan-right`, `pan-left`, `pop-in`, `slide-left`, `slide-right`, `slide-up`, `fade`, `spin-in`, `float`, `zoom-punch`.
+**Motion presets:** `none`, `kenburns-in`, `kenburns-out`, `pan-right`, `pan-left`, `pop-in`, `slide-left`, `slide-right`, `slide-up`, `fade`, `spin-in`, `float`, `zoom-punch`, `shake`. Camera layers: `cam-dolly-in`, `cam-dolly-out`, `cam-truck-left`, `cam-truck-right`, `cam-crane-up`, `cam-orbit`, `cam-rack-focus`, `cam-handheld`.
+
+**Logo reveal styles** are ordinary templates with `"category": "Logo Reveal"` and the inputs `logo` (image), `tagline`, `accent`, `background` (colours) and `music`. Any template following this shape appears in the Logo Reveal Studio.
 
 ## Text substitution
 `{{slotId}}` is replaced in `text`, `media`, colours and `if`. Inside repeat sections there are also:

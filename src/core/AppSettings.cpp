@@ -137,6 +137,19 @@ void AppSettings::setLastExportPreset(const QString& id) { m_s->setValue(QString
 int AppSettings::exportQuality() const { return std::clamp(m_s->value(QStringLiteral("export/quality"), 2).toInt(), 0, 2); }
 void AppSettings::setExportQuality(int q) { m_s->setValue(QStringLiteral("export/quality"), q); }
 
+QString AppSettings::aiModelPath(const QString& id) const
+{
+    return m_s->value(QStringLiteral("ai/models/") + id).toString();
+}
+
+void AppSettings::setAiModelPath(const QString& id, const QString& path)
+{
+    if (path.isEmpty())
+        m_s->remove(QStringLiteral("ai/models/") + id);
+    else
+        m_s->setValue(QStringLiteral("ai/models/") + id, path);
+}
+
 QStringList AppSettings::recentProjects() const
 {
     return m_s->value(QStringLiteral("recent/projects")).toStringList();

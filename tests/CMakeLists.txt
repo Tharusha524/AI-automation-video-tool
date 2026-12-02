@@ -29,7 +29,9 @@ add_executable(mf_tests
     test_export.cpp
     test_audio.cpp
     test_graphics.cpp
+    test_ai.cpp
 )
+target_include_directories(mf_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/ai)
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE
     MF_TEST_FFMPEG_EXE="${MF_FFMPEG_EXE}"
@@ -49,3 +51,6 @@ add_custom_command(TARGET mf_tests POST_BUILD
 
 add_test(NAME mf_tests COMMAND mf_tests WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set_tests_properties(mf_tests PROPERTIES TIMEOUT 600)
+if(TARGET MotionForgeAI)
+    add_dependencies(mf_tests MotionForgeAI)
+endif()

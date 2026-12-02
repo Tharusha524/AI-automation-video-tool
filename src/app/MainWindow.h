@@ -42,6 +42,7 @@ class ThumbnailCache;
 class ViewerPanel;
 struct ImportBatchResult;
 struct TemplateRequest;
+class AiService;
 struct ExportSettings;
 class RenderQueue;
 class RenderQueuePanel;
@@ -112,6 +113,20 @@ public:
     // contain speech (volume keyframes, one undo step). Returns the number of
     // speech passages found.
     int duckMusicUnderVoice(const QStringList& musicClipIds, double duckDb = 12.0);
+
+    // --- tools & optional AI (Phase 8) ---------------------------------------
+    AiService& ai();
+    // Cuts the selected video clips where the shot changes (classic analysis,
+    // no AI). Returns the number of cuts.
+    int splitAtSceneChanges(const QStringList& clipIds);
+    // Speech to text with a Whisper model: one text layer per line on a new
+    // "Subtitles" track (one undo step). clipIds empty = the whole timeline
+    // mix. Returns the number of lines, or -1 on error (message shown/logged).
+    int generateSubtitles(const QString& modelPath, const QString& language, const QStringList& clipIds);
+    bool exportSubtitles(const QString& srtPath);
+    int importSubtitles(const QString& srtPath);
+    // Cut-outs (transparent PNG) of library images, imported as new media.
+    int removeBackgrounds(const QStringList& mediaIds, const QString& modelPath);
 
     // --- export (Phase 7) ----------------------------------------------------
     RenderQueue* renderQueue() const { return m_renderQueue; }
@@ -261,6 +276,8 @@ private:
     QAction* m_actLogoStudio = nullptr;
     QAction* m_actExport = nullptr;
     QAction* m_actNormalize = nullptr;
+    QMenu* m_toolsMenu = nullptr;
+    std::unique_ptr<AiService> m_ai;
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_particleMenu = nullptr;

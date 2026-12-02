@@ -105,6 +105,11 @@ QStringList addMedia(Project& project, const QString& mediaId, const QString& vi
 
 bool deleteClips(Project& project, const QStringList& clipIds, bool ripple);
 bool splitAt(Project& project, const QStringList& clipIds, Flicks at);
+// Splits the clips at every time in `times` (one undo step). Returns the
+// number of cuts made.
+int splitAtTimes(Project& project, const QStringList& clipIds, const QVector<Flicks>& times);
+// Adds a video track on top holding these text clips (one undo step).
+QString addTrackWithClips(Project& project, const QString& name, const QVector<Clip>& clips);
 bool moveClips(Project& project, const QStringList& clipIds, Flicks delta, const QHash<QString, QString>& trackMap);
 bool trimClip(Project& project, const QString& clipId, edit::Edge edge, Flicks newEdgeTime, bool ripple);
 

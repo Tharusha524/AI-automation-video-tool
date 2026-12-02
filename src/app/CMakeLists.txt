@@ -17,11 +17,13 @@ add_library(mf_ui STATIC
     ExportDialog.h ExportDialog.cpp
     RenderQueuePanel.h RenderQueuePanel.cpp
     LogoRevealStudio.h LogoRevealStudio.cpp
+    AiService.h AiService.cpp
+    AiDialogs.h AiDialogs.cpp
     LayerOps.h LayerOps.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
 )
-target_include_directories(mf_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(mf_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/src/ai)
 target_link_libraries(mf_ui PUBLIC mf_core mf_project mf_media mf_playback mf_effects mf_automation mf_export Qt6::Widgets Qt6::Gui Qt6::Concurrent)
 if(WIN32)
     target_link_libraries(mf_ui PUBLIC psapi dwmapi)
@@ -40,3 +42,6 @@ add_custom_command(TARGET MotionForge POST_BUILD
             --no-quick-import --release --verbose 0 "$<TARGET_FILE:MotionForge>"
     COMMENT "Deploying Qt runtime next to MotionForge.exe"
     VERBATIM)
+if(TARGET MotionForgeAI)
+    add_dependencies(MotionForge MotionForgeAI) # optional plugin, loaded at run time
+endif()

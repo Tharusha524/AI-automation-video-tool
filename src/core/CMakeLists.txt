@@ -11,6 +11,7 @@ add_library(mf_core STATIC
     MotionPresets.h MotionPresets.cpp
     AudioGain.h AudioGain.cpp
     Particles.h Particles.cpp
+    Subtitles.h Subtitles.cpp
     AppPaths.h AppPaths.cpp
     AppSettings.h AppSettings.cpp
     Logger.h Logger.cpp

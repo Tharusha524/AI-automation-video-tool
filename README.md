@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 7 of 10 complete: export to MP4 / WebM / MOV (H.264, HEVC, AV1, VP9, ProRes, transparent), with a background render queue. See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 8 of 10 complete: audio studio, particles, advanced text, camera moves, Logo Reveal Studio, and optional offline AI (subtitles, background removal) in a separate plugin. See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 
@@ -31,6 +31,7 @@ The app is `build\bin\MotionForge.exe`. It stores everything in `D:\MotionForge`
 | `src/media` | FFmpeg probing, thumbnails, importer, frame-accurate video/audio decoders, waveforms, proxies |
 | `src/effects` | Effects and transitions (CPU, multi-threaded), LUT loader |
 | `src/playback` | Compositor (layers, masks, mattes, blend modes, transitions, camera), audio mixer, audio output, playback engine |
+| `src/ai` | Optional AI plugin (`MotionForgeAI.dll`: Whisper subtitles, background removal); the app runs without it |
 | `src/export` | Exporter (same compositor as the preview), encoders and speed test, render queue |
 | `src/automation` | Template engine: turns a template + your media into an editable timeline (beat sync, text fitting, colour looks) |
 | `resources/templates` | Built-in templates (JSON). Format: [docs/templates.md](docs/templates.md) |

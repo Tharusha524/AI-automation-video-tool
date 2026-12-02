@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (end of Phase 7)_
+_Last updated: 2026-12-02 (end of Phase 8)_
 
 ## Completed
 
@@ -115,27 +115,48 @@ _Last updated: 2026-12-02 (end of Phase 7)_
 | Export dialog (File → Export Video, **Ctrl+M**): presets (YouTube MP4, 720p for sharing, 4K, HEVC, AV1, WebM, ProRes master, transparent overlays), resolution, quality, encoder with measured speeds, sound, file name; length, frames, estimated size and free space | `src/app/ExportDialog.*` | tests + screenshots + real app |
 | Render Queue panel (progress, fps, time left, result, Cancel / Remove / Clear / Open Folder / Play in the default player) and status-bar progress; quitting asks before stopping running exports | `RenderQueuePanel.*`, `MainWindow` | integration test + screenshots |
 
+### Phase 8: Advanced features (v0.8.0)
+| Feature | Where | Verified by |
+|---|---|---|
+| **Audio studio:** clip volume in dB (keyframeable), pan, fade in/out (S-curve) applied in playback and export; gain interpolated every 64 samples (no clicks) | `AudioGain.*`, `AudioMixer.cpp` | mixer tests (−6 dB halves the level, fades, pan, keyframed ramp) |
+| Soft-knee safety limiter on the master (transparent below −1 dBFS, never above full scale) | `audio::softLimit` | test |
+| Loudness meter (ITU-R BS.1770-4, gated) and **Normalize Loudness (−14 LUFS)**, peak kept ≤ −1 dBFS | `AudioAnalysis.*`, `MainWindow::normalizeLoudness` | reference test (−20 dBFS sine = −20.0 LUFS), app test (result −14 ± 0.5 LUFS) |
+| Speech detection and **Duck Music Under Voice** (writes ordinary volume keyframes, one undo step) | `detectSpeech`, `audio::duckClip` | tests (passages found within 0.1 s, −12 dB while speaking, no pumping in short gaps) |
+| Inspector Audio section; timeline waveforms drawn at their real volume; fade curves with draggable handles; generated videos fade the music out | `ClipInspector.cpp`, `TimelineWidget.cpp`, `TemplateEngine.cpp` | screenshot + tests |
+| **Particles:** stateless, deterministic simulation (gravity, drag, sway, spin); point / line / area / circle emitters; 7 particle shapes; glow (additive); 9 presets (confetti, snow, sparks, embers, bokeh dust, burst, rain, bubbles, twinkling stars) scaled to the canvas; Layer → Add Particles; templates `"kind": "particles"` | `Particles.*`, `Layers.cpp` | physics tests (exact closed-form positions), counts, determinism, save/load, every preset renders; contact sheet reviewed |
+| **Advanced text:** gradient fill, text on an arc or wave (keyframeable Path Offset), Scramble (decode) and Glitch (RGB split) animations | `LayerContent.*`, `Layers.cpp` | pixel tests (gradient direction, arc geometry, scramble resolves to the real text, glitch fringes) |
+| **Camera moves** for Camera layers (dolly in/out, truck, crane, parallax sweep, rack focus, handheld) and Impact Shake for any layer | `MotionPresets.cpp`, Inspector | tests |
+| **Logo Reveal Studio** (Home, File, Ctrl+Shift+L): 8 styles (Light Sweep, Particle Burst, Glitch, Cinematic Depth, Clean & Minimal, Neon Glow, Celebration, Iris Spotlight) with **live animated previews using your own logo**, then an ordinary editable timeline | `LogoRevealStudio.*`, `resources/templates/1x-logo-*.json`, `renderTemplatePreview` | every style shows the logo and animates (16:9 and 9:16); studio → app flow test; style sheet reviewed |
+| **Split at Scene Changes** (classic analysis, no AI): cuts a clip into its shots in one undo step | `SceneDetect.*`, `timeline_ops::splitAtTimes` | test (cuts within one frame, motion inside a shot ignored) |
+| **Optional AI plugin** `MotionForgeAI.dll` (C interface, loaded at run time; the app never links whisper.cpp / ONNX Runtime) | `src/ai/` | test with the DLL missing; **real app started with the DLL removed** |
+| **Subtitles (Whisper, offline):** one text layer per line on a new "Subtitles" track; language auto/chosen; selected clips or the whole mix; Import / Export **.srt** | `AiService`, `generateSubtitles`, `Subtitles.*` | real speech (Windows speech synthesis) transcribed word-perfect; .srt round trip |
+| **Remove Background (AI)** for photos (U²-Net): transparent PNG cut-out added to the library | `AiPlugin.cpp` (matte), `removeBackgrounds` | test (subject kept, background removed) |
+| **AI Model Manager:** plugin status, supported models with task, size and license; find models in a folder or locate a file; license shown and confirmed before a model is enabled; non-commercial models flagged | `AiDialogs.*` | manual + settings test |
+
 ## In progress
-- None. Phase 7 is complete; waiting for approval to start Phase 8 (advanced features, audio studio, optional AI).
+- None. Phase 8 is complete; waiting for approval to start Phase 9 (testing & optimization).
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
 |---|---|
 | Clip grouping beyond video+audio links, rubber-band multi-selection | Phase 9 (polish) |
-| Free-form (Bezier) masks; masks drawn directly in the monitor | Phase 8 |
-| Motion paths, particles | Phase 8, as planned |
+| Free-form (Bezier) masks; masks drawn directly in the monitor | Phase 9 (polish) |
+| Motion paths (drawing a curved path in the monitor); particles ✅ done | Motion paths: Phase 9 |
 | Speed ramps (animated speed); audio time-stretch without pitch change | Later (speed is constant per clip; audio pitch follows speed) |
 | 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
 | GPU-accelerated effects | Phase 9, only if exports with many heavy effects prove too slow |
-| Advanced typography: gradient fill, shadow, glow, 3D look, glitch, text on a path, animatable line spacing | Phase 8, as planned |
+| Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
 | Export of a part of the timeline (in/out range): supported by the exporter, no UI yet | Phase 9 (polish) |
 | Faster export with heavy effects (GPU compositing) | Phase 9, only if needed: typical 1080p motion graphics already export faster than real time |
-| Music fade-out at the end of generated videos (no audio volume keyframes yet) | Audio studio (Phase 8) |
 | Template gallery previews (thumbnails / animated previews of each template) | Phase 9 (polish) |
 | Visual template editor (templates are JSON files for now; format documented in [templates.md](templates.md)) | Later, if needed |
 | Beat detection for music with tempo changes (one steady tempo is assumed; downbeats assume 4/4) | Later |
 | Hardware decoding | Only if a driver update makes it faster than software |
+| Background removal for **video** (per frame) | Not built: U²-Net takes ~1 s per frame on this PC; would need a faster model |
+| MODNet portrait matting | Not used: its original license is non-commercial |
+| Subtitle translation (m2m100), Sinhala text-to-speech, depth from photos, smart clip selection (CLIP) | Possible later with the same plugin; models are on the PC |
+| Audio EQ / compressor effects, track (bus) volume | Later (clip volume, fades, pan, ducking, loudness and limiter are done) |
 
 ## Known issues / limitations
 | Issue | Impact | Plan |
@@ -170,6 +191,11 @@ _Last updated: 2026-12-02 (end of Phase 7)_
 5. **Starting playback froze the UI for ~0.3 s** while audio files opened (seen in a real-app test). The audio clock now waits for real audio instead of blocking.
 6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
 7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
+
+### Bugs found and fixed during Phase 8
+1. Three particle presets (Twinkling Stars, Embers, Sparks) were almost invisible. Found in the contact-sheet review; sizes, density and a 1 px minimum line width fixed.
+2. Logo Reveal "Neon Glow" blurred the logo itself (glow too strong) and "Iris Spotlight" rings were invisible, with an orange gradient background. Found in the style-sheet review; tuned.
+3. A filled shape with trim does not draw a growing line (only an outline would). Templates use a growing scale for lines instead; trim is used for rings (stroke).
 
 ### Bugs found and fixed during Phase 7
 1. **Colours of HD video were slightly wrong since Phase 3:** the decoder always converted YUV to RGB with the SD (BT.601) formula, but HD video uses BT.709. Found because exported frames didn't match the preview closely enough. The decoder now uses each file's own colour tags (BT.709 for untagged HD, as players do), and proxies keep the source's colour formula.
@@ -222,13 +248,22 @@ _Last updated: 2026-12-02 (end of Phase 7)_
 | Encoders (available, speed test, order, clean failure) | 1 | ✅ |
 | Export (H.264 vs preview + audio + tags, every codec, Quick Sync, fallback, cancel/replace, problems, transparency) | 7 | ✅ |
 | Render queue, Export dialog, export through the main window, Ctrl+M, old layouts | 5 | ✅ |
-| Screenshots (opt-in: `MF_SCREENSHOTS=<folder>`) | 1 | skipped by default |
 | 1080p export speed (opt-in: `MF_PERF=1`) | 1 | skipped by default |
-| **Total** | **148 + 2 opt-in** | **✅ all pass** (≈80 s) |
+| Audio studio (mixer, limiter, loudness, speech, ducking, app actions, template fade) | 7 | ✅ |
+| Particles, typography, camera moves, particle templates | 9 | ✅ |
+| Logo Reveal (every style animates the logo; studio → app) | 2 | ✅ |
+| Scene detection, subtitles, AI plugin (missing DLL, real speech, background removal), app flow | 6 | ✅ |
+| Screenshots (opt-in: `MF_SCREENSHOTS=<folder>`) | 4 | skipped by default |
+| **Total** | **172 + 5 opt-in** | **✅ all pass** (≈2.5 min, mostly Whisper) |
 
 Golden images live in `tests/golden/` (26 files). They were reviewed visually as a contact sheet before being committed. To re-create them after an intended change: run the tests with `MF_UPDATE_GOLDEN=1`, review, commit.
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Verification on the real app (Phase 8)
+- `MotionForge.exe` depends only on Qt, FFmpeg and Windows DLLs (checked with `dumpbin /dependents`: no whisper / ONNX Runtime).
+- Moved `MotionForgeAI.dll` away → the app started, ran and closed normally ("exited normally" in the log); plugin restored ✅
+- Screenshots (real Windows platform, dark theme): Audio Studio (fade curves, ducked waveform, volume keyframes in the curve editor, Inspector Audio section); particle and typography contact sheet; Logo Reveal Studio with live previews; all 8 logo styles at three moments ✅
 
 ### Verification on the real app (Phase 7)
 - Opened the existing "Phase 2 Demo" project in `MotionForge.exe` → Render Queue placed as a tab (after the layout fix) → Ctrl+M opened the Export dialog with `D:\MotionForge\Renders\Phase 2 Demo.mp4`, 2.6 s, about 2 MB, free space shown → cancelled, app closed normally ✅
@@ -284,6 +319,11 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | **1080p30 export of a generated Product Ad** (16.9 s: photos, Ken Burns, transitions, glow, animated text, colour look, music) | OpenH264: **15.3 s = 33 fps (faster than real time)**, 19 MB · Quick Sync: 19.1 s = 26 fps, 12 MB |
 | Compositor alone at 1080p for that video | 45 fps (so rendering, not encoding, sets the export speed) |
 | Estimated export time for a 1-minute 1080p video like this | **about 1 minute** |
+| Loudness / speech analysis | a few ms per second of audio |
+| Particles at 1080p (typical presets, 100–500 particles) | a few ms per frame (preview at ¼: 0.6–17 ms for the logo styles) |
+| Whisper Small, 8.6 s of speech | **10.8 s** with the model loaded and the language chosen (~1.25× real time); first run 18–30 s (loading 190 MB from the D: hard disk + language detection). Whisper processes 30 s windows, so short clips cost relatively more |
+| U²-Net background removal, 640×480 photo | 1.8 s including model load |
+| Logo Reveal Studio previews (8 styles × 18 frames) | a few seconds in the background; the window stays responsive |
 
 ## License verification status
 See [02-licensing.md](02-licensing.md). Phase 6 adds no new dependencies (beat detection and the FFT are our own code). Phase 7 uses encoders already inside the LGPL FFmpeg build (OpenH264 BSD-2, Kvazaar BSD-3, SVT-AV1 BSD-3-Clause-Clear, libvpx BSD-3, Opus BSD-3); see the codec patent notes in 02-licensing.md. New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

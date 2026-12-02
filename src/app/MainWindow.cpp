@@ -1,8 +1,12 @@
 #include "MainWindow.h"
 
+#include "AiDialogs.h"
+#include "AiService.h"
 #include "AppPaths.h"
 #include "AudioAnalysis.h"
+#include "AudioDecoder.h"
 #include "AudioGain.h"
+#include "AudioMixer.h"
 #include "AppSettings.h"
 #include "AutosaveManager.h"
 #include "HomePage.h"
@@ -24,6 +28,8 @@
 #include "PlaybackEngine.h"
 #include "Particles.h"
 #include "Proxy.h"
+#include "SceneDetect.h"
+#include "Subtitles.h"
 #include "RenderQueue.h"
 #include "RenderQueuePanel.h"
 #include "TimelineCommands.h"
@@ -506,6 +512,68 @@ void MainWindow::createMenus()
     layerMenu->addSeparator();
     layerMenu->addAction(m_actAddAdjustment);
     layerMenu->addAction(m_actAddCamera);
+
+    m_toolsMenu = menuBar()->addMenu(tr("T&ools"));
+    m_toolsMenu->addAction(tr("Split at Scene Changes"), this, [this] {
+        const int n = splitAtSceneChanges(m_timelinePanel->timeline()->selectedClips());
+        statusBar()->showMessage(n > 0 ? tr("Cut into shots: %n cut(s) at scene changes (one undo step).", nullptr, n)
+                                       : tr("Select a video clip first, or no scene changes were found."), 6000);
+    });
+    m_toolsMenu->addSeparator();
+    m_toolsMenu->addAction(tr("Generate Subtitles (AI)…"), this, [this] {
+        if (!m_project)
+            return;
+        if (!ai().available()) {
+            info(tr("Generate Subtitles"), ai().status());
+            return;
+        }
+        const QStringList sel = m_timelinePanel->timeline()->selectedClips();
+        SubtitleDialog dlg(m_settings, !sel.isEmpty(), this);
+        enableDarkTitleBar(&dlg);
+        if (dlg.exec() != QDialog::Accepted || !dlg.hasModel())
+            return;
+        const int n = generateSubtitles(dlg.modelPath(), dlg.language(), dlg.selectedClipsOnly() ? sel : QStringList{});
+        if (n >= 0)
+            statusBar()->showMessage(tr("%n subtitle line(s) added on the \"Subtitles\" track.", nullptr, n), 8000);
+    });
+    m_toolsMenu->addAction(tr("Import Subtitles (.srt)…"), this, [this] {
+        if (!m_project)
+            return;
+        const QString f = QFileDialog::getOpenFileName(this, tr("Import Subtitles"), QString(), tr("SubRip subtitles (*.srt)"));
+        if (!f.isEmpty())
+            statusBar()->showMessage(tr("%n subtitle line(s) imported.", nullptr, importSubtitles(f)), 6000);
+    });
+    m_toolsMenu->addAction(tr("Export Subtitles (.srt)…"), this, [this] {
+        if (!m_project)
+            return;
+        const QString f = QFileDialog::getSaveFileName(this, tr("Export Subtitles"),
+                                                       QDir(m_settings.folder(Folder::Renders)).filePath(m_project->settings().name + QStringLiteral(".srt")),
+                                                       tr("SubRip subtitles (*.srt)"));
+        if (!f.isEmpty() && !exportSubtitles(f))
+            warn(tr("Export Subtitles"), tr("There are no subtitles on the timeline (or the file could not be written)."));
+    });
+    m_toolsMenu->addAction(tr("Remove Background (AI)"), this, [this] {
+        if (!m_project)
+            return;
+        if (!ai().available()) {
+            info(tr("Remove Background"), ai().status());
+            return;
+        }
+        const QString model = configuredModel(m_settings, QStringLiteral("matte"));
+        if (model.isEmpty()) {
+            info(tr("Remove Background"), tr("No background-removal model is set up. Open Tools → AI Model Manager."));
+            return;
+        }
+        const int n = removeBackgrounds(m_library->selectedIds(), model);
+        statusBar()->showMessage(n > 0 ? tr("%n cut-out(s) added to the Media Library (transparent PNG).", nullptr, n)
+                                       : tr("Select photos in the Media Library first."), 6000);
+    });
+    m_toolsMenu->addSeparator();
+    m_toolsMenu->addAction(tr("AI Model Manager…"), this, [this] {
+        ModelManagerDialog dlg(m_settings, ai(), this);
+        enableDarkTitleBar(&dlg);
+        dlg.exec();
+    });
 
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
     m_windowMenu->addAction(m_libraryDock->toggleViewAction());
@@ -1930,6 +1998,239 @@ int MainWindow::duckMusicUnderVoice(const QStringList& musicClipIds, double duck
         audio::duckClip(c, speech, duckDb, time::fromSeconds(0.25), time::fromSeconds(0.5));
     }, tr("Duck Music Under Voice"));
     return changed > 0 ? int(speech.size()) : 0;
+}
+
+// ============================================================ tools & AI
+AiService& MainWindow::ai()
+{
+    if (!m_ai)
+        m_ai = std::make_unique<AiService>();
+    return *m_ai;
+}
+
+int MainWindow::splitAtSceneChanges(const QStringList& clipIds)
+{
+    if (!m_project)
+        return 0;
+    int cuts = 0;
+    for (const QString& id : clipIds) {
+        QString trackId;
+        const Clip* c = m_project->timeline()->findClip(id, &trackId);
+        if (!c || m_project->timeline()->track(trackId)->type != TrackType::Video || c->kind != ClipKind::Media)
+            continue;
+        const MediaItem* m = m_project->findMedia(c->mediaId);
+        if (!m || m->missing || m->type != MediaType::Video)
+            continue;
+        const Clip clip = *c;
+        const QString path = m->path;
+        const Flicks span = clip.sourceSpan();
+        const Flicks from = clip.reversed ? clip.sourceIn - span : clip.sourceIn;
+        QVector<Flicks> found;
+        if (!runBusy(tr("Finding scene changes in \"%1\"…").arg(m->displayName()), 100,
+                     [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+                         found = detectSceneCuts(path, from, span, &cancel, [&](double f) { done = int(f * 100); });
+                     }))
+            return cuts;
+        QVector<Flicks> times;
+        const Flicks fd = time::frameDuration(m_project->settings().frameRate);
+        for (Flicks src : found) {
+            const Flicks t = Flicks(std::llround(double(clip.timelineTime(src)) / double(fd))) * fd; // on a frame
+            if (t > clip.start && t < clip.end())
+                times << t;
+        }
+        qInfo().noquote() << QStringLiteral("Scene changes in %1: %2").arg(m->displayName()).arg(times.size());
+        cuts += timeline_ops::splitAtTimes(*m_project, {id}, times);
+    }
+    return cuts;
+}
+
+namespace {
+Clip subtitleClip(const SubtitleSegment& s, QSize canvas)
+{
+    TextStyle ts;
+    ts.text = s.text;
+    ts.size = std::max(16.0, canvas.height() * 0.05);
+    ts.weight = 600;
+    ts.fill = 0xFFFFFFFF;
+    ts.stroke = 0xFF000000;
+    ts.strokeWidth = ts.size * 0.07;
+    ts.in.type = TextAnimation::Type::Fade;
+    ts.in.unit = TextAnimation::Unit::Line;
+    ts.in.duration = 0.12;
+    ts.out = ts.in;
+    Clip c;
+    c.id = Timeline::newId();
+    c.kind = ClipKind::Text;
+    c.content = ts.toJson();
+    c.content[kSubtitleKey] = true;
+    c.start = s.start;
+    c.duration = s.end - s.start;
+    Property y;
+    y.value = canvas.height() * 0.38; // lower third, clear of the edge
+    c.props[prop::PosY] = y;
+    return c;
+}
+} // namespace
+
+int MainWindow::generateSubtitles(const QString& modelPath, const QString& language, const QStringList& clipIds)
+{
+    if (!m_project)
+        return -1;
+    if (!ai().available()) {
+        warn(tr("Generate Subtitles"), ai().status());
+        return -1;
+    }
+    // What to listen to: the selected clips' own audio, or the whole mix.
+    struct Source { QString path; Clip clip; Flicks from, span; };
+    QVector<Source> sources;
+    for (const QString& id : audioClipsOf(clipIds)) {
+        const Clip* c = m_project->timeline()->findClip(id);
+        const MediaItem* m = c ? m_project->findMedia(c->mediaId) : nullptr;
+        if (c && m && !m->missing && !c->reversed)
+            sources.push_back({m->path, *c, c->sourceIn, c->sourceSpan()});
+    }
+    const RenderContextPtr ctx = buildRenderContext(*m_project, {}, false);
+    if (sources.isEmpty() && ctx->timeline.duration <= 0) {
+        warn(tr("Generate Subtitles"), tr("There is nothing to listen to on the timeline."));
+        return -1;
+    }
+    QVector<SubtitleSegment> lines;
+    QString error;
+    const bool ok = runBusy(tr("Listening and writing subtitles (offline)…"), 100,
+                            [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+        auto run = [&](const std::vector<float>& audio, const std::function<Flicks(Flicks)>& toTimeline) {
+            const AiService::Transcript t = ai().transcribe(modelPath, audio, language, [&](int p) { done = p; }, &cancel);
+            if (!t.ok) {
+                if (!t.cancelled)
+                    error = t.error;
+                return false;
+            }
+            qInfo().noquote() << QStringLiteral("Subtitles: %1 segments, language %2").arg(t.segments.size()).arg(t.language);
+            for (SubtitleSegment s : t.segments) {
+                s.start = toTimeline(s.start);
+                s.end = toTimeline(s.end);
+                lines.push_back(s);
+            }
+            return true;
+        };
+        if (sources.isEmpty()) {
+            AudioMixer mixer;
+            const std::int64_t n = flicksToSamples(ctx->timeline.duration);
+            std::vector<float> mix(size_t(n) * 2);
+            for (std::int64_t i = 0; i < n && !cancel; i += 48000 * 5)
+                mixer.mix(*ctx, i, int(std::min<std::int64_t>(48000 * 5, n - i)), mix.data() + 2 * i);
+            run(to16kMono(mix.data(), n), [](Flicks t) { return t; });
+        } else {
+            for (const Source& s : sources) {
+                if (cancel)
+                    break;
+                const std::vector<float> audio = extractSpeechAudio(s.path, s.from, s.span, &cancel);
+                if (!run(audio, [&](Flicks t) { return s.clip.timelineTime(s.from + t); }))
+                    break;
+            }
+        }
+    });
+    if (!ok)
+        return -1;
+    if (!error.isEmpty()) {
+        warn(tr("Generate Subtitles"), error);
+        return -1;
+    }
+    lines = cleanSubtitles(lines, time::fromSeconds(0.7));
+    if (lines.isEmpty())
+        return 0;
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    QVector<Clip> clips;
+    for (const SubtitleSegment& s : lines)
+        clips.push_back(subtitleClip(s, canvas));
+    timeline_ops::addTrackWithClips(*m_project, tr("Subtitles"), clips);
+    return int(lines.size());
+}
+
+bool MainWindow::exportSubtitles(const QString& srtPath)
+{
+    if (!m_project)
+        return false;
+    QVector<SubtitleSegment> segs;
+    for (const Track& t : m_project->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Text && c.content.value(kSubtitleKey).toBool())
+                segs.push_back({c.start, c.end(), TextStyle::fromJson(c.content).text});
+    if (segs.isEmpty())
+        return false;
+    std::sort(segs.begin(), segs.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    QFile f(srtPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    f.write(toSrt(segs).toUtf8());
+    return true;
+}
+
+int MainWindow::importSubtitles(const QString& srtPath)
+{
+    QFile f(srtPath);
+    if (!m_project || !f.open(QIODevice::ReadOnly))
+        return 0;
+    const QVector<SubtitleSegment> segs = cleanSubtitles(fromSrt(QString::fromUtf8(f.readAll())), time::fromSeconds(0.3));
+    if (segs.isEmpty())
+        return 0;
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    QVector<Clip> clips;
+    for (const SubtitleSegment& s : segs)
+        clips.push_back(subtitleClip(s, canvas));
+    timeline_ops::addTrackWithClips(*m_project, tr("Subtitles"), clips);
+    return int(segs.size());
+}
+
+int MainWindow::removeBackgrounds(const QStringList& mediaIds, const QString& modelPath)
+{
+    if (!m_project || !ai().available())
+        return 0;
+    struct Job { QString name, path, out; QString error; };
+    QVector<Job> jobs;
+    const QDir outDir(QDir(m_settings.folder(Folder::Projects)).filePath(QStringLiteral("Cutouts")));
+    QDir().mkpath(outDir.path());
+    for (const QString& id : mediaIds) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m || m->missing || m->type != MediaType::Image)
+            continue;
+        QString out = outDir.filePath(QFileInfo(m->path).completeBaseName() + QStringLiteral(" (cut-out).png"));
+        for (int n = 2; QFileInfo::exists(out); ++n)
+            out = outDir.filePath(QStringLiteral("%1 (cut-out %2).png").arg(QFileInfo(m->path).completeBaseName()).arg(n));
+        jobs.push_back({m->displayName(), m->path, out, {}});
+    }
+    if (jobs.isEmpty())
+        return 0;
+    if (!runBusy(tr("Removing backgrounds (offline)…"), int(jobs.size()),
+                 [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+                     for (Job& j : jobs) {
+                         if (cancel)
+                             return;
+                         const QImage cut = ai().removeBackground(modelPath, QImage(j.path), &j.error);
+                         if (!cut.isNull() && !cut.save(j.out))
+                             j.error = tr("Could not save %1").arg(QDir::toNativeSeparators(j.out));
+                         if (cut.isNull() && j.error.isEmpty())
+                             j.error = tr("Could not read the image.");
+                         ++done;
+                     }
+                 }))
+        return 0;
+    QVector<MediaItem> added;
+    QStringList errors;
+    for (const Job& j : jobs) {
+        if (!j.error.isEmpty()) {
+            errors << QStringLiteral("%1: %2").arg(j.name, j.error);
+            continue;
+        }
+        const ImportOutcome o = MediaImporter::importOne(j.out, m_thumbs);
+        if (o.error.isEmpty())
+            added.push_back(o.item);
+    }
+    if (!added.isEmpty())
+        m_project->undoStack()->push(std::make_unique<AddMediaCommand>(m_project.get(), added));
+    if (!errors.isEmpty())
+        warn(tr("Remove Background"), errors.join(QLatin1Char('\n')));
+    return int(added.size());
 }
 
 } // namespace mf

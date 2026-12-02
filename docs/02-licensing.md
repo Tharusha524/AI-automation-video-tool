@@ -29,8 +29,9 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | Component | License | Status |
 |---|---|---|
 | OpenCV 4.14 | Apache 2.0 | ✅ License file present. Use only if needed (scene detection, tracking). Don't use its bundled video I/O, since FFmpeg already covers it. |
-| ONNX Runtime 1.31.1 | MIT | ✅ License file checked |
-| whisper.cpp 1.9.5 | MIT | 🔎 |
+| ONNX Runtime 1.31.1 | MIT | ✅ License file checked. Used only inside the optional `MotionForgeAI.dll`; ship its `ThirdPartyNotices.txt` with the plugin. |
+| whisper.cpp 1.9.5 + ggml | MIT | ✅ Used only inside the optional plugin. The prebuilt folder has no LICENSE file: add the MIT text to the installer (Phase 10). |
+| Windows speech synthesis (System.Speech) | Part of Windows | Used only by the test suite to create a spoken test clip; not shipped. |
 | Inno Setup | Free, own permissive license | 🔎 |
 
 ## AI models found in `D:\devtools\models`

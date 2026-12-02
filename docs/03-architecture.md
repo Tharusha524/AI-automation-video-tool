@@ -81,6 +81,14 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D43 | **All video is BT.709, tagged; decoding honours each file's colour tags** | Avoids the classic colour shift between editors and players (found and fixed in the decoder). |
 | D44 | **Render queue with timeline snapshots** | Exports run one at a time in the background; you keep editing, and later edits don't change a queued export. |
 | D45 | **Transparent export: ProRes 4444 or VP9 with alpha** | Logo reveals and lower thirds can be used as overlays in other editors. |
+| D46 | **Audio volume, pan and fades are ordinary clip properties; automatic tools (ducking, normalize) only write those properties** | Keyframes, undo, saving and the curve editor work for audio with no extra code, and nothing the app does automatically is hidden. |
+| D47 | **Soft-knee limiter instead of hard clipping** | Loud mixes never crackle; below −1 dBFS the sound is untouched. |
+| D48 | **Particles are stateless (closed-form physics from seeded birth values)** | Any frame can be rendered alone, so scrubbing, reverse and export always match, with no simulation cache. |
+| D49 | **Text on a path transforms each grapheme** (arc / sine wave), so Sinhala and other complex scripts stay correctly shaped | Reuses the existing per-character layout; animators and paths combine. |
+| D50 | **Logo reveal styles are templates; the studio renders live previews with the user's logo in the background** | New styles need no code, user templates in the "Logo Reveal" category appear automatically, and the result is an ordinary timeline. |
+| D51 | **AI lives in a separate plugin DLL with a small C interface, loaded at run time** | The app never links whisper.cpp / ONNX Runtime (verified with `dumpbin`); removing the DLL only disables the AI commands. A C interface survives compiler / runtime differences. |
+| D52 | **Models are located, never bundled or downloaded; each model's license is shown and confirmed** | Keeps the app small and licensing clean (e.g. MODNet and the Sinhala Whisper fine-tune are not cleared for commercial use). |
+| D53 | **Scene detection is classic (colour-histogram change), not AI** | Fast, exact to the frame on cuts, and available without the plugin. |
 
 ## 3. Source layout
 

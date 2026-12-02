@@ -207,6 +207,42 @@ bool splitAt(Project& project, const QStringList& clipIds, Flicks at)
     return pushIfChanged(project, QStringLiteral("Split"), before, after);
 }
 
+int splitAtTimes(Project& project, const QStringList& clipIds, const QVector<Flicks>& times)
+{
+    const Timeline& tl = *project.timeline();
+    QStringList ids = editable(tl, tl.withLinked(clipIds));
+    if (ids.isEmpty() || times.isEmpty())
+        return 0;
+    const edit::ClipLists before = capture(tl);
+    edit::ClipLists after = before;
+    QVector<Flicks> sorted = times;
+    std::sort(sorted.begin(), sorted.end());
+    int cuts = 0;
+    for (Flicks t : sorted) {
+        const QStringList created = edit::split(after, ids, t); // right-hand pieces get new ids
+        cuts += created.isEmpty() ? 0 : 1;
+        ids += created;
+    }
+    return pushIfChanged(project, QStringLiteral("Split at Scene Changes"), before, after) ? cuts : 0;
+}
+
+QString addTrackWithClips(Project& project, const QString& name, const QVector<Clip>& clips)
+{
+    Timeline* tl = project.timeline();
+    Track t;
+    t.id = Timeline::newId();
+    t.type = TrackType::Video;
+    t.name = name;
+    for (const Clip& c : clips)
+        edit::overwrite(t.clips, c);
+    int index = 0;
+    for (int i = 0; i < tl->tracks().size(); ++i)
+        if (tl->tracks()[i].type == TrackType::Video)
+            index = i + 1;
+    project.undoStack()->push(std::make_unique<AddTrackCommand>(tl, index, t));
+    return t.id;
+}
+
 bool moveClips(Project& project, const QStringList& clipIds, Flicks delta, const QHash<QString, QString>& trackMap)
 {
     const Timeline& tl = *project.timeline();

@@ -56,6 +56,10 @@ public:
     int exportQuality() const;
     void setExportQuality(int q);
 
+    // Optional AI: where each model file is (empty = not set up).
+    QString aiModelPath(const QString& modelId) const;
+    void setAiModelPath(const QString& modelId, const QString& path);
+
     QStringList recentProjects() const;
     void addRecentProject(const QString& path);
     void removeRecentProject(const QString& path);
