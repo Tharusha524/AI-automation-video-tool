@@ -69,6 +69,19 @@ struct StoryPlan {
 StoryPlan planStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                     const QHash<QString, QVector<double>>& roleScores, const QString& category);
 
+// ---- Auto Edit: which built-in style fits the clips
+// CLIP descriptions per style ("event": people, parties, travel, sport;
+// "product": products, food, fashion).
+const QVector<std::pair<QString, QStringList>>& autoStylePrompts();
+struct AutoStyleChoice {
+    QString templateId;   // "event-slideshow", "product-ad" or "social-ad"
+    QString why;          // for the status bar / log
+};
+// perClip: style key -> how well the clip matches it (0..1). format: 0 =
+// automatic (vertical when most clips are vertical), 1 = landscape, 2 = vertical.
+AutoStyleChoice chooseAutoStyle(const QVector<QHash<QString, double>>& perClip, int verticalClips, int totalClips,
+                                int format);
+
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                             const SmartOrderOptions& options = {});
 

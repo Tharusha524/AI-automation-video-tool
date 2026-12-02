@@ -854,10 +854,23 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
             Flicks end = snapFrame(snapToBeat(start + time::fromSeconds(sec.value("duration").toDouble(3.0))), sc.frame);
             if (end <= start)
                 end = start + time::fromSeconds(sec.value("duration").toDouble(3.0));
+            const qsizetype before = placed.size();
+            int contentLayers = 0, contentPlaced = 0;
             for (const QJsonValue& lv : layers) {
+                const QString kind = lv.toObject().value("kind").toString();
+                const bool content = kind == QLatin1String("text") || kind == QLatin1String("media");
+                contentLayers += content;
                 Placed p;
-                if (instantiate(lv.toObject(), sc, start, end, &p, &r.warnings))
+                if (instantiate(lv.toObject(), sc, start, end, &p, &r.warnings)) {
                     placed.push_back(p);
+                    contentPlaced += content;
+                }
+            }
+            // A card whose texts / pictures were all left empty would only be a
+            // blank background: leave the whole section out.
+            if (contentLayers > 0 && contentPlaced == 0) {
+                placed.resize(before);
+                continue;
             }
             t = end;
         }

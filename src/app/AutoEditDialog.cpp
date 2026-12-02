@@ -1,0 +1,136 @@
+#include "AutoEditDialog.h"
+
+#include "TemplateWizard.h"
+
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMimeData>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace mf {
+
+AutoEditDialog::AutoEditDialog(QWidget* parent) : QDialog(parent)
+{
+    setWindowTitle(tr("Auto Edit"));
+    setAcceptDrops(true);
+    resize(620, 520);
+    auto* intro = new QLabel(tr("Add your video clips and photos (and music, if you like) and click Auto Edit. "
+                                "MotionForge looks at them, chooses a style, keeps the best moments, puts them in "
+                                "order, cuts on the beat and adds transitions. Everything stays editable."),
+                             this);
+    intro->setWordWrap(true);
+    m_list = new QListWidget(this);
+    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    auto* add = new QPushButton(tr("Add Clips / Photos…"), this);
+    auto* remove = new QPushButton(tr("Remove"), this);
+    auto* listButtons = new QHBoxLayout;
+    listButtons->addWidget(add);
+    listButtons->addWidget(remove);
+    listButtons->addStretch(1);
+    m_music = new QLineEdit(this);
+    m_music->setPlaceholderText(tr("Optional"));
+    auto* musicBrowse = new QPushButton(tr("Browse…"), this);
+    auto* musicRow = new QHBoxLayout;
+    musicRow->addWidget(m_music, 1);
+    musicRow->addWidget(musicBrowse);
+    m_title = new QLineEdit(this);
+    m_title->setPlaceholderText(tr("Optional, e.g. \"Kasun & Nimali's Wedding\""));
+    m_format = new QComboBox(this);
+    m_format->addItem(tr("Automatic"));
+    m_format->addItem(tr("Landscape 16:9 (YouTube, TV)"));
+    m_format->addItem(tr("Vertical 9:16 (Reels, TikTok, Shorts)"));
+    auto* form = new QFormLayout;
+    form->addRow(tr("Music"), musicRow);
+    form->addRow(tr("Title"), m_title);
+    form->addRow(tr("Format"), m_format);
+    auto* note = new QLabel(tr("The style, the best moments and the story order use the AI models when they are set up "
+                               "(Tools → AI Model Manager); without them clips are chosen by picture quality."),
+                            this);
+    note->setWordWrap(true);
+    note->setStyleSheet(QStringLiteral("color:#8b8e95;"));
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+    m_go = buttons->addButton(tr("Auto Edit"), QDialogButtonBox::AcceptRole);
+    m_go->setProperty("primary", true);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(intro);
+    layout->addWidget(m_list, 1);
+    layout->addLayout(listButtons);
+    layout->addLayout(form);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    connect(add, &QPushButton::clicked, this, [this] {
+        addFiles(QFileDialog::getOpenFileNames(this, tr("Add Clips / Photos"), QString(),
+                                               tr("Videos and photos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.jpg *.jpeg "
+                                                  "*.png *.bmp *.webp *.heic);;All files (*)")));
+    });
+    connect(remove, &QPushButton::clicked, this, [this] {
+        qDeleteAll(m_list->selectedItems());
+        update();
+    });
+    connect(musicBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Music"), QString(),
+                                                       tr("Audio (*.mp3 *.wav *.m4a *.aac *.ogg *.flac);;All files (*)"));
+        if (!f.isEmpty())
+            m_music->setText(QDir::toNativeSeparators(f));
+    });
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    update();
+}
+
+void AutoEditDialog::addFiles(const QStringList& files)
+{
+    for (const QString& f : files) {
+        const QFileInfo fi(f);
+        if (!fi.isFile())
+            continue;
+        if (slotAcceptsFile(TemplateSlot::Type::Audio, f) && !slotAcceptsFile(TemplateSlot::Type::Media, f)) {
+            m_music->setText(QDir::toNativeSeparators(f)); // a dropped song becomes the music
+            continue;
+        }
+        if (!m_list->findItems(QDir::toNativeSeparators(f), Qt::MatchExactly).isEmpty())
+            continue;
+        m_list->addItem(QDir::toNativeSeparators(f));
+    }
+    update();
+}
+
+void AutoEditDialog::update() { m_go->setEnabled(m_list->count() > 0); }
+
+void AutoEditDialog::dragEnterEvent(QDragEnterEvent* e)
+{
+    if (e->mimeData()->hasUrls())
+        e->acceptProposedAction();
+}
+
+void AutoEditDialog::dropEvent(QDropEvent* e)
+{
+    QStringList files;
+    for (const QUrl& u : e->mimeData()->urls())
+        if (u.isLocalFile())
+            files << u.toLocalFile();
+    addFiles(files);
+}
+
+AutoEditRequest AutoEditDialog::request() const
+{
+    AutoEditRequest r;
+    for (int i = 0; i < m_list->count(); ++i)
+        r.files << QDir::fromNativeSeparators(m_list->item(i)->text());
+    r.music = QDir::fromNativeSeparators(m_music->text().trimmed());
+    r.title = m_title->text().trimmed();
+    r.format = m_format->currentIndex();
+    return r;
+}
+
+} // namespace mf

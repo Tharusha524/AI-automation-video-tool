@@ -30,6 +30,10 @@ HomePage::HomePage(AppSettings& settings, QWidget* parent) : QWidget(parent), m_
     openBtn->setMinimumHeight(38);
     openBtn->setToolTip(tr("Ctrl+O"));
 
+    auto* autoBtn = new QPushButton(tr("Auto Edit (one click)…"), this);
+    autoBtn->setProperty("primary", true);
+    autoBtn->setMinimumHeight(38);
+    autoBtn->setToolTip(tr("Give your clips and music: MotionForge edits the whole video (Ctrl+Shift+A)"));
     auto* tplBtn = new QPushButton(tr("Create Video from Template…"), this);
     tplBtn->setMinimumHeight(38);
     tplBtn->setToolTip(tr("Logo reveal, product ad, social ad, YouTube intro, slideshow… (Ctrl+Shift+N)"));
@@ -39,6 +43,7 @@ HomePage::HomePage(AppSettings& settings, QWidget* parent) : QWidget(parent), m_
     logoBtn->setToolTip(tr("Animate your logo in 8 styles (Ctrl+Shift+L)"));
 
     auto* buttons = new QHBoxLayout;
+    buttons->addWidget(autoBtn);
     buttons->addWidget(newBtn);
     buttons->addWidget(tplBtn);
     buttons->addWidget(logoBtn);
@@ -71,6 +76,7 @@ HomePage::HomePage(AppSettings& settings, QWidget* parent) : QWidget(parent), m_
     connect(newBtn, &QPushButton::clicked, this, &HomePage::newProjectRequested);
     connect(openBtn, &QPushButton::clicked, this, &HomePage::openProjectRequested);
     connect(tplBtn, &QPushButton::clicked, this, &HomePage::templateRequested);
+    connect(autoBtn, &QPushButton::clicked, this, &HomePage::autoEditRequested);
     connect(logoBtn, &QPushButton::clicked, this, &HomePage::logoStudioRequested);
     connect(m_recent, &QListWidget::itemActivated, this,
             [this](QListWidgetItem* item) { emit openRecentRequested(item->data(Qt::UserRole).toString()); });

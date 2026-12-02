@@ -12,6 +12,7 @@ No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Inte
 
 ## Highlights
 
+- **Auto Edit (one click)**: give your clips (and music) and MotionForge edits the whole video: it chooses the style from what the clips show, keeps the best moments, leaves out bad shots and duplicates, puts them in story order, cuts on the beat and adds transitions and a colour look. No made-up texts; everything stays editable.
 - **Make a video from a template in minutes**: product ads, social ads, YouTube intros, event slideshows and 8 logo reveals, cut on the music's beats.
 - **Smart clip choice**: best moments of every clip (sharp, well lit, steady), smart order, story order, prefer people and smiles, and *Look for* ("people smiling", "a product close-up"…).
 - **Full editor**: timeline with tracks, trimming, speed and speed ramps (pitch kept), keyframes with Bezier easing, motion paths, pen masks, 2.5D camera with depth of field, text animation, particles, effects and transitions, track mattes, blend modes.

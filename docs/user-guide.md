@@ -4,7 +4,19 @@ MotionForge Studio makes videos on your own computer. Nothing is sent to the int
 
 ---
 
-## 1. Make a video in 5 minutes
+## 1. Auto Edit: one click
+
+Have clips but no time? Click **Auto Edit (one click)** on the start page (or **File → Auto Edit**, Ctrl+Shift+A).
+
+1. Add your video clips and photos (or drag them into the window). Add music if you like, and a title if you want one.
+2. Pick the format: **Automatic**, **Landscape 16:9** (YouTube, TV) or **Vertical 9:16** (Reels, TikTok, Shorts).
+3. Click **Auto Edit**.
+
+MotionForge looks at every clip and chooses a style by itself: an *event* style for people, parties, trips and sport, a *product* style for products, food and fashion, and the *vertical* style when most clips are vertical. Then it keeps the best part of each clip (sharp, well lit, steady), leaves out bad shots and near-duplicates, puts the clips in story order, cuts on the music's beats and adds transitions and a colour look.
+
+It never makes up text: only your title is shown. The result is a normal timeline, so you can change anything before you export. Choosing the style and the story order uses the AI models (see section 7); without them clips are chosen by picture quality and the event style is used.
+
+## 2. Make a video from a template in 5 minutes
 
 1. Open MotionForge Studio and click **Create Video from Template** (or **File → Create Video from Template**, Ctrl+Shift+N).
 2. Pick a style on the left (Product Ad, Event Slideshow, Social Ad, YouTube Intro, Logo Reveal…).
@@ -26,11 +38,11 @@ That's it. Everything on the timeline can still be changed.
 | **Prefer shots with people and smiles** | Picks moments with faces (smiling ones first). Faces stay in view when a picture is cropped (e.g. for 9:16 videos). |
 | **Look for** | Type what the clips should show, e.g. *people smiling*, *a product close-up*, *dancing*. Separate several wishes with commas. |
 
-*Smart order, Story order, People and Look for use optional AI models — see section 6.*
+*Smart order, Story order, People and Look for use optional AI models — see section 7.*
 
 ---
 
-## 2. The main window
+## 3. The main window
 
 - **Media Library** (left): your imported files. Drag files from Windows Explorer into it, or use **File → Import Media** (Ctrl+I).
 - **Monitor** (centre): the picture at the playhead. Drag a selected layer to move it; corner = resize, round handle = rotate.
@@ -42,7 +54,7 @@ That's it. Everything on the timeline can still be changed.
 
 ---
 
-## 3. Editing on the timeline
+## 4. Editing on the timeline
 
 | To… | Do this |
 |---|---|
@@ -67,7 +79,7 @@ In the Inspector: **Speed** (slower / faster), **Play backwards**, and **Speed r
 
 ---
 
-## 4. Titles, shapes and animation
+## 5. Titles, shapes and animation
 
 - **Layer → Add Text / Shape / Solid / Particles / Camera / Adjustment Layer.**
 - Text: font, size, colours, gradient, outline, text on a curve, and animations (fade, slide, pop, typewriter, scramble, glitch…).
@@ -79,7 +91,7 @@ In the Inspector: **Speed** (slower / faster), **Play backwards**, and **Speed r
 
 ---
 
-## 5. Exporting
+## 6. Exporting
 
 **File → Export Video** (Ctrl+M):
 - Presets for YouTube, Instagram/TikTok (vertical), Full HD, 4K, small files, and transparent video (ProRes 4444 / WebM).
@@ -88,7 +100,7 @@ In the Inspector: **Speed** (slower / faster), **Play backwards**, and **Speed r
 
 ---
 
-## 6. AI tools (optional, offline)
+## 7. AI tools (optional, offline)
 
 The AI tools work fully offline. They need model files, which are **not** included in the main installer. Install the **MotionForge AI Models Pack** (or point the **Tools → AI Model Manager** to model files you already have). The licence of every model is shown before it is used.
 
@@ -98,20 +110,20 @@ The AI tools work fully offline. They need model files, which are **not** includ
 | Translate subtitles | Tools → Translate Subtitles | English ↔ Sinhala, Tamil, Hindi and more. Your corrections are remembered; **Tools → Translation Glossary** keeps names and brand words your way. |
 | Sinhala voice-over | Tools → Sinhala Voice-over | Reads Sinhala text with a male (Roshan) or female (Sanuki) voice. Numbers, prices, dates, phone numbers and English words are read too. |
 | Remove background | Tools → Remove Background | Photos in the Media Library, or a video clip on the timeline (*People (fast)*, *Anything (fast)*, or *Anything (best edges)*). Runs in the background. |
-| Smart clip choice | Template window options | See section 1. |
+| Smart clip choice | Template window options | See section 2. |
 
 **Good to know:** AI results are very good but not perfect — check translations and voice-overs before publishing. Smile detection only ranks pictures; it cannot read real feelings.
 
 ---
 
-## 7. Your own templates
+## 8. Your own templates
 
 - **File → Save Timeline as Template**: your design becomes a template. Texts, pictures, videos, colours and music become the boxes people fill in.
 - **File → Manage My Templates**: rename, change the boxes' labels and defaults, delete, or make an editable copy of a built-in template.
 
 ---
 
-## 8. Settings and speed
+## 9. Settings and speed
 
 **Edit → Settings**:
 - **Performance profile**: *Performance* (smooth preview on modest PCs), *Balanced*, or *Quality*. Export is always full quality.
@@ -122,7 +134,7 @@ If playback stutters on very heavy effects, choose a lower preview quality in th
 
 ---
 
-## 9. Problems?
+## 10. Problems?
 
 - **The app closed unexpectedly**: start it again and accept the recovered version. A crash report is saved in the log folder (**Help → Open Log File Folder**).
 - **"Media offline"**: a file was moved. Use **Edit → Find Missing Media**.

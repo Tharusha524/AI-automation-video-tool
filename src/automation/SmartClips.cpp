@@ -229,6 +229,48 @@ void applyPeople(ClipAnalysis& a)
     a.quality = 0.7 * a.quality + 0.3 * best; // clips with people come first
 }
 
+// ================================================================ auto edit
+const QVector<std::pair<QString, QStringList>>& autoStylePrompts()
+{
+    static const QVector<std::pair<QString, QStringList>> p = {
+        {QStringLiteral("event"),
+         {"people at a party", "a wedding", "a birthday celebration", "a concert or a festival", "a group of friends",
+          "a family gathering", "a beautiful landscape on a trip", "people playing sports"}},
+        {QStringLiteral("product"),
+         {"a product on a table", "a close-up of a product", "food on a plate", "clothes and fashion",
+          "a shop or a store", "an advertisement photo"}},
+    };
+    return p;
+}
+
+AutoStyleChoice chooseAutoStyle(const QVector<QHash<QString, double>>& perClip, int verticalClips, int totalClips,
+                                int format)
+{
+    AutoStyleChoice c;
+    const bool vertical = format == 2 || (format == 0 && totalClips > 0 && verticalClips * 2 > totalClips);
+    if (vertical) {
+        c.templateId = QStringLiteral("social-ad");
+        c.why = format == 2 ? QStringLiteral("vertical video") : QStringLiteral("most clips are vertical");
+        return c;
+    }
+    double event = 0, product = 0;
+    for (const QHash<QString, double>& s : perClip) {
+        event += s.value(QStringLiteral("event"));
+        product += s.value(QStringLiteral("product"));
+    }
+    if (perClip.isEmpty() || event + product <= 0) {
+        c.templateId = QStringLiteral("event-slideshow");
+        c.why = QStringLiteral("general style (the clips' content was not analysed)");
+    } else if (product > event) {
+        c.templateId = QStringLiteral("product-ad");
+        c.why = QStringLiteral("the clips show products / food");
+    } else {
+        c.templateId = QStringLiteral("event-slideshow");
+        c.why = QStringLiteral("the clips show people / places / an event");
+    }
+    return c;
+}
+
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                             const SmartOrderOptions& o)
 {

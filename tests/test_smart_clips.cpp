@@ -2,6 +2,7 @@
 #include "AiService.h"
 #include "AppSettings.h"
 #include "ClipAnalysis.h"
+#include "LayerContent.h"
 #include "MainWindow.h"
 #include "MediaImporter.h"
 #include "Project.h"
@@ -480,4 +481,103 @@ TEST(MainWindow, StoryOpensWithTheWideShot)
         std::cout << "[ info ] " << storyRoleName(c.role).toStdString() << " " << c.importance << " "
                   << (c.id == ids[2] ? "landscape" : "text page") << std::endl;
     AppSettings::global()->setAiModelPath("clip", before);
+}
+
+// ---------------------------------------------------------------- Auto Edit
+TEST(AutoEdit, ChoosesTheStyleFromTheClips)
+{
+    const QHash<QString, double> people = {{"event", 0.8}, {"product", 0.2}};
+    const QHash<QString, double> food = {{"event", 0.1}, {"product", 0.9}};
+    EXPECT_EQ(chooseAutoStyle({people, people, food}, 0, 3, 0).templateId, "event-slideshow");
+    EXPECT_EQ(chooseAutoStyle({food, food, people}, 0, 3, 0).templateId, "product-ad");
+    EXPECT_EQ(chooseAutoStyle({}, 0, 3, 0).templateId, "event-slideshow") << "no AI: the general style";
+    EXPECT_EQ(chooseAutoStyle({food}, 2, 3, 0).templateId, "social-ad") << "mostly vertical clips";
+    EXPECT_EQ(chooseAutoStyle({food}, 1, 3, 0).templateId, "product-ad");
+    EXPECT_EQ(chooseAutoStyle({people}, 0, 3, 2).templateId, "social-ad") << "vertical asked for";
+    EXPECT_EQ(chooseAutoStyle({people}, 3, 3, 1).templateId, "event-slideshow") << "landscape asked for";
+}
+
+namespace {
+QStringList timelineTexts(Project* p)
+{
+    QStringList texts;
+    for (const Track& t : p->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Text)
+                texts << TextStyle::fromJson(c.content).text;
+    return texts;
+}
+int timelineMediaClips(Project* p)
+{
+    int n = 0;
+    for (const Track& t : p->timeline()->tracks())
+        if (t.type == TrackType::Video)
+            for (const Clip& c : t.clips)
+                n += c.kind == ClipKind::Media;
+    return n;
+}
+} // namespace
+
+TEST(MainWindow, AutoEditMakesAVideoFromClips)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    QTemporaryDir dir;
+    const QString photo = QDir(dir.path()).filePath("beach.png");
+    ASSERT_TRUE(beachPicture(640, 360).save(photo));
+    AutoEditRequest r;
+    r.files = {momentsVideo(), photo};
+    r.title = QStringLiteral("Our Trip");
+    r.format = 1; // landscape
+    ASSERT_TRUE(w.autoEdit(r));
+    Project* p = w.project();
+    ASSERT_TRUE(p);
+    EXPECT_GT(p->timeline()->duration(), 3 * S);
+    EXPECT_EQ(timelineMediaClips(p), 2) << "both clips are used";
+    const QStringList texts = timelineTexts(p);
+    EXPECT_TRUE(texts.contains("Our Trip")) << texts.join(" | ").toStdString();
+    for (const QString& sample : {"Summer Gala 2026", "July 12 · Colombo", "50% OFF", "Thank you for being part of it"})
+        EXPECT_FALSE(texts.contains(sample)) << "made-up sample text: " << sample.toStdString();
+    EXPECT_EQ(p->settings().width, 1920);
+    EXPECT_EQ(p->settings().height, 1080);
+    const QString path = p->filePath();
+    // Vertical, no title: starts on the pictures (no blank title card).
+    AutoEditRequest v = r;
+    v.title.clear();
+    v.format = 2;
+    ASSERT_TRUE(w.autoEdit(v));
+    EXPECT_NE(w.project()->filePath(), path) << "a filled project is not overwritten";
+    EXPECT_EQ(w.lastAutoEditStyle(), "social-ad");
+    EXPECT_EQ(w.project()->settings().width, 1080);
+    EXPECT_EQ(w.project()->settings().height, 1920);
+    EXPECT_EQ(timelineMediaClips(w.project()), 2);
+    for (const QString& t : timelineTexts(w.project()))
+        EXPECT_TRUE(t.trimmed().isEmpty() == false);
+    bool pictureAtStart = false;
+    for (const Track& t : w.project()->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            pictureAtStart = pictureAtStart || (c.kind == ClipKind::Media && c.start < S / 2);
+    EXPECT_TRUE(pictureAtStart) << "the video opens on a clip";
+    QFile::remove(path);
+    QFile::remove(w.project()->filePath());
+}
+
+TEST(MainWindow, AutoEditStyleFromRealPictures)
+{
+    const QString clipModel = QDir(kClipDir).filePath("vision_model_quantized.onnx");
+    const QString landscape = QStringLiteral("C:/Windows/Web/Wallpaper/Theme1/img13.jpg");
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().supportsClip() || !QFileInfo::exists(clipModel) || !QFileInfo::exists(landscape))
+        GTEST_SKIP() << "AI plugin, CLIP model or Windows sample wallpaper not available";
+    const QString before = AppSettings::global()->aiModelPath("clip");
+    AppSettings::global()->setAiModelPath("clip", clipModel);
+    AutoEditRequest r;
+    r.files = {landscape, momentsVideo()};
+    const bool ok = w.autoEdit(r);
+    AppSettings::global()->setAiModelPath("clip", before);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(w.lastAutoEditStyle(), "event-slideshow") << "a landscape trip is not a product ad";
+    EXPECT_EQ(timelineMediaClips(w.project()), 2);
+    QFile::remove(w.project()->filePath());
 }

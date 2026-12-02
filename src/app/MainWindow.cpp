@@ -179,6 +179,7 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     connect(m_home, &HomePage::newProjectRequested, this, &MainWindow::onNewProject);
     connect(m_home, &HomePage::openProjectRequested, this, &MainWindow::onOpenProject);
     connect(m_home, &HomePage::templateRequested, this, &MainWindow::onCreateFromTemplate);
+    connect(m_home, &HomePage::autoEditRequested, this, &MainWindow::onAutoEdit);
     connect(m_home, &HomePage::logoStudioRequested, this, &MainWindow::onLogoRevealStudio);
     connect(m_renderQueue, &RenderQueue::benchmarkUpdated, this,
             [this] { m_settings.setEncoderBenchmark(m_renderQueue->benchmark()); });
@@ -330,6 +331,8 @@ void MainWindow::createActions()
     m_actLogoStudio = make(tr("&Logo Reveal Studio…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L),
                            &MainWindow::onLogoRevealStudio);
     m_actSaveTemplate = make(tr("Save Timeline as Te&mplate…"), QKeySequence(), &MainWindow::onSaveAsTemplate);
+    m_actAutoEdit = make(tr("&Auto Edit (one click)…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A), &MainWindow::onAutoEdit);
+    m_actAutoEdit->setStatusTip(tr("Give your clips and music: MotionForge edits the whole video"));
     m_actSaveTemplate->setStatusTip(tr("Reuse this video's design: texts, pictures, colours and music become inputs"));
     m_actSave = make(tr("&Save"), QKeySequence::Save, [this] { saveProject(); });
     m_actSaveAs = make(tr("Save &As…"), QKeySequence::SaveAs, &MainWindow::onSaveAs);
@@ -535,6 +538,7 @@ void MainWindow::createMenus()
     QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addAction(m_actNew);
     file->addAction(m_actOpen);
+    file->addAction(m_actAutoEdit);
     file->addAction(m_actFromTemplate);
     file->addAction(m_actLogoStudio);
     file->addAction(m_actSaveTemplate);
@@ -2024,6 +2028,17 @@ int MainWindow::detectBeatsInTimeline()
     return n;
 }
 
+void MainWindow::onAutoEdit()
+{
+    AutoEditDialog dlg(this);
+    enableDarkTitleBar(&dlg);
+    warmUpAi(QStringLiteral("understand"), configuredModel(m_settings, QStringLiteral("understand")));
+    warmUpAi(QStringLiteral("faces"), configuredModel(m_settings, QStringLiteral("faces")));
+    if (dlg.exec() == QDialog::Accepted)
+        autoEdit(dlg.request());
+    releaseAiModels();
+}
+
 void MainWindow::onCreateFromTemplate()
 {
     QStringList errors;
@@ -2359,6 +2374,151 @@ StoryPlan MainWindow::planClipStory(const QStringList& ids, const QHash<QString,
     return planStory(ids, analyses, scores, category);
 }
 
+bool MainWindow::autoEdit(const AutoEditRequest& r)
+{
+    if (r.files.isEmpty())
+        return false;
+    // 1. A project to work in (a new one unless the open one is empty).
+    if (!m_project || m_project->timeline()->duration() > 0) {
+        ProjectSettings ps;
+        ps.name = r.title.isEmpty() ? tr("Auto Edit %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd hh.mm")))
+                                    : r.title;
+        if (!newProject(ps, NewProjectDialog::uniqueFilePath(m_settings.folder(Folder::Projects), ps.name)))
+            return false;
+    }
+    // 2. Import (the template step reuses these media items).
+    QStringList toImport = r.files;
+    if (!r.music.isEmpty())
+        toImport << r.music;
+    toImport.erase(std::remove_if(toImport.begin(), toImport.end(),
+                                  [this](const QString& f) { return m_project->findMediaByPath(f) != nullptr; }),
+                   toImport.end());
+    if (!toImport.isEmpty()) {
+        QVector<ImportOutcome> outcomes(toImport.size());
+        ThumbnailCache* thumbs = m_thumbs;
+        if (!runBusy(tr("Importing %n file(s)…", nullptr, int(toImport.size())), int(toImport.size()),
+                     [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+                         for (int i = 0; i < toImport.size() && !cancel; ++i) {
+                             outcomes[i] = MediaImporter::importOne(toImport[i], thumbs);
+                             ++done;
+                         }
+                     }))
+            return false;
+        QVector<MediaItem> added;
+        for (const ImportOutcome& o : outcomes)
+            if (o.error.isEmpty() && !o.item.id.isEmpty())
+                added << o.item;
+        if (!added.isEmpty())
+            m_project->undoStack()->push(std::make_unique<AddMediaCommand>(m_project.get(), added));
+    }
+    QStringList ids, usable;
+    int vertical = 0;
+    for (const QString& f : r.files)
+        if (const MediaItem* m = m_project->findMediaByPath(f); m && (m->type == MediaType::Video || m->type == MediaType::Image)) {
+            ids << m->id;
+            usable << f;
+            vertical += m->info.height > m->info.width;
+        }
+    if (ids.isEmpty()) {
+        warn(tr("Auto Edit"), tr("None of the files could be opened as a video or a photo."));
+        return false;
+    }
+    // 3. What do the clips show? (CLIP, when set up; cached for the next step.)
+    bool cancelled = false;
+    const QHash<QString, ClipAnalysis> analyses = analyseClips(ids, true, &cancelled);
+    if (cancelled)
+        return false;
+    QVector<QHash<QString, double>> perClip;
+    const QString clipModel = configuredModel(m_settings, QStringLiteral("understand"));
+    if (!clipModel.isEmpty() && ai().supportsClip()) {
+        const QString dir = QFileInfo(clipModel).absolutePath();
+        QVector<std::pair<QString, QVector<QVector<float>>>> styles;
+        for (const auto& [key, prompts] : autoStylePrompts()) {
+            QVector<QVector<float>> v;
+            for (const QString& p : prompts)
+                if (const QVector<float> e = ai().clipTextEmbedding(dir, p); !e.isEmpty())
+                    v << e;
+            styles.push_back({key, v});
+        }
+        for (const QString& id : ids) {
+            const QVector<float> e = analyses.value(id).embedding;
+            if (e.isEmpty())
+                continue;
+            QHash<QString, double> logits;
+            double top = -1e9;
+            for (const auto& [key, prompts] : styles) {
+                double best = -1;
+                for (const QVector<float>& t : prompts)
+                    best = std::max(best, similarity(e, t));
+                logits[key] = 100.0 * best;
+                top = std::max(top, logits[key]);
+            }
+            double sum = 0;
+            for (double& l : logits)
+                sum += (l = std::exp(l - top));
+            for (double& l : logits)
+                l /= sum;
+            perClip << logits;
+        }
+    }
+    const AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
+    TemplateDef tpl;
+    for (const TemplateDef& t : loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates"))))
+        if (t.id == choice.templateId)
+            tpl = t;
+    if (tpl.id.isEmpty()) {
+        warn(tr("Auto Edit"), tr("The \"%1\" style is missing.").arg(choice.templateId));
+        return false;
+    }
+    // 4. The video: every smart option on; the template's sample texts are
+    //    left out (never invented), the title is used if given.
+    TemplateRequest req;
+    req.tpl = tpl;
+    bool titleUsed = false;
+    for (const TemplateSlot& s : tpl.inputs) {
+        switch (s.type) {
+        case TemplateSlot::Type::MediaList:
+            req.fileLists[s.id] = usable;
+            break;
+        case TemplateSlot::Type::Audio:
+            if (!r.music.isEmpty())
+                req.files[s.id] = r.music;
+            break;
+        case TemplateSlot::Type::Text:
+            req.texts[s.id] = !titleUsed && !r.title.isEmpty() ? r.title : QString();
+            titleUsed = titleUsed || !r.title.isEmpty();
+            break;
+        case TemplateSlot::Type::TextList:
+            req.texts[s.id] = QString();
+            break;
+        default:
+            break;
+        }
+    }
+    req.beatSync = !r.music.isEmpty();
+    req.bestMoments = true;
+    req.smartOrder = true;
+    req.storyOrder = !perClip.isEmpty();
+    req.preferPeople = !configuredModel(m_settings, QStringLiteral("faces")).isEmpty();
+    req.askStory = false;
+    req.newProject = false;
+    req.canvas = tpl.canvas;
+    req.fps = tpl.fps;
+    // The (empty) project takes the style's canvas.
+    ProjectSettings ps = m_project->settings();
+    ps.width = tpl.canvas.width();
+    ps.height = tpl.canvas.height();
+    m_project->setSettings(ps);
+    qInfo().noquote() << "Auto Edit:" << tpl.id << "-" << choice.why;
+    m_lastAutoStyle = tpl.id;
+    if (!createFromTemplate(req))
+        return false;
+    statusBar()->showMessage(tr("Auto Edit: %1 style (%2). Everything can be changed on the timeline; File → Export when ready.")
+                                 .arg(tpl.name, choice.why),
+                             12000);
+    return true;
+}
+
 bool MainWindow::createFromTemplate(const TemplateRequest& req)
 {
     // 0. Destination.
@@ -2496,7 +2656,7 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
                     continue;
                 const StoryPlan plan = planClipStory(it.value(), moments, req.tpl.category);
                 QStringList order = plan.ids();
-                if (m_interactive && order.size() > 1) {
+                if (m_interactive && req.askStory && order.size() > 1) {
                     QVector<std::pair<QString, QString>> rows;
                     for (const StoryClip& sc : plan.clips)
                         if (const MediaItem* m = project.findMedia(sc.id))

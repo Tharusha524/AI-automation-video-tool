@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AutoEditDialog.h"
 #include "ClipAnalysis.h"
 #include "PathEditing.h"
 #include "SmartClips.h"
@@ -103,9 +104,15 @@ public:
     // generates the video and puts it on the timeline (one undo step). Creates
     // a new project when asked to (or when none is open).
     bool createFromTemplate(const TemplateRequest& request);
+    // Auto Edit: clips (+ music) in, a finished video out. Chooses the style
+    // from the clips, then makes it like the template wizard with every smart
+    // option on. Returns false if nothing could be made (or cancelled).
+    bool autoEdit(const AutoEditRequest& request);
+    QString lastAutoEditStyle() const { return m_lastAutoStyle; }
     // Saves the timeline as a user template (<data>/Templates); returns the file path.
     QString saveTimelineAsTemplate(const TemplateBuildSpec& spec);
     void onCreateFromTemplate();
+    void onAutoEdit();
     void onLogoRevealStudio();
     void onSaveAsTemplate();
     // Analyses every music clip on the timeline that has no beat data yet.
@@ -327,6 +334,7 @@ private:
     QAction* m_actAddCamera = nullptr;
     QAction* m_actFromTemplate = nullptr;
     QAction* m_actSaveTemplate = nullptr;
+    QAction* m_actAutoEdit = nullptr;
     QAction* m_actLogoStudio = nullptr;
     QAction* m_actExport = nullptr;
     QAction* m_actNormalize = nullptr;
@@ -345,6 +353,7 @@ private:
     // Starts loading a model while a dialog is open (see AiService::warmUp).
     void warmUpAi(const QString& task, const QString& path);
     QList<QFuture<void>> m_warming;
+    QString m_lastAutoStyle;
     QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_particleMenu = nullptr;
