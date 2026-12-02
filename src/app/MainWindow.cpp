@@ -823,6 +823,8 @@ void MainWindow::createMenus()
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(log::currentLogFile()).absolutePath()));
     });
     help->addSeparator();
+    help->addAction(tr("User Guide"), this, [this] { showDocument(tr("User Guide"), QStringLiteral(":/about/user-guide.md")); },
+                    QKeySequence::HelpContents);
     help->addAction(tr("Licenses and Credits"), this, &MainWindow::onLicenses);
     help->addAction(tr("About MotionForge Studio"), this, &MainWindow::onAbout);
 }
@@ -1580,14 +1582,17 @@ void MainWindow::onSettings()
         applySettings();
 }
 
-void MainWindow::onLicenses()
+void MainWindow::onLicenses() { showDocument(tr("Licenses and Credits"), QStringLiteral(":/about/THIRD-PARTY-NOTICES.md")); }
+
+void MainWindow::showDocument(const QString& title, const QString& resource)
 {
+    initAboutResources();
     QDialog dlg(this);
-    dlg.setWindowTitle(tr("Licenses and Credits"));
+    dlg.setWindowTitle(title);
     dlg.resize(900, 700);
     auto* view = new QTextBrowser(&dlg);
     view->setOpenExternalLinks(false);
-    QFile f(QStringLiteral(":/about/THIRD-PARTY-NOTICES.md"));
+    QFile f(resource);
     if (f.open(QIODevice::ReadOnly))
         view->setMarkdown(QString::fromUtf8(f.readAll()));
     auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);

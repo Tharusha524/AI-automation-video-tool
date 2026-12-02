@@ -3,11 +3,15 @@
 #include "CrashHandler.h"
 #include "Logger.h"
 #include "MainWindow.h"
+#include "SelfTest.h"
 #include "Theme.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QDateTime>
 #include <QDir>
+#include <QTextDocument>
+#include <QFile>
 #include <QTimer>
 
 namespace {
@@ -32,8 +36,36 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName(QStringLiteral("MotionForge Studio"));
     QApplication::setOrganizationName(QStringLiteral("MotionForge"));
     QApplication::setApplicationVersion(QStringLiteral(MF_VERSION));
+    Q_INIT_RESOURCE(about);
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/about/icon.png")));
 
-    mf::AppPaths::initialize();
+    // --export-guide <file.html>: writes the built-in user guide as a web page
+    // (used when building the installer).
+    if (QApplication::arguments().size() > 2 && QApplication::arguments().at(1) == QLatin1String("--export-guide")) {
+        Q_INIT_RESOURCE(about);
+        QFile md(QStringLiteral(":/about/user-guide.md"));
+        QFile out(QApplication::arguments().at(2));
+        if (!md.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return 1;
+        QTextDocument doc;
+        doc.setMarkdown(QString::fromUtf8(md.readAll()));
+        QString html = doc.toHtml();
+        html.replace(QStringLiteral("<head>"), QStringLiteral("<head><title>MotionForge Studio User Guide</title>"
+                                                             "<style>body{max-width:900px;margin:24px auto;font-family:'Segoe UI',sans-serif;"
+                                                             "line-height:1.5} table{border-collapse:collapse} td,th{border:1px solid #ccc;"
+                                                             "padding:4px 8px}</style>"));
+        out.write(html.toUtf8());
+        return 0;
+    }
+    // --self-test [report.txt]: checks an installed copy without touching the
+    // user's data (its own data folder), then exits (0 = passed).
+    const QStringList cmd = QApplication::arguments();
+    const bool selfTest = cmd.size() > 1 && cmd.at(1) == QLatin1String("--self-test");
+    if (selfTest)
+        mf::AppPaths::initialize(QDir(mf::AppPaths::resolveDataRoot(QCoreApplication::applicationDirPath()))
+                                     .filePath(QStringLiteral("SelfTest")));
+    else
+        mf::AppPaths::initialize();
     mf::AppSettings settings(mf::AppPaths::settingsFile());
     mf::AppSettings::setGlobal(&settings);
 
@@ -52,6 +84,15 @@ int main(int argc, char* argv[])
     mf::crash::startHangWatchdog(crashDir, 30000); // writes a report if the UI freezes for 30 s
     if (!lastCrash.isEmpty())
         qWarning().noquote() << "The previous session crashed; report:" << QDir::toNativeSeparators(lastCrash);
+
+    if (selfTest) {
+        const QString report = cmd.size() > 2 ? cmd.at(2) : QDir(mf::AppPaths::dataRoot()).filePath(QStringLiteral("selftest-report.txt"));
+        const int result = mf::runSelfTest(settings, report);
+        qInfo() << "Self-test finished:" << (result == 0 ? "passed" : "FAILED") << report;
+        settings.sync();
+        mf::log::uninstall();
+        return result;
+    }
 
     mf::applyDarkTheme(app);
     DarkFrameFilter darkFrames;

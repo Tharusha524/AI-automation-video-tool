@@ -1,0 +1,38 @@
+# MotionForge Studio 1.0.0 — Release Notes
+
+**Offline motion graphics and automatic video creation for Windows 10/11 (64-bit).**
+No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Intel Core i5-1135G7 with 16 GB RAM and Intel Iris Xe graphics).
+
+## Downloads
+
+| File | Size | What it is |
+|---|---|---|
+| `MotionForge-Studio-1.0.0-Setup.exe` | 54 MB | The program (installs ~180 MB). Install for all users or just for you. |
+| `MotionForge-AI-Models-Pack-1.0.0-Setup.exe` | ~1.4 GB | Optional AI models (subtitles, translation, Sinhala voices, background removal, smart clip choice). Installs next to the program; it finds them by itself. |
+
+## Highlights
+
+- **Make a video from a template in minutes**: product ads, social ads, YouTube intros, event slideshows and 8 logo reveals, cut on the music's beats.
+- **Smart clip choice**: best moments of every clip (sharp, well lit, steady), smart order, story order, prefer people and smiles, and *Look for* ("people smiling", "a product close-up"…).
+- **Full editor**: timeline with tracks, trimming, speed and speed ramps (pitch kept), keyframes with Bezier easing, motion paths, pen masks, 2.5D camera with depth of field, text animation, particles, effects and transitions, track mattes, blend modes.
+- **Sound**: volume, fades, pan, EQ, compressor, *Voice Enhance*, track sound (volume / pan / EQ), loudness normalisation, ducking music under voice, beat detection with changing tempo and any beats per bar (editable beat grid).
+- **AI, offline (optional)**: subtitles in ~100 languages, subtitle translation with glossary and a memory of your corrections, Sinhala voice-over (male / female; numbers, prices, dates and English words are read), background removal for photos and videos (fast people mode).
+- **Your own templates**: save any timeline as a template; manage and copy templates.
+- **Export**: H.264, HEVC, AV1, VP9, ProRes (incl. transparent video), presets for YouTube / Instagram / TikTok, background render queue, Intel Quick Sync where it is faster.
+- **Safe work**: autosave every 2 minutes, crash recovery, backups of the last 5 saves, undo for everything.
+
+## Known limitations
+
+- Heavy styles (strong glow and depth-of-field blur) preview at about 15 fps at half size on an i5 laptop; normal projects play in real time. Exports are always full quality.
+- AI results are very good but not perfect: check translations and voice-overs before publishing. Smile detection only ranks pictures. Moments are chosen by what is shown and by picture quality, not by story meaning.
+- Background removal of objects (not people) takes about 0.3–0.7 s per frame.
+- The Sinhala number words follow common spoken forms; corrections from native speakers are welcome.
+- The installer is not code-signed yet, so Windows SmartScreen may ask "Run anyway" the first time.
+
+## Checking an installation
+
+Run `MotionForge.exe --self-test` once: it builds, exports and plays back a short test video in its own data folder and writes `selftest-report.txt` (RESULT: PASSED).
+
+## Licences
+
+MotionForge Studio uses Qt and FFmpeg under the GNU LGPL v3 as separate DLLs, plus other open-source components (MIT / BSD / Apache-2.0 / MPL-2.0). See the `licenses` folder and **Help → Licenses and Credits**. The AI models pack lists every model's source and licence in `AI-MODELS.txt`; all of them allow commercial use.

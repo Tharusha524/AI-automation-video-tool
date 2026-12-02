@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/about">
         <file alias="THIRD-PARTY-NOTICES.md">../docs/THIRD-PARTY-NOTICES.md</file>
+        <file alias="user-guide.md">../docs/user-guide.md</file>
+        <file alias="icon.png">icons/motionforge-256.png</file>
     </qresource>
 </RCC>

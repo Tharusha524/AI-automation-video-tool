@@ -1,0 +1,132 @@
+# MotionForge Studio — User Guide
+
+MotionForge Studio makes videos on your own computer. Nothing is sent to the internet: no account, no cloud, no tracking.
+
+---
+
+## 1. Make a video in 5 minutes
+
+1. Open MotionForge Studio and click **Create Video from Template** (or **File → Create Video from Template**, Ctrl+Shift+N).
+2. Pick a style on the left (Product Ad, Event Slideshow, Social Ad, YouTube Intro, Logo Reveal…).
+3. Fill in the boxes on the right: your texts, photos or video clips, colours and (optional) music.
+4. Choose the options you like (see *Smart options* below) and click **Create Video**.
+5. The finished video is on the timeline. Press **Space** to play it.
+6. Click **File → Export Video** (Ctrl+M), choose a preset (for example *YouTube 1080p*) and click **Export**.
+
+That's it. Everything on the timeline can still be changed.
+
+### Smart options (in the template window)
+
+| Option | What it does |
+|---|---|
+| **Cut on the music's beats** | Scenes and texts change exactly on the beat. |
+| **Use the best moments of each video** | Takes the sharp, well-lit, steady part of every clip — no blurry or shaky bits. |
+| **Smart order** | Best shot first, similar shots together, leaves out duplicates and bad clips. |
+| **Story order** | Arranges clips like a story: a wide opening shot, people, action, reactions, details, an ending. You can drag the order before the video is made. |
+| **Prefer shots with people and smiles** | Picks moments with faces (smiling ones first). Faces stay in view when a picture is cropped (e.g. for 9:16 videos). |
+| **Look for** | Type what the clips should show, e.g. *people smiling*, *a product close-up*, *dancing*. Separate several wishes with commas. |
+
+*Smart order, Story order, People and Look for use optional AI models — see section 6.*
+
+---
+
+## 2. The main window
+
+- **Media Library** (left): your imported files. Drag files from Windows Explorer into it, or use **File → Import Media** (Ctrl+I).
+- **Monitor** (centre): the picture at the playhead. Drag a selected layer to move it; corner = resize, round handle = rotate.
+- **Inspector** (right): the settings of the selected clip or layer.
+- **Timeline** (bottom): your video in tracks. Video tracks higher up are drawn on top.
+- **Animation** and **Effects** panels: keyframes, and effects / transitions to drag onto clips.
+
+**Undo** anything with Ctrl+Z, redo with Ctrl+Y. Your work is saved automatically every 2 minutes; after a crash you are offered the last version.
+
+---
+
+## 3. Editing on the timeline
+
+| To… | Do this |
+|---|---|
+| Add a clip | Drag it from the Media Library to a track |
+| Cut a clip | Put the playhead there and press **S** |
+| Delete | Select and press **Delete** (Shift+Delete also closes the gap) |
+| Trim | Drag the start or end of a clip |
+| Move | Drag the clip (it snaps to other clips and beats) |
+| Zoom | Ctrl + mouse wheel |
+
+### Speed
+In the Inspector: **Speed** (slower / faster), **Play backwards**, and **Speed ramp** (smooth slow motion in the middle, speed-up, hero ramp, freeze). Voices keep their normal pitch (*Keep the pitch of the sound*; untick it for the tape effect).
+
+### Sound
+- Clip sound: **Volume, Fade in/out, Pan, Low cut, Bass, Mids, Treble, Compressor**, and **Voice Enhance** for clearer speech.
+- Whole track: right-click an audio track's name → **Track Sound** (volume, pan, bass, mids, treble).
+- **Timeline → Normalize Loudness** sets the standard loudness for YouTube and social media.
+- **Timeline → Duck Music Under Voice** makes music quieter while someone speaks.
+
+### Music beats
+**Timeline → Detect Beats in Music** puts beat marks on music clips; clips then snap to the beats. If the marks are wrong, put the playhead on the music and use **Timeline → Beat Grid** (beats per bar, start a bar here, move the grid, add/remove a beat).
+
+---
+
+## 4. Titles, shapes and animation
+
+- **Layer → Add Text / Shape / Solid / Particles / Camera / Adjustment Layer.**
+- Text: font, size, colours, gradient, outline, text on a curve, and animations (fade, slide, pop, typewriter, scramble, glitch…).
+- **Motion presets** (Inspector → Motion): one click for zoom, slide, bounce, Ken Burns and camera moves.
+- **Keyframes**: click the ◆ next to a value to animate it; change the value at another time to add a key.
+- **Motion path**: with two or more position keys, click **Smooth Path** and drag the orange handles on the monitor. **Orient along path** turns the layer with the movement.
+- **Masks**: Inspector → Masks → **+ Rectangle**, **+ Ellipse** or **+ Pen** (click points on the monitor, drag for curves, click the first point to close).
+- **Effects**: drag from the Effects panel (blur, glow, shadow, colour looks, vignette…). **Transitions** go on the start or end of a clip.
+
+---
+
+## 5. Exporting
+
+**File → Export Video** (Ctrl+M):
+- Presets for YouTube, Instagram/TikTok (vertical), Full HD, 4K, small files, and transparent video (ProRes 4444 / WebM).
+- **Range**: the whole video, the selected clips, or your own start and end.
+- Exports can run in the **Render Queue** while you keep working.
+
+---
+
+## 6. AI tools (optional, offline)
+
+The AI tools work fully offline. They need model files, which are **not** included in the main installer. Install the **MotionForge AI Models Pack** (or point the **Tools → AI Model Manager** to model files you already have). The licence of every model is shown before it is used.
+
+| Tool | Menu | What it does |
+|---|---|---|
+| Subtitles | Tools → Generate Subtitles | Listens to speech and writes subtitle lines (about 100 languages). Export as .srt. |
+| Translate subtitles | Tools → Translate Subtitles | English ↔ Sinhala, Tamil, Hindi and more. Your corrections are remembered; **Tools → Translation Glossary** keeps names and brand words your way. |
+| Sinhala voice-over | Tools → Sinhala Voice-over | Reads Sinhala text with a male (Roshan) or female (Sanuki) voice. Numbers, prices, dates, phone numbers and English words are read too. |
+| Remove background | Tools → Remove Background | Photos in the Media Library, or a video clip on the timeline (*People (fast)*, *Anything (fast)*, or *Anything (best edges)*). Runs in the background. |
+| Smart clip choice | Template window options | See section 1. |
+
+**Good to know:** AI results are very good but not perfect — check translations and voice-overs before publishing. Smile detection only ranks pictures; it cannot read real feelings.
+
+---
+
+## 7. Your own templates
+
+- **File → Save Timeline as Template**: your design becomes a template. Texts, pictures, videos, colours and music become the boxes people fill in.
+- **File → Manage My Templates**: rename, change the boxes' labels and defaults, delete, or make an editable copy of a built-in template.
+
+---
+
+## 8. Settings and speed
+
+**Edit → Settings**:
+- **Performance profile**: *Performance* (smooth preview on modest PCs), *Balanced*, or *Quality*. Export is always full quality.
+- Folders for projects, autosaves, cache and exports (keep them on a drive with free space).
+- The video encoders are tested on your PC; after a graphics driver update use *Test Again*.
+
+If playback stutters on very heavy effects, choose a lower preview quality in the monitor (½ or ¼) — the export is not affected.
+
+---
+
+## 9. Problems?
+
+- **The app closed unexpectedly**: start it again and accept the recovered version. A crash report is saved in the log folder (**Help → Open Log File Folder**).
+- **"Media offline"**: a file was moved. Use **Edit → Find Missing Media**.
+- **Check an installation**: run `MotionForge.exe --self-test` once; it makes, exports and checks a short test video and writes `selftest-report.txt` in the SelfTest data folder.
+- **Licences of the components**: Help → Licenses and Credits.
+
+*MotionForge Studio 1.0*

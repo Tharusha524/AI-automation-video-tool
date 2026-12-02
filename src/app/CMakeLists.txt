@@ -25,6 +25,7 @@ add_library(mf_ui STATIC
     PathEditing.h PathEditing.cpp
     SaveTemplateDialog.h SaveTemplateDialog.cpp
     VideoMatte.h VideoMatte.cpp
+    SelfTest.h SelfTest.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp
 )
@@ -34,7 +35,7 @@ if(WIN32)
     target_link_libraries(mf_ui PUBLIC psapi dwmapi)
 endif()
 
-add_executable(MotionForge WIN32 main.cpp)
+add_executable(MotionForge WIN32 main.cpp ${CMAKE_SOURCE_DIR}/resources/motionforge.rc)
 target_link_libraries(MotionForge PRIVATE mf_ui)
 
 # Copy the Qt runtime (DLLs + plugins) next to the executable so it runs from

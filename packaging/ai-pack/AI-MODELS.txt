@@ -1,0 +1,32 @@
+MotionForge AI Models Pack 1.0.0 - models and their licences
+
+All models run offline on this computer. They are separate from the
+MotionForge Studio program and can be removed by uninstalling this pack.
+
+Model (folder)            Used for                      Source                                         Licence
+------------------------  ----------------------------  ---------------------------------------------  ------------------
+whisper-small             Subtitles (speech to text)    OpenAI Whisper small (ggml format,             MIT (OpenAI)
+                                                         whisper.cpp)
+u2net                     Background removal (photos,   U-2-Net, xuebinqin/U-2-Net (ONNX)             Apache-2.0
+                          best edges)
+u2netp                    Background removal (fast)     U-2-Netp, xuebinqin/U-2-Net (ONNX from the     Apache-2.0
+                                                         rembg project)
+m2m100                    Subtitle translation          facebook/m2m100_418M, exported to ONNX         MIT (Meta)
+                                                         (quantized), tokenizer converted to TSV
+clip                      Smart clip choice, story,     openai/clip-vit-base-patch32, quantized ONNX   MIT (OpenAI)
+                          look for
+yunet                     Faces                         OpenCV Zoo face_detection_yunet_2023mar        MIT (Shiqi Yu)
+pphumanseg                Fast people cut-out           OpenCV Zoo human_segmentation_pphumanseg       Apache-2.0
+                                                         (from PaddleHub)
+voice-si-roshan           Sinhala voice (male)          dialoglk/SinhalaVITS-TTS-M2, exported to ONNX  MPL-2.0
+voice-si-sanuki           Sinhala voice (female)        nexusclouduk/SinhalaVITS-TTS-F2, exported to   MPL-2.0
+                                                         ONNX
+
+MPL-2.0 (Sinhala voices): the model files are distributed under the Mozilla
+Public License 2.0 (licenses/MPL-2.0.txt). The original models (source form)
+are available at https://huggingface.co/dialoglk/SinhalaVITS-TTS-M2 and
+https://huggingface.co/nexusclouduk/SinhalaVITS-TTS-F2 ; the files here are
+ONNX exports of them, plus a voice.json describing their letter tables.
+
+Not included: Whisper Large Turbo (1.6 GB, can be added separately) and models
+whose licence does not allow commercial use.

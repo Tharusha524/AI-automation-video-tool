@@ -223,6 +223,7 @@ private:
     void onSettings();
     void onAbout();
     void onLicenses();
+    void showDocument(const QString& title, const QString& resource); // Markdown from the resources
     void onSaveWorkspaceAs();
     void applySettings();
 

@@ -174,13 +174,13 @@ Built before the release so nothing from the feature list is missing.
 | **Faces and smiles** (YuNet + CLIP, optional): "Prefer shots with people and smiles", story roles from faces, face-centred crops for vertical videos | `AiService::detectFaces`, `applyPeople`, generator | matches OpenCV's YuNet on reference photos; 14–26 ms per 1080p frame |
 | **Fast people cut-out for video** (PP-HumanSeg + fast guided filter + steady edges): ~6–12× faster than U²-Net, half the edge flicker; U²-Net still used for objects | `AiService::segmentPeople`, `matteVideo(people)` | reference masks from OpenCV, speed and flicker comparison |
 | **Better subtitle translation**: names, brands, links and numbers kept; glossary; memory that learns from your corrections; sentences over several lines translated together | `TranslationPipeline.*`, Tools → Translation Glossary | pipeline tests + real model |
-| AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` |
+| AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 | **Saving in the background** (manual save from a snapshot on a worker; the window keeps drawing) | `MainWindow::saveProjectAs` | full suite |
 | **U²-Net small** for object cut-outs in videos (2.3× faster, IoU 0.87 with U²-Net); cut-out choice: People (fast) / Anything (fast) / Anything (best edges) | model registry, remove-background menu | speed / agreement test |
 | **AI warm-up**: models load while an AI window is open (Template Wizard, Translate, Voice-over, Subtitles), unloaded if cancelled | `AiService::warmUp` | first translation 13.4 s cold → 0.13 s warm |
 | **Track sound**: volume, pan, bass / mids / treble for a whole audio track (format 5; older projects open) | `Track`, `AudioMixer::applyTrackMix`, track header menu | volume / pan / EQ / save / undo test |
 | **Manage My Templates**: edit a saved template's name, category, description and inputs; delete; editable copy of built-ins | `TemplateManagerDialog`, `saveTemplateDetails` | test |
-| **AI pack support**: models next to the app (`ai-models`) or in the Models folder are set up automatically (user choices kept, non-commercial models skipped) | `autoConfigureModels` | test | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
+| **AI pack support**: models next to the app (`ai-models`) or in the Models folder are set up automatically (user choices kept, non-commercial models skipped) | `autoConfigureModels` | test |
 
 ## In progress
 - None. Waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
