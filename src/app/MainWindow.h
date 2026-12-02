@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipAnalysis.h"
 #include "PathEditing.h"
 #include "TemplateBuilder.h"
 
@@ -135,6 +136,9 @@ public:
     // Reads `text` with a voice and puts it on a new audio track at `at`
     // (optionally with subtitles). Returns the new audio clip id ("" on error).
     QString addVoiceOver(const QString& voiceDir, const QString& text, double speed, Flicks at, bool subtitles);
+    // Best-moment analysis (and the CLIP description when withAi and the model
+    // is set up) of media items, cached on disk. Empty if cancelled.
+    QHash<QString, ClipAnalysis> analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled = nullptr);
     // Removes the background of a video clip in the background (status bar
     // shows progress, Cancel stops it). When done the clip uses the cut-out
     // (transparent) video. Returns false if it can't start.
@@ -307,6 +311,7 @@ private:
     QAction* m_actNormalize = nullptr;
     QMenu* m_toolsMenu = nullptr;
     std::unique_ptr<AiService> m_ai;
+    QHash<QString, ClipAnalysis> m_clipAnalyses; // path|size|mtime -> analysis
     struct VideoMatteJob;
     std::unique_ptr<VideoMatteJob> m_matte;
     void finishVideoMatte();

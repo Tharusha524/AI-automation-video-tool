@@ -89,6 +89,12 @@ public:
                  const std::function<void(int)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
     // Frees the models the plugin keeps loaded (0.2-2 GB); called after each AI task.
     void releaseModels();
+    // CLIP (folder with vision_model_quantized.onnx, text_model_quantized.onnx,
+    // vocab.json, merges.txt): what a picture shows, as a unit-length vector
+    // that can be compared with other pictures or with text.
+    QVector<float> clipImageEmbedding(const QString& clipDir, const QImage& image, QString* error = nullptr);
+    QVector<float> clipTextEmbedding(const QString& clipDir, const QString& text, QString* error = nullptr);
+    bool supportsClip();
     bool supportsTranslation(); // plugin version 2 or newer
     bool supportsSpeech();
 
@@ -96,6 +102,8 @@ private:
     std::unique_ptr<SentencePieceBpe> m_tokenizer;
     QString m_tokenizerPath;
     std::unique_ptr<VitsVoice> m_voice;
+    std::unique_ptr<ClipBpe> m_clipTokenizer;
+    QString m_clipTokenizerDir;
     QString m_voicePath;
 
 private:

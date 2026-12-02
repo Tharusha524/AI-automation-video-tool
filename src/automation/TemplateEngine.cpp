@@ -595,12 +595,18 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
             if (warnings) *warnings << QStringLiteral("\"%1\" is audio; it can't be used as a picture.").arg(m->displayName());
             return false;
         }
-        // Long videos: skip the first 10 % (often a slow start).
+        // Videos: the best stretch for this scene when analysed (sharp, well
+        // lit, steady, no shot change inside); otherwise skip the first 10 %
+        // (often a slow start).
         if (m->type == MediaType::Video) {
             const Flicks avail = m->info.duration;
             if (avail < c.duration && warnings)
                 *warnings << QStringLiteral("\"%1\" is shorter than its scene; its last frame is held.").arg(m->displayName());
-            c.sourceIn = std::clamp<Flicks>(avail / 10, 0, std::max<Flicks>(0, avail - c.duration));
+            const auto best = sc.in->moments.constFind(c.mediaId);
+            if (best != sc.in->moments.constEnd() && best->valid)
+                c.sourceIn = std::clamp<Flicks>(best->bestStart(c.duration), 0, std::max<Flicks>(0, avail - c.duration));
+            else
+                c.sourceIn = std::clamp<Flicks>(avail / 10, 0, std::max<Flicks>(0, avail - c.duration));
         }
         // Fitting: media is shown "contained" in the canvas by default.
         const QSizeF native = m->info.width > 0 ? QSizeF(m->info.width, m->info.height) : sc.canvas;

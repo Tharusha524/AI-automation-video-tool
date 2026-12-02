@@ -28,6 +28,8 @@ const QVector<AiModelInfo>& aiModels()
          "Cuts out the main subject of a photo or video (people, products, animals)."},
         {"m2m100", "M2M-100 (translation)", "translate", "encoder.onnx", "m2m100", 755, "MIT (Meta M2M-100)", true,
          "Translates subtitles between 100 languages (English, Sinhala, Tamil, Hindi...)."},
+        {"clip", "CLIP ViT-B/32 (smart clip choice)", "understand", "vision_model_quantized.onnx", "clip", 150,
+         "MIT (OpenAI CLIP)", true, "Understands what clips show: best shot first, similar shots together, skips duplicates."},
         {"voice-si-roshan", "Sinhala voice: Roshan (male)", "voice", "model.onnx", "voice-si-roshan", 109,
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
         {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
@@ -209,6 +211,92 @@ void AiService::releaseModels()
 {
     if (m_api && m_api->version >= 2 && m_api->release)
         m_api->release();
+}
+
+bool AiService::supportsClip() { return available() && m_api->version >= 2 && m_api->runModel; }
+
+namespace {
+QVector<float> unitLength(const std::vector<float>& v)
+{
+    double n = 0;
+    for (float x : v)
+        n += double(x) * x;
+    n = std::sqrt(std::max(n, 1e-12));
+    QVector<float> out(qsizetype(v.size()));
+    for (size_t i = 0; i < v.size(); ++i)
+        out[qsizetype(i)] = float(v[i] / n);
+    return out;
+}
+} // namespace
+
+QVector<float> AiService::clipImageEmbedding(const QString& clipDir, const QImage& image, QString* error)
+{
+    if (!supportsClip()) {
+        if (error) *error = available() ? QObject::tr("The AI plugin is too old. Please update it.") : m_error;
+        return {};
+    }
+    if (image.isNull()) {
+        if (error) *error = QObject::tr("No picture.");
+        return {};
+    }
+    // CLIP input: shortest side 224, centre crop 224x224, CLIP's colour normalisation.
+    constexpr int S = 224;
+    const QImage scaled = image.scaled(S, S, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const QImage crop = scaled.copy((scaled.width() - S) / 2, (scaled.height() - S) / 2, S, S).convertToFormat(QImage::Format_RGB32);
+    const float mean[3] = {0.48145466f, 0.4578275f, 0.40821073f}, sd[3] = {0.26862954f, 0.26130258f, 0.27577711f};
+    std::vector<float> input(size_t(3) * S * S);
+    for (int y = 0; y < S; ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(crop.constScanLine(y));
+        for (int x = 0; x < S; ++x) {
+            const float c[3] = {qRed(row[x]) / 255.0f, qGreen(row[x]) / 255.0f, qBlue(row[x]) / 255.0f};
+            for (int k = 0; k < 3; ++k)
+                input[size_t(k) * S * S + size_t(y) * S + x] = (c[k] - mean[k]) / sd[k];
+        }
+    }
+    const long long dims[4] = {1, 3, S, S};
+    std::vector<float> out(1024);
+    int n = 0;
+    char err[512] = {};
+    const QByteArray model = QDir::toNativeSeparators(QDir(clipDir).filePath(QStringLiteral("vision_model_quantized.onnx"))).toUtf8();
+    if (m_api->runModel(model.constData(), 0, input.data(), dims, 4, out.data(), int(out.size()), &n,
+                        std::max(1, QThread::idealThreadCount() / 2), err, int(sizeof(err))) != 0) {
+        if (error) *error = QString::fromUtf8(err);
+        return {};
+    }
+    out.resize(size_t(std::min(n, int(out.size()))));
+    return unitLength(out);
+}
+
+QVector<float> AiService::clipTextEmbedding(const QString& clipDir, const QString& text, QString* error)
+{
+    if (!supportsClip()) {
+        if (error) *error = available() ? QObject::tr("The AI plugin is too old. Please update it.") : m_error;
+        return {};
+    }
+    if (!m_clipTokenizer || m_clipTokenizerDir != clipDir) {
+        auto t = std::make_unique<ClipBpe>();
+        QString e;
+        if (!t->load(QDir(clipDir).filePath(QStringLiteral("vocab.json")), QDir(clipDir).filePath(QStringLiteral("merges.txt")), &e)) {
+            if (error) *error = e;
+            return {};
+        }
+        m_clipTokenizer = std::move(t);
+        m_clipTokenizerDir = clipDir;
+    }
+    const QVector<qint64> ids = m_clipTokenizer->encode(text);
+    const std::vector<long long> in(ids.begin(), ids.end());
+    const long long dims[2] = {1, (long long)in.size()};
+    std::vector<float> out(1024);
+    int n = 0;
+    char err[512] = {};
+    const QByteArray model = QDir::toNativeSeparators(QDir(clipDir).filePath(QStringLiteral("text_model_quantized.onnx"))).toUtf8();
+    if (m_api->runModel(model.constData(), 1, in.data(), dims, 2, out.data(), int(out.size()), &n,
+                        std::max(1, QThread::idealThreadCount() / 2), err, int(sizeof(err))) != 0) {
+        if (error) *error = QString::fromUtf8(err);
+        return {};
+    }
+    out.resize(size_t(std::min(n, int(out.size()))));
+    return unitLength(out);
 }
 
 bool AiService::supportsTranslation() { return available() && m_api->version >= 2 && m_api->generate; }

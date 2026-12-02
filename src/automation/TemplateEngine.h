@@ -17,6 +17,7 @@
 // See docs/templates.md for the format.
 
 #include "BeatDetector.h"
+#include "ClipAnalysis.h"
 #include "Timeline.h"
 
 #include <QHash>
@@ -75,6 +76,9 @@ struct GeneratorInput {
     bool beatSync = true;
     double sceneSeconds = 0;              // 0 = template default
     QString look;                         // colour look id ("" = template default)
+    // Best-moment analysis per media id (optional): videos then use their best
+    // stretch for each scene instead of a fixed part.
+    QHash<QString, ClipAnalysis> moments;
 };
 
 struct GeneratorResult {

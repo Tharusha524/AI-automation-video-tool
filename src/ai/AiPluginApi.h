@@ -74,6 +74,13 @@ typedef struct MfAiApi {
     /* Frees every cached model (they take 0.2-2 GB). The next call loads
      * its model again. Waits for calls in progress. */
     void (*release)(void);
+
+    /* Runs an ONNX model with one input and one output (e.g. the CLIP image or
+     * text encoder). dtype: 0 = float input, 1 = int64 input. dims: input
+     * shape. out receives up to outLen floats of the first output; the total
+     * count is written to *outCount. */
+    int (*runModel)(const char* modelPath, int dtype, const void* data, const long long* dims, int ndims, float* out,
+                    int outLen, int* outCount, int threads, char* err, int errLen);
 } MfAiApi;
 
 typedef const MfAiApi* (*MfAiApiFn)(void);

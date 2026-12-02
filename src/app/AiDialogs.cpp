@@ -135,6 +135,7 @@ void ModelManagerDialog::refresh()
         item->setText(1, m.task == QLatin1String("subtitles")   ? tr("Subtitles")
                          : m.task == QLatin1String("translate") ? tr("Translation")
                          : m.task == QLatin1String("voice")     ? tr("Voice-over")
+                         : m.task == QLatin1String("understand") ? tr("Smart clip choice")
                                                                 : tr("Background removal"));
         item->setText(2, m.approxMB >= 1000 ? QStringLiteral("%1 GB").arg(m.approxMB / 1024.0, 0, 'f', 1)
                                             : QStringLiteral("%1 MB").arg(m.approxMB));

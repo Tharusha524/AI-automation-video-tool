@@ -183,6 +183,11 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     m_canvas = new QComboBox(this);
     m_beatSync = new QCheckBox(tr("Cut scenes and entrances on the music's beats"), this);
     m_beatSync->setChecked(true);
+    m_bestMoments = new QCheckBox(tr("Use the best moments of each video (sharp, well lit, steady)"), this);
+    m_bestMoments->setChecked(true);
+    m_smartOrder = new QCheckBox(tr("Smart order: best shot first, similar shots together, skip duplicates and bad clips"), this);
+    m_smartOrder->setToolTip(tr("Uses the AI model CLIP when it is set up (Tools → AI Model Manager); "
+                                "without it, clips are ordered by picture quality."));
     m_sceneLength = new QDoubleSpinBox(this);
     m_sceneLength->setRange(0, 30);
     m_sceneLength->setDecimals(1);
@@ -194,6 +199,8 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
     options->addRow(tr("Project name"), m_name);
     options->addRow(tr("Canvas"), m_canvas);
     options->addRow(tr("Music"), m_beatSync);
+    options->addRow(tr("Clips"), m_bestMoments);
+    options->addRow(QString(), m_smartOrder);
     options->addRow(tr("Scene length"), m_sceneLength);
     options->addRow(tr("Colour look"), m_look);
 
@@ -698,6 +705,8 @@ TemplateRequest TemplateWizard::request() const
         }
     }
     r.beatSync = m_beatSync->isChecked();
+    r.bestMoments = m_bestMoments->isChecked();
+    r.smartOrder = m_smartOrder->isChecked();
     r.sceneSeconds = m_sceneLength->isEnabled() ? m_sceneLength->value() : 0.0;
     r.look = m_look->currentData().toString();
     r.newProject = m_destination->currentIndex() == 0;

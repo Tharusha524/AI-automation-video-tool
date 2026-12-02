@@ -8,6 +8,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <climits>
 #include <queue>
 
 namespace mf {
@@ -179,6 +180,97 @@ QString SentencePieceBpe::decode(const QVector<qint64>& ids) const
 }
 
 qint64 SentencePieceBpe::languageId(const QString& code) const { return m_languages.value(code.toLower(), -1); }
+
+// ================================================================ CLIP BPE
+bool ClipBpe::load(const QString& vocabJson, const QString& mergesTxt, QString* error)
+{
+    QFile v(vocabJson), m(mergesTxt);
+    if (!v.open(QIODevice::ReadOnly) || !m.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("Cannot open the CLIP tokenizer files.");
+        return false;
+    }
+    m_vocab.clear();
+    m_ranks.clear();
+    const QJsonObject o = QJsonDocument::fromJson(v.readAll()).object();
+    for (auto it = o.begin(); it != o.end(); ++it)
+        m_vocab.insert(it.key(), it.value().toInteger());
+    int rank = 0;
+    const QList<QByteArray> lines = m.readAll().split('\n');
+    for (int i = 1; i < lines.size(); ++i) { // line 0 is "#version"
+        const QString l = QString::fromUtf8(lines[i]).trimmed();
+        if (!l.isEmpty())
+            m_ranks.insert(l, rank++);
+    }
+    // Bytes -> characters: printable bytes map to themselves, the rest to 256+n.
+    int n = 0;
+    for (int b = 0; b < 256; ++b) {
+        const bool keep = (b >= '!' && b <= '~') || (b >= 0xA1 && b <= 0xAC) || (b >= 0xAE && b <= 0xFF);
+        m_byteChar[b] = QString(QChar(keep ? b : 256 + n++));
+    }
+    m_start = m_vocab.value(QStringLiteral("<|startoftext|>"), 49406);
+    m_end = m_vocab.value(QStringLiteral("<|endoftext|>"), 49407);
+    if (m_vocab.isEmpty() || m_ranks.isEmpty()) {
+        if (error) *error = QStringLiteral("The CLIP tokenizer files are empty.");
+        return false;
+    }
+    return true;
+}
+
+QStringList ClipBpe::bpe(const QString& token) const
+{
+    QStringList word;
+    for (int i = 0; i < token.size(); ++i)
+        word << token.mid(i, 1);
+    word.last() += QStringLiteral("</w>");
+    while (word.size() > 1) {
+        int best = -1, bestRank = INT_MAX;
+        for (int i = 0; i + 1 < word.size(); ++i) {
+            const auto it = m_ranks.constFind(word[i] + QLatin1Char(' ') + word[i + 1]);
+            if (it != m_ranks.constEnd() && *it < bestRank) {
+                bestRank = *it;
+                best = i;
+            }
+        }
+        if (best < 0)
+            break;
+        // Merge every occurrence of this pair (left to right), like the original.
+        const QString a = word[best], b = word[best + 1];
+        QStringList merged;
+        for (int i = 0; i < word.size();) {
+            if (i + 1 < word.size() && word[i] == a && word[i + 1] == b) {
+                merged << a + b;
+                i += 2;
+            } else {
+                merged << word[i++];
+            }
+        }
+        word = merged;
+    }
+    return word;
+}
+
+QVector<qint64> ClipBpe::encode(const QString& text) const
+{
+    QVector<qint64> ids{m_start};
+    QString t = text.simplified().toLower();
+    static const QRegularExpression pat(
+        QString::fromUtf8(R"(<\|startoftext\|>|<\|endoftext\|>|'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    auto it = pat.globalMatch(t);
+    while (it.hasNext() && ids.size() < 76) {
+        const QByteArray utf8 = it.next().captured(0).toUtf8();
+        QString chars;
+        for (char c : utf8)
+            chars += m_byteChar[uchar(c)];
+        for (const QString& piece : bpe(chars)) {
+            if (ids.size() >= 76)
+                break;
+            ids.push_back(m_vocab.value(piece, m_end));
+        }
+    }
+    ids.push_back(m_end);
+    return ids;
+}
 
 // ================================================================ VITS voice
 bool VitsVoice::load(const QString& path, QString* error)

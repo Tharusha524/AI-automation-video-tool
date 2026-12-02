@@ -2,6 +2,8 @@
 
 #include "MotionPath.h"
 #include "SaveTemplateDialog.h"
+#include "SmartClips.h"
+#include "VideoDecoder.h"
 #include "VideoMatte.h"
 
 #include "AiDialogs.h"
@@ -60,6 +62,9 @@
 #include <QFutureWatcher>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QScopeGuard>
 #include <QInputDialog>
 #include <QLabel>
@@ -1928,6 +1933,116 @@ QString MainWindow::saveTimelineAsTemplate(const TemplateBuildSpec& spec)
     return path;
 }
 
+QHash<QString, ClipAnalysis> MainWindow::analyseClips(const QStringList& mediaIds, bool withAi, bool* cancelled)
+{
+    QHash<QString, ClipAnalysis> out;
+    if (cancelled)
+        *cancelled = false;
+    if (!m_project)
+        return out;
+    const auto freeModels = qScopeGuard([this] { releaseAiModels(); });
+    // CLIP (optional): describes what each clip shows.
+    QString clipDir;
+    if (withAi) {
+        const QString model = configuredModel(m_settings, QStringLiteral("understand"));
+        if (!model.isEmpty() && ai().supportsClip())
+            clipDir = QFileInfo(model).absolutePath();
+    }
+    const QDir cacheDir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("clip-analysis")));
+    QDir().mkpath(cacheDir.path());
+    struct Job {
+        QString id, path, key, cacheFile;
+        bool video = false;
+        ClipAnalysis result;
+    };
+    QVector<Job> jobs;
+    QSet<QString> done;
+    for (const QString& id : mediaIds) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m || m->missing || done.contains(id) || (m->type != MediaType::Video && m->type != MediaType::Image))
+            continue;
+        done.insert(id);
+        const QFileInfo fi(m->path);
+        Job j;
+        j.id = id;
+        j.path = m->path;
+        j.video = m->type == MediaType::Video;
+        j.key = QStringLiteral("%1|%2|%3").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch());
+        j.cacheFile = cacheDir.filePath(QString::fromLatin1(QCryptographicHash::hash(j.key.toUtf8(), QCryptographicHash::Sha1).toHex()) +
+                                        QStringLiteral(".json"));
+        if (m_clipAnalyses.contains(j.key)) {
+            j.result = m_clipAnalyses.value(j.key);
+        } else if (QFile f(j.cacheFile); f.open(QIODevice::ReadOnly)) {
+            j.result = ClipAnalysis::fromJson(QJsonDocument::fromJson(f.readAll()).object());
+        }
+        jobs.push_back(j);
+    }
+    QVector<int> todo;
+    for (int i = 0; i < jobs.size(); ++i)
+        if (!jobs[i].result.valid || (!clipDir.isEmpty() && jobs[i].result.embedding.isEmpty()))
+            todo << i;
+    if (!todo.isEmpty()) {
+        QVector<float> good, bad;
+        const bool ok = runBusy(tr("Finding the best moments of %n clip(s)…", nullptr, int(todo.size())), int(todo.size()) * 100,
+                                [&](std::atomic<int>& progress, const std::atomic<bool>& cancel) {
+            if (!clipDir.isEmpty()) {
+                good = ai().clipTextEmbedding(clipDir, QStringLiteral("a beautiful, sharp, high quality photo"));
+                bad = ai().clipTextEmbedding(clipDir, QStringLiteral("a blurry, dark, low quality photo"));
+            }
+            for (int n = 0; n < todo.size() && !cancel; ++n) {
+                Job& j = jobs[todo[n]];
+                if (!j.result.valid)
+                    j.result = analyseClip(j.path, j.video, &cancel, [&](double f) { progress = n * 100 + int(f * 90); });
+                if (!clipDir.isEmpty() && j.result.valid && j.result.embedding.isEmpty() && !cancel) {
+                    // The clip's best-looking moment describes it.
+                    QImage frame;
+                    if (j.video) {
+                        Flicks at = 0;
+                        float best = -1;
+                        for (const MomentSample& s : j.result.samples)
+                            if (s.score > best) {
+                                best = s.score;
+                                at = s.time;
+                            }
+                        VideoDecoder dec;
+                        if (dec.open(j.path, 2))
+                            frame = dec.frameAt(at, QSize(448, 448));
+                    } else {
+                        frame = QImage(j.path);
+                    }
+                    j.result.embedding = ai().clipImageEmbedding(clipDir, frame);
+                    // CLIP's opinion of the picture adds to the classic quality.
+                    if (!j.result.embedding.isEmpty() && !good.isEmpty() && !bad.isEmpty()) {
+                        const double g = similarity(j.result.embedding, good), b = similarity(j.result.embedding, bad);
+                        const double p = 1.0 / (1.0 + std::exp(-100.0 * (g - b)));
+                        j.result.quality = 0.6 * j.result.quality + 0.4 * p;
+                    }
+                }
+                progress = (n + 1) * 100;
+            }
+        });
+        if (!ok) {
+            if (cancelled)
+                *cancelled = true;
+            return {};
+        }
+        for (int i : todo) {
+            const Job& j = jobs[i];
+            if (!j.result.valid)
+                continue;
+            QFile f(j.cacheFile);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                f.write(QJsonDocument(j.result.toJson()).toJson(QJsonDocument::Compact));
+        }
+    }
+    for (const Job& j : jobs)
+        if (j.result.valid) {
+            m_clipAnalyses.insert(j.key, j.result);
+            out.insert(j.id, j.result);
+        }
+    return out;
+}
+
 bool MainWindow::createFromTemplate(const TemplateRequest& req)
 {
     // 0. Destination.
@@ -2020,6 +2135,32 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
         in.lists[it.key()] = ids;
     }
 
+    // 2b. Smart clip choice: best moments of each video, smart order.
+    QStringList smartNotes;
+    if (req.bestMoments || req.smartOrder) {
+        QStringList ids;
+        for (const QString& id : in.media)
+            ids << id;
+        for (const QStringList& l : in.lists)
+            ids << l;
+        bool cancelled = false;
+        const QHash<QString, ClipAnalysis> moments = analyseClips(ids, req.smartOrder, &cancelled);
+        if (cancelled) {
+            statusBar()->showMessage(tr("Video creation cancelled."), 5000);
+            return false;
+        }
+        if (req.bestMoments)
+            in.moments = moments;
+        if (req.smartOrder)
+            for (auto it = in.lists.begin(); it != in.lists.end(); ++it) {
+                const SmartOrderResult so = smartOrder(it.value(), moments);
+                it.value() = so.ids;
+                for (int i = 0; i < so.skipped.size(); ++i)
+                    if (const MediaItem* m = project.findMedia(so.skipped[i]))
+                        smartNotes << tr("Left out \"%1\": %2").arg(m->displayName(), so.reasons.value(i));
+            }
+    }
+
     // 3. Music analysis (cached on disk after the first time).
     const BeatInfo* beats = nullptr;
     for (const TemplateSlot& s : req.tpl.inputs) {
@@ -2073,7 +2214,11 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     rebuildRenderContext();
     m_timelinePanel->timeline()->zoomToFit();
     m_engine->seek(0);
+    for (const QString& n : smartNotes)
+        qInfo().noquote() << "Smart order:" << n;
     QString summary = tr("Created \"%1\": %2 s").arg(req.tpl.name).arg(time::toSeconds(r.duration), 0, 'f', 1);
+    if (!smartNotes.isEmpty())
+        summary += tr(", %n clip(s) left out", nullptr, int(smartNotes.size()));
     if (r.scenes > 0)
         summary += tr(", %n scene(s)", nullptr, r.scenes);
     if (r.bpm > 0)

@@ -162,6 +162,9 @@ Built before the release so nothing from the feature list is missing.
 | **Translate Subtitles (AI, offline)**: M2M-100, 100 languages (English ↔ Sinhala, Tamil, Hindi...); new subtitle track with the same timing and style, original hidden; one undo step | `TextTokenizers.*` (tokenizer), plugin `generate`, `translateSubtitles` | tokenizer identical to the reference on 11 test sentences; translations identical to the Python reference of the same model; app flow test |
 | **Sinhala Voice-over (AI, offline)**: two voices (Roshan, Sanuki), speed 50–200 %, sentence pauses; WAV on a new audio track at the playhead; optional subtitles timed to the voice | `VitsVoice` (romaniser), plugin `synthesize`, `addVoiceOver` | romanisation and letter ids identical to the reference (6 sentences × 2 voices); length matches the original model's reading; app flow test |
 | **Remove Background for video (AI)**: every frame of the clip's range is cut out (U²-Net) into a transparent ProRes 4444 .mov; runs in the background (status-bar progress, Cancel); the clip switches to the cut-out in one undo step, animation stays in place | `VideoMatte.*`, `FrameWriter.*`, `MainWindow::removeVideoBackground` | test (subject kept, background transparent, cancel leaves nothing, undo) |
+| **Best moments** (no AI): each video is scored 4×/s for sharpness, exposure, colour, steadiness (camera shake, from 3×3 block motion) and shot changes; each template scene takes the best stretch that does not cross a shot change (before: a fixed part, skipping the first 10 %). Cached on disk | `ClipAnalysis.*`, `GeneratorInput::moments` | tests with a video made of blurry / sharp / shaky / dark parts; 1080p: ~0.1 s per second of video |
+| **Smart order** (option in the wizard): best shot first, strong shot last, similar shots together, near-duplicates and clearly bad clips left out (only when at least 3 good ones remain) | `SmartClips.*` | tests |
+| **CLIP (AI, optional)** understands what clips show: similar shots grouped, duplicates found, picture quality rated; tokenizer identical to the reference, embeddings match the Python reference of the same model | `ClipBpe`, plugin `runModel`, `AiService::clipImageEmbedding` | tests incl. a beach picture vs a page of text |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
@@ -181,7 +184,8 @@ Built before the release so nothing from the feature list is missing.
 | Hardware decoding | Only if a driver update makes it faster than software |
 | Faster video background removal | Built, but slow: ~1 s per frame at small sizes on this PC (a 10 s clip at 30 fps takes ~5 min, in the background). A faster model would help |
 | MODNet portrait matting | Not used: its original license is non-commercial |
-| Depth from photos, smart clip selection (CLIP) | Possible later with the same plugin; models are on the PC |
+| Depth from photos | Possible later with the same plugin |
+| Choosing moments by meaning (e.g. "the moment the person smiles") | Later: best moments are picked by picture quality; CLIP describes whole clips |
 | Sinhala voice reads digits only as words (numbers must be written out) | Number-to-words later |
 | Track (bus) volume and effects | Later (clip EQ, compressor, volume, fades, pan, ducking, loudness and limiter are done) |
 

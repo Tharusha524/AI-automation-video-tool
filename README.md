@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 9 of 10 complete, plus the remaining features (speed ramps, audio EQ/compressor, motion paths, pen masks, Save Timeline as Template, AI subtitle translation, Sinhala voice-over, video background removal). Next: the installer (Phase 10). See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 9 of 10 complete, plus the remaining features (speed ramps, audio EQ/compressor, motion paths, pen masks, Save Timeline as Template, AI subtitle translation, Sinhala voice-over, video background removal, smart clip choice: best moments and smart order). Next: the installer (Phase 10). See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 

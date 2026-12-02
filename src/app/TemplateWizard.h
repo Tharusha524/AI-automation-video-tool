@@ -46,6 +46,8 @@ struct TemplateRequest {
     QHash<QString, QString> files;          // Image / Media / Audio slots
     QHash<QString, QStringList> fileLists;  // MediaList slots
     bool beatSync = true;
+    bool bestMoments = true;                // use the best part of each video
+    bool smartOrder = false;                // best first, similar together, skip duplicates / bad clips
     double sceneSeconds = 0;                // 0 = template default
     QString look;                           // "" = template default
     bool newProject = true;
@@ -103,6 +105,8 @@ private:
     QLineEdit* m_name = nullptr;
     QComboBox* m_canvas = nullptr;
     QCheckBox* m_beatSync = nullptr;
+    QCheckBox* m_bestMoments = nullptr;
+    QCheckBox* m_smartOrder = nullptr;
     QDoubleSpinBox* m_sceneLength = nullptr;
     QComboBox* m_look = nullptr;
     QLabel* m_status = nullptr;

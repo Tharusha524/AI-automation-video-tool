@@ -371,6 +371,55 @@ int synthesize(const char* modelPath, const long long* ids, int count, float noi
     }
 }
 
+// --------------------------------------------------------------- generic one-input models
+std::mutex g_runMutex;
+std::vector<std::pair<std::string, std::unique_ptr<Ort::Session>>> g_runSessions; // a few, most recent last
+
+int runModel(const char* modelPath, int dtype, const void* data, const long long* dims, int ndims, float* out, int outLen,
+             int* outCount, int threads, char* err, int errLen)
+{
+    try {
+        std::lock_guard lk(g_runMutex);
+        if (outCount)
+            *outCount = 0;
+        Ort::Session* s = nullptr;
+        for (auto& [p, sess] : g_runSessions)
+            if (p == modelPath)
+                s = sess.get();
+        if (!s) {
+            if (g_runSessions.size() >= 3)
+                g_runSessions.erase(g_runSessions.begin());
+            g_runSessions.emplace_back(modelPath, openSession(modelPath, threads));
+            s = g_runSessions.back().second.get();
+        }
+        std::vector<int64_t> shape(dims, dims + ndims);
+        size_t count = 1;
+        for (int64_t d : shape)
+            count *= size_t(std::max<int64_t>(0, d));
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::Value input = dtype == 1
+                               ? Ort::Value::CreateTensor<int64_t>(mem, static_cast<int64_t*>(const_cast<void*>(data)), count,
+                                                                   shape.data(), shape.size())
+                               : Ort::Value::CreateTensor<float>(mem, static_cast<float*>(const_cast<void*>(data)), count,
+                                                                 shape.data(), shape.size());
+        Ort::AllocatorWithDefaultOptions alloc;
+        const auto inName = s->GetInputNameAllocated(0, alloc);
+        const auto outName = s->GetOutputNameAllocated(0, alloc);
+        const char* inNames[] = {inName.get()};
+        const char* outNames[] = {outName.get()};
+        auto res = s->Run(Ort::RunOptions{nullptr}, inNames, &input, 1, outNames, 1);
+        const size_t n = res[0].GetTensorTypeAndShapeInfo().GetElementCount();
+        const float* v = res[0].GetTensorData<float>();
+        std::copy(v, v + std::min(n, size_t(std::max(0, outLen))), out);
+        if (outCount)
+            *outCount = int(n);
+        return 0;
+    } catch (const std::exception& e) {
+        setError(err, errLen, std::string("The model could not run: ") + e.what());
+        return 1;
+    }
+}
+
 void release()
 {
     {
@@ -396,9 +445,13 @@ void release()
         g_tts.reset();
         g_ttsPath.clear();
     }
+    {
+        std::lock_guard lk(g_runMutex);
+        g_runSessions.clear();
+    }
 }
 
-const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release};
+const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release, runModel};
 
 } // namespace
 

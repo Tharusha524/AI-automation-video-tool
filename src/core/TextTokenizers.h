@@ -48,6 +48,22 @@ private:
     qint64 m_bos = 0, m_pad = 1, m_eos = 2, m_unk = 3, m_start = 2;
 };
 
+// CLIP's text tokenizer (byte-level BPE; vocab.json + merges.txt).
+class ClipBpe {
+public:
+    bool load(const QString& vocabJson, const QString& mergesTxt, QString* error = nullptr);
+    bool isLoaded() const { return !m_vocab.isEmpty(); }
+    // <start> + tokens + <end>, at most 77 ids.
+    QVector<qint64> encode(const QString& text) const;
+
+private:
+    QStringList bpe(const QString& word) const;
+    QHash<QString, qint64> m_vocab;
+    QHash<QString, int> m_ranks; // "a b" -> merge rank
+    QString m_byteChar[256];     // byte -> printable character (GPT-2 style)
+    qint64 m_start = 49406, m_end = 49407;
+};
+
 class VitsVoice {
 public:
     bool load(const QString& voiceJsonPath, QString* error = nullptr);

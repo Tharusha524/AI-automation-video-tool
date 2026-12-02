@@ -1,0 +1,274 @@
+// Smart clip choice: ordering, CLIP, and the generator / app using the best moments.
+#include "AiService.h"
+#include "AppSettings.h"
+#include "ClipAnalysis.h"
+#include "MainWindow.h"
+#include "MediaImporter.h"
+#include "Project.h"
+#include "SmartClips.h"
+#include "TemplateEngine.h"
+#include "TemplateWizard.h"
+#include "TestMedia.h"
+#include "TextTokenizers.h"
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QProcess>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+using namespace mf;
+
+namespace {
+constexpr Flicks S = kFlicksPerSecond;
+const QString kClipDir = QStringLiteral("D:/devtools/models/clip");
+
+// Same video as test_moments.cpp: 0-2 s blurry, 2-4 s sharp and steady,
+// 4-6 s another shot (shaky), 6-8 s dark.
+QString momentsVideo()
+{
+    const QString f = QDir(test::media().dir).filePath("moments_8s.mp4");
+    if (!QFileInfo::exists(f)) {
+        QProcess p;
+        p.start(QStringLiteral(MF_TEST_FFMPEG_EXE),
+                {"-hide_banner", "-loglevel", "error", "-y",
+                 "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2",
+                 "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2",
+                 "-f", "lavfi", "-i", "testsrc=s=400x300:r=25:d=2",
+                 "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2",
+                 "-filter_complex",
+                 "[0]gblur=sigma=6[a];"
+                 "[2]crop=320:240:x='40+30*sin(n*1.7)':y='30+25*cos(n*2.3)'[c];"
+                 "[3]lutrgb=r=val*0.12:g=val*0.12:b=val*0.12[d];"
+                 "[a][1][c][d]concat=n=4:v=1:a=0,format=yuv420p",
+                 "-c:v", "libopenh264", "-b:v", "1500k", f});
+        p.waitForFinished(120000);
+    }
+    return f;
+}
+
+QVector<float> unit(std::initializer_list<float> v)
+{
+    QVector<float> e(v);
+    double n = 0;
+    for (float x : e)
+        n += x * x;
+    for (float& x : e)
+        x = float(x / std::sqrt(n));
+    return e;
+}
+
+ClipAnalysis fake(double quality, QVector<float> emb = {})
+{
+    ClipAnalysis a;
+    a.valid = true;
+    a.quality = quality;
+    a.embedding = emb;
+    return a;
+}
+
+// Slideshow template: one scene of 1.5 s per clip.
+TemplateDef slideshow()
+{
+    const QByteArray json = R"({"format":"MotionForgeTemplate","version":1,"id":"t-moments","name":"Moments",
+        "slots":[{"id":"clips","type":"media-list","label":"Clips","required":true}],
+        "sections":[{"name":"body","repeat":"clips","sceneDuration":1.5,
+                     "layers":[{"kind":"media","layer":0,"media":"{{item}}"}]}]})";
+    return TemplateDef::fromJson(QJsonDocument::fromJson(json).object(), nullptr);
+}
+
+QString addMediaTo(Project& p, const QString& path)
+{
+    const ImportOutcome o = MediaImporter::importOne(path, nullptr);
+    EXPECT_TRUE(o.error.isEmpty()) << o.error.toStdString();
+    p.insertMedia(p.mediaCount(), o.item);
+    return o.item.id;
+}
+
+Clip firstMedia(const GeneratorResult& g)
+{
+    for (const Track& t : g.tracks)
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Media && t.type == TrackType::Video)
+                return c;
+    return Clip{};
+}
+} // namespace
+
+TEST(SmartClips, OrderSkipsDuplicatesAndBadClips)
+{
+    QHash<QString, ClipAnalysis> a;
+    a["beach1"] = fake(0.8, unit({1, 0.1f, 0}));
+    a["beach2"] = fake(0.6, unit({1, 0.5f, 0.3f}));        // similar to beach1, not a copy
+    a["beach1copy"] = fake(0.7, unit({1, 0.1f, 0.001f})); // near-identical to beach1
+    a["party1"] = fake(0.9, unit({0, 1, 0}));
+    a["party2"] = fake(0.5, unit({0.3f, 1, 0.4f}));
+    a["blurry"] = fake(0.1, unit({0, 0, 1}));
+    a["food"] = fake(0.85, unit({0.2f, 0.2f, 1}));
+    const SmartOrderResult r =
+        smartOrder({"beach1", "beach2", "beach1copy", "party1", "party2", "blurry", "food", "beach1"}, a);
+    EXPECT_TRUE(r.skipped.contains("beach1copy")) << "near-duplicate left out";
+    EXPECT_TRUE(r.skipped.contains("blurry")) << "bad clip left out";
+    EXPECT_EQ(r.ids.count("beach1"), 1) << "the same clip only once";
+    ASSERT_EQ(r.ids.size(), 5);
+    EXPECT_EQ(r.ids.first(), "party1") << "best first";
+    EXPECT_EQ(r.ids.last(), "food") << "strong ending";
+    EXPECT_EQ(r.ids[1], "party2") << "similar shots together";
+    EXPECT_EQ(std::abs(r.ids.indexOf("beach1") - r.ids.indexOf("beach2")), 1);
+    // Few clips: nothing bad is left out (the video needs them).
+    EXPECT_EQ(smartOrder({"blurry", "beach1", "party1"}, a).ids.size(), 3);
+    // Two clips: the better one first.
+    EXPECT_EQ(smartOrder({"blurry", "beach1"}, a).ids, QStringList({"beach1", "blurry"}));
+    // Order off: only skipping.
+    SmartOrderOptions keepOrder;
+    keepOrder.reorder = false;
+    EXPECT_EQ(smartOrder({"beach2", "party2", "food", "beach1"}, a, keepOrder).ids,
+              QStringList({"beach2", "party2", "food", "beach1"}));
+}
+
+TEST(AiText, ClipTokenizerMatchesTheReference)
+{
+    QFile f(QDir(kClipDir).filePath("clip_test.json"));
+    if (!f.open(QIODevice::ReadOnly))
+        GTEST_SKIP() << "CLIP model not installed";
+    const QJsonObject ref = QJsonDocument::fromJson(f.readAll()).object();
+    ClipBpe tok;
+    QString err;
+    ASSERT_TRUE(tok.load(QDir(kClipDir).filePath("vocab.json"), QDir(kClipDir).filePath("merges.txt"), &err))
+        << err.toStdString();
+    const QJsonObject ids = ref.value("ids").toObject();
+    ASSERT_GE(ids.size(), 5);
+    for (auto it = ids.begin(); it != ids.end(); ++it) {
+        QStringList want, got;
+        for (const QJsonValue& v : it.value().toArray())
+            want << QString::number(v.toInteger());
+        for (qint64 id : tok.encode(it.key()))
+            got << QString::number(id);
+        EXPECT_EQ(got.join(' ').toStdString(), want.join(' ').toStdString()) << it.key().toStdString();
+    }
+}
+
+TEST(AiPlugin, ClipUnderstandsPictures)
+{
+    AiService ai;
+    QFile f(QDir(kClipDir).filePath("clip_test.json"));
+    if (!ai.supportsClip() || !f.open(QIODevice::ReadOnly))
+        GTEST_SKIP() << "AI plugin or CLIP model not available";
+    const QJsonObject ref = QJsonDocument::fromJson(f.readAll()).object();
+    auto refVec = [](const QJsonArray& a) {
+        QVector<float> v;
+        double n = 0;
+        for (const QJsonValue& x : a) {
+            v << float(x.toDouble());
+            n += x.toDouble() * x.toDouble();
+        }
+        for (float& x : v)
+            x = float(x / std::sqrt(n));
+        return v;
+    };
+    // Same numbers as the Python reference run of the same model.
+    const QJsonObject texts = ref.value("text_embeds").toObject();
+    for (auto it = texts.begin(); it != texts.end(); ++it) {
+        QString err;
+        const QVector<float> e = ai.clipTextEmbedding(kClipDir, it.key(), &err);
+        ASSERT_EQ(e.size(), 512) << err.toStdString();
+        EXPECT_GT(similarity(e, refVec(it.value().toArray())), 0.999) << it.key().toStdString();
+    }
+    const QImage beach(QDir(kClipDir).filePath("clip_test.png"));
+    ASSERT_FALSE(beach.isNull());
+    const QVector<float> img = ai.clipImageEmbedding(kClipDir, beach);
+    ASSERT_EQ(img.size(), 512);
+    // (Qt's resize differs slightly from PIL's bicubic.)
+    EXPECT_GT(similarity(img, refVec(ref.value("image_embed").toArray())), 0.97);
+    // It understands: a beach-like picture vs a page of text.
+    QImage doc(400, 300, QImage::Format_RGB32);
+    doc.fill(Qt::white);
+    {
+        QPainter p(&doc);
+        p.setPen(Qt::black);
+        QFont font = p.font();
+        font.setPixelSize(16);
+        p.setFont(font);
+        for (int i = 0; i < 14; ++i)
+            p.drawText(20, 24 + i * 20, QStringLiteral("The quarterly report shows revenue and costs for each region."));
+    }
+    const QVector<float> docE = ai.clipImageEmbedding(kClipDir, doc);
+    const QVector<float> tBeach = ai.clipTextEmbedding(kClipDir, "a photo of a beach and the sea");
+    const QVector<float> tDoc = ai.clipTextEmbedding(kClipDir, "a page of printed text");
+    EXPECT_GT(similarity(img, tBeach), similarity(img, tDoc));
+    EXPECT_GT(similarity(docE, tDoc), similarity(docE, tBeach));
+    EXPECT_LT(similarity(img, docE), 0.9) << "different pictures, different descriptions";
+}
+
+TEST(Moments, GeneratedVideoUsesTheBestMoments)
+{
+    Project p;
+    const QString id = addMediaTo(p, momentsVideo());
+    const TemplateDef tpl = slideshow();
+    ASSERT_FALSE(tpl.id.isEmpty());
+    GeneratorInput in;
+    in.lists["clips"] = {id};
+    in.beatSync = false;
+    // Without analysis: the old fixed rule (skip 10 %) lands in the blurry part.
+    GeneratorResult r = generateVideo(tpl, in, p, nullptr);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_LT(firstMedia(r).sourceIn, 2 * S);
+    // With analysis: the sharp, steady part.
+    in.moments[id] = analyseClip(p.findMedia(id)->path, true);
+    r = generateVideo(tpl, in, p, nullptr);
+    ASSERT_TRUE(r.ok);
+    const Clip c = firstMedia(r);
+    EXPECT_GE(c.sourceIn, 2 * S - S / 10);
+    EXPECT_LE(c.sourceIn + c.duration, 4 * S + S / 10) << "start " << time::toSeconds(c.sourceIn);
+}
+
+TEST(MainWindow, CreateVideoPicksBestMomentsAndOrdersClips)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    TemplateRequest req;
+    req.tpl = slideshow();
+    // A dark, blurry clip and the mixed clip (whose best part is sharp and steady).
+    const QString dark = QDir(test::media().dir).filePath("moments_dark.mp4");
+    if (!QFileInfo::exists(dark)) {
+        QProcess pr;
+        pr.start(QStringLiteral(MF_TEST_FFMPEG_EXE),
+                 {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=3", "-vf",
+                  "lutrgb=r=val*0.1:g=val*0.1:b=val*0.1,gblur=sigma=4,format=yuv420p", "-c:v", "libopenh264", dark});
+        pr.waitForFinished(60000);
+    }
+    req.fileLists["clips"] = {dark, momentsVideo()};
+    req.beatSync = false;
+    req.bestMoments = true;
+    req.smartOrder = true;
+    req.projectName = "Smart";
+    req.canvas = QSize(640, 360);
+    ASSERT_TRUE(w.createFromTemplate(req));
+    QVector<Clip> clips;
+    for (const Track& t : w.project()->timeline()->tracks())
+        if (t.type == TrackType::Video)
+            for (const Clip& c : t.clips)
+                if (c.kind == ClipKind::Media)
+                    clips << c;
+    ASSERT_EQ(clips.size(), 2) << "with only a few clips nothing is left out";
+    std::sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) { return a.start < b.start; });
+    const MediaItem* first = w.project()->findMedia(clips[0].mediaId);
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(first->path.endsWith("moments_8s.mp4")) << "the better clip comes first";
+    EXPECT_GE(clips[0].sourceIn, 2 * S - S / 10) << "and from its best part";
+    // The analysis is cached: the second time is instant.
+    QElapsedTimer t;
+    t.start();
+    const QHash<QString, ClipAnalysis> again = w.analyseClips({clips[0].mediaId, clips[1].mediaId}, false);
+    EXPECT_EQ(again.size(), 2);
+    EXPECT_LT(t.elapsed(), 500);
+}
