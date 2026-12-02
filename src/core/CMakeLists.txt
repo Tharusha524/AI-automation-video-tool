@@ -12,6 +12,7 @@ add_library(mf_core STATIC
     AudioGain.h AudioGain.cpp
     SpeedRamp.h SpeedRamp.cpp
     TextTokenizers.h TextTokenizers.cpp
+    SpeechText.h SpeechText.cpp
     MotionPath.h MotionPath.cpp
     Particles.h Particles.cpp
     Subtitles.h Subtitles.cpp

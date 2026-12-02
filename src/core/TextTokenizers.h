@@ -11,6 +11,7 @@
 // (tokenizer_test.tsv, tokens_test.tsv).
 
 #include <QHash>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -83,6 +84,8 @@ public:
     QVector<qint64> ids(const QString& text) const;
     // Splits long text into sentences the model reads well.
     static QStringList sentences(const QString& text);
+    // How many of the ids are letters (not blanks, spaces or punctuation).
+    int letterCount(const QVector<qint64>& ids) const;
 
 private:
     QString m_name, m_language;
@@ -91,6 +94,7 @@ private:
     qint64 m_blank = 0;
     float m_noise = 0.667f, m_length = 1.0f, m_noiseW = 0.8f;
     QHash<QString, qint64> m_letters; // one character -> id
+    QSet<qint64> m_letterIds;          // ids of real letters
     QStringList m_drop;
     QVector<QVector<std::pair<QString, QString>>> m_passes; // longest first
 };

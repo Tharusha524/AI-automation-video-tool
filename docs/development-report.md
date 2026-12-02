@@ -166,6 +166,7 @@ Built before the release so nothing from the feature list is missing.
 | **Smart order** (option in the wizard): best shot first, strong shot last, similar shots together, near-duplicates and clearly bad clips left out (only when at least 3 good ones remain) | `SmartClips.*` | tests |
 | **CLIP (AI, optional)** understands what clips show: similar shots grouped, duplicates found, picture quality rated; tokenizer identical to the reference, embeddings match the Python reference of the same model | `ClipBpe`, plugin `runModel`, `AiService::clipImageEmbedding` | tests incl. a beach picture vs a page of text |
 | **Look for** (CLIP, optional): pick the moments / clips that show what you ask ("people smiling", "a product close-up"...); blurry or dark frames can never win | `applyWish`, `MainWindow::applyLookFor`, wizard | test with a video of beach / blurry text / sharp text parts |
+| **Sinhala voice reads numbers and English**: numbers, money, %, dates, times, phone numbers and English words (CMU dictionary, same voice) are turned into sayable words before the voice | `SpeechText.*`, `AiService::speak` | 30+ cases, real voice test |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
@@ -187,7 +188,7 @@ Built before the release so nothing from the feature list is missing.
 | MODNet portrait matting | Not used: its original license is non-commercial |
 | Depth from photos | Possible later with the same plugin |
 | Choosing moments by meaning (e.g. "the moment the person smiles") | Later: best moments are picked by picture quality; CLIP describes whole clips |
-| Sinhala voice reads digits only as words (numbers must be written out) | Number-to-words later |
+| Sinhala number words, dates and times follow common spoken forms | Should be checked by a native speaker; easy to adjust in `SpeechText.cpp` |
 | Track (bus) volume and effects | Later (clip EQ, compressor, volume, fades, pan, ducking, loudness and limiter are done) |
 
 ## Known issues / limitations

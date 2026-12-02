@@ -20,6 +20,7 @@ add_library(mf_ui STATIC
     AiService.h AiService.cpp
     AiDialogs.h AiDialogs.cpp
     ${CMAKE_SOURCE_DIR}/resources/about.qrc
+    ${CMAKE_SOURCE_DIR}/resources/tts.qrc
     LayerOps.h LayerOps.cpp
     PathEditing.h PathEditing.cpp
     SaveTemplateDialog.h SaveTemplateDialog.cpp

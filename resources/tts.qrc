@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/tts">
+        <file alias="cmudict.dict" compress-algo="zlib">tts/cmudict.dict</file>
+        <file alias="CMUDICT-LICENSE.txt">tts/CMUDICT-LICENSE.txt</file>
+    </qresource>
+</RCC>

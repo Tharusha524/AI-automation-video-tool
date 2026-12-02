@@ -291,8 +291,12 @@ bool VitsVoice::load(const QString& path, QString* error)
     m_noiseW = float(o.value("noise_dp").toDouble(0.8));
     m_letters.clear();
     const QJsonObject letters = o.value("letters").toObject();
-    for (auto it = letters.begin(); it != letters.end(); ++it)
+    m_letterIds.clear();
+    for (auto it = letters.begin(); it != letters.end(); ++it) {
         m_letters.insert(it.key(), it.value().toInteger());
+        if (!it.key().isEmpty() && it.key()[0].isLetter())
+            m_letterIds.insert(it.value().toInteger());
+    }
     m_drop.clear();
     for (const QJsonValue& v : o.value("drop").toArray())
         m_drop << v.toString();
@@ -348,14 +352,56 @@ QVector<qint64> VitsVoice::ids(const QString& text) const
     return out;
 }
 
+int VitsVoice::letterCount(const QVector<qint64>& ids) const
+{
+    int n = 0;
+    for (qint64 id : ids)
+        n += m_letterIds.contains(id);
+    return n;
+}
+
 QStringList VitsVoice::sentences(const QString& text)
 {
     QStringList out;
-    // Split after . ! ? । and line breaks; keep the punctuation (it shapes the intonation).
-    static const QRegularExpression re(QStringLiteral("[^.!?\\x{0DF4}\\n]+[.!?\\x{0DF4}]*"));
-    auto it = re.globalMatch(text);
-    while (it.hasNext()) {
-        const QString s = it.next().captured(0).trimmed();
+    // Split after . ! ? and the Sinhala full stop (and at line breaks), keeping
+    // the punctuation (it shapes the intonation). Not inside numbers (2.5,
+    // 10.30) or after abbreviations (Rs. 500, Dr. Silva).
+    static const QStringList abbrev = {QStringLiteral("rs"), QStringLiteral("mr"), QStringLiteral("mrs"),
+                                       QStringLiteral("dr"), QStringLiteral("st"), QStringLiteral("no"),
+                                       QStringLiteral("prof"), QStringLiteral(u"රු")};
+    auto isStop = [](QChar c) { return c == QLatin1Char('.') || c == QLatin1Char('!') || c == QLatin1Char('?') || c == QChar(0x0DF4); };
+    QStringList pieces;
+    QString cur;
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (c == QLatin1Char('\n')) {
+            pieces << cur;
+            cur.clear();
+            continue;
+        }
+        cur += c;
+        if (!isStop(c))
+            continue;
+        const QChar next = i + 1 < text.size() ? text[i + 1] : QChar(' ');
+        if (isStop(next))
+            continue; // "!!" / "...": end after the last one
+        if (c == QLatin1Char('.') && i > 0 && text[i - 1].isDigit() && next.isDigit())
+            continue; // 2.5
+        if (!next.isSpace())
+            continue;
+        if (c == QLatin1Char('.')) {
+            qsizetype w = cur.size() - 1;
+            while (w > 0 && !cur[w - 1].isSpace() && !cur[w - 1].isPunct())
+                --w;
+            if (abbrev.contains(cur.mid(w, cur.size() - 1 - w).toLower()))
+                continue; // Rs. 500
+        }
+        pieces << cur;
+        cur.clear();
+    }
+    pieces << cur;
+    for (const QString& piece : pieces) {
+        const QString s = piece.trimmed();
         if (s.isEmpty())
             continue;
         // Very long sentences are split at commas so each piece stays natural.

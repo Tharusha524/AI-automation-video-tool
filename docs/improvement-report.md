@@ -124,6 +124,7 @@ espeak-ng (GPL-3; needed by Kokoro and Piper voices for phonemes, so they are no
 ## Progress
 | Item | Status | Measured |
 |---|---|---|
+| 5. Sinhala voice: numbers, mixed English | ✅ Done: numbers → Sinhala words (up to billions), decimals, %, money (Rs./රු./$/LKR/USD), dates (ISO and d/m/y), times, ordinals, leading zeros; phone numbers digit by digit in groups (+94 / 0xx); English words pronounced with CMUdict in the voice's letters (same voice, glides like වීඩියෝ); unknown acronyms spelled; sentences no longer split inside "2.5" or after "Rs." | 30+ test cases; every output letter is sayable; voice reads "රු. 2,500" and "Thank you" (were silent). **Number words need a check by a native speaker** |
 | 1. Best moments by meaning | ✅ Done: "Look for" box in the Template Wizard (presets + own words, several wishes with commas); CLIP describes 1 frame/s (cached); relevance = CLIP softmax of the wish vs neutral descriptions; quality gate keeps blurry/dark frames out; with Smart order, clips that show the wish come first | Test: picks the sharp text page, not the blurry one; "beach" picks the beach parts. 12 s clip: 9.4 s the first time incl. loading CLIP, cached afterwards |
 
 ## Roadmap (one item at a time, each tested and committed)

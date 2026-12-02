@@ -2,6 +2,7 @@
 
 #include "AiPluginApi.h"
 #include "AppSettings.h"
+#include "SpeechText.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -11,6 +12,9 @@
 
 #include <algorithm>
 #include <cmath>
+
+// Q_INIT_RESOURCE must be used outside any namespace.
+static void initTtsResources() { Q_INIT_RESOURCE(tts); }
 
 namespace mf {
 
@@ -213,6 +217,18 @@ void AiService::releaseModels()
         m_api->release();
 }
 
+const EnglishPronouncer* englishPronouncer()
+{
+    static EnglishPronouncer* pron = [] {
+        initTtsResources();
+        auto* p = new EnglishPronouncer;
+        if (!p->load(QStringLiteral(":/tts/cmudict.dict")))
+            qWarning("English pronunciation dictionary missing: English words are spelled out");
+        return p;
+    }();
+    return pron->isLoaded() ? pron : nullptr;
+}
+
 bool AiService::supportsClip() { return available() && m_api->version >= 2 && m_api->runModel; }
 
 namespace {
@@ -410,9 +426,13 @@ AiService::Speech AiService::speak(const QString& voiceDir, const QString& text,
             sp.cancelled = true;
             return sp;
         }
-        const QVector<qint64> ids = m_voice->ids(sentences[i]);
-        if (ids.size() < 3)
-            continue; // nothing the voice can say (only digits / other scripts)
+        // Numbers, money, dates, phones and English words become words the voice can say.
+        const QString spoken = m_voice->language() == QLatin1String("si")
+                                   ? normalizeForSinhalaVoice(sentences[i], englishPronouncer())
+                                   : sentences[i];
+        const QVector<qint64> ids = m_voice->ids(spoken);
+        if (m_voice->letterCount(ids) == 0)
+            continue; // nothing the voice can say (other scripts, emoji)
         const std::vector<long long> in(ids.begin(), ids.end());
         std::vector<float> audio;
         char err[512] = {};
@@ -434,7 +454,7 @@ AiService::Speech AiService::speak(const QString& voiceDir, const QString& text,
             progress(int(100.0 * (i + 1) / sentences.size()));
     }
     if (sp.samples.empty()) {
-        sp.error = QObject::tr("The voice can't read this text (it reads Sinhala script; numbers should be written as words).");
+        sp.error = QObject::tr("The voice can't read this text (it reads Sinhala and English words and numbers).");
         return sp;
     }
     // Gentle peak normalisation (-1 dBFS) so voice-overs have a usable level.

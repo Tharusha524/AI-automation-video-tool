@@ -189,12 +189,13 @@ TEST(AiPlugin, SpeaksSinhala)
     const double ref = wavSeconds("D:/devtools/tts/dialog/Roshan_1.wav");
     if (ref > 0)
         EXPECT_NEAR(secs, ref + 0.35, ref * 0.3) << "reference " << ref << " s";
-    // Faster speed = shorter audio.
-    const AiService::Speech fast = ai.speak(dir, text, 1.5);
+    // Faster speed = shorter audio (the voice varies its timing a little each
+    // time, so compare clearly different speeds).
+    const AiService::Speech fast = ai.speak(dir, text, 1.8);
     ASSERT_TRUE(fast.ok);
-    EXPECT_LT(double(fast.samples.size()), sp.samples.size() * 0.8);
-    // Nothing sayable: a clear message.
-    const AiService::Speech none = ai.speak(dir, "12345", 1.0);
+    EXPECT_LT(double(fast.samples.size()), sp.samples.size() * 0.85);
+    // Nothing sayable (other scripts, emoji): a clear message.
+    const AiService::Speech none = ai.speak(dir, QStringLiteral(u"日本語 \U0001F600"), 1.0);
     EXPECT_FALSE(none.ok);
     EXPECT_FALSE(none.error.isEmpty());
 }

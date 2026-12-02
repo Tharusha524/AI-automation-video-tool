@@ -4,6 +4,7 @@
 // model the AI commands explain what is missing and everything else works.
 
 #include "Subtitles.h"
+#include "SpeechText.h"
 #include "TextTokenizers.h"
 
 #include <QImage>
@@ -39,6 +40,8 @@ const AiModelInfo* aiModel(const QString& id);
 QHash<QString, QString> findAiModels(const QString& folder);
 // Configured model file for a task ("" if none is set up / the file is gone).
 QString configuredModel(const AppSettings& settings, const QString& task, QString* modelId = nullptr);
+// English pronunciation dictionary (built in; null if missing).
+const EnglishPronouncer* englishPronouncer();
 
 class AiService {
 public:
