@@ -3,11 +3,20 @@
 #include "AudioDecoder.h"
 #include "AudioGain.h"
 
+#include "signalsmith-stretch.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
 namespace mf {
+
+struct AudioMixer::Stretcher {
+    signalsmith::stretch::SignalsmithStretch<float> st{42}; // fixed seed: the same sound every time
+    std::int64_t nextOut = -1; // timeline sample expected next (-1: start / after a seek)
+    double nextIn = 0;         // next source sample to feed
+    std::vector<float> in[2], out[2];
+};
 
 AudioMixer::AudioMixer() = default;
 AudioMixer::~AudioMixer() = default;
@@ -92,6 +101,12 @@ void AudioMixer::mix(const RenderContext& ctx, std::int64_t start, int frames, f
                 d->read(flicksToSamples(c.sourceIn) + (from - cs), n, m_tmp.data());
                 for (int i = 0; i < n; ++i)
                     add(i, m_tmp[size_t(i) * kAudioChannels], m_tmp[size_t(i) * kAudioChannels + 1]);
+                finishClip();
+                continue;
+            }
+            // Speed change, pitch kept (default): time-stretch.
+            if (!c.reversed && c.value(prop::KeepPitch, samplesToFlicks(from)) >= 0.5) {
+                stretchClip(c, d, from, n);
                 finishClip();
                 continue;
             }
@@ -223,6 +238,69 @@ void AudioMixer::applyEffects(const Clip& c, std::int64_t from, int n)
         }
         m_clip[size_t(i) * 2] = float(s[0]);
         m_clip[size_t(i) * 2 + 1] = float(s[1]);
+    }
+}
+
+void AudioMixer::stretchClip(const Clip& c, AudioDecoder* d, std::int64_t from, int n)
+{
+    if (m_stretch.size() > 16)
+        m_stretch.clear();
+    std::shared_ptr<Stretcher>& sp = m_stretch[c.id];
+    if (!sp) {
+        sp = std::make_shared<Stretcher>();
+        sp->st.presetDefault(kAudioChannels, float(kAudioRate));
+    }
+    Stretcher& s = *sp;
+    auto src = [&](std::int64_t sample) { return double(c.sourceTime(samplesToFlicks(sample))) / 14700.0; };
+    const double p0 = src(from), p1 = src(from + n);
+    const double rate = std::max(0.0, (p1 - p0) / std::max(1, n)); // source samples per output sample
+    // The stretcher works ahead of its output by this much input.
+    auto lookahead = [&](double r) { return s.st.inputLatency() + r * s.st.outputLatency(); };
+    // Source samples [pos, pos + count) as two planar channels.
+    auto readInput = [&](double pos, int count) {
+        for (auto& ch : s.in)
+            ch.assign(size_t(std::max(1, count)), 0.0f);
+        if (count <= 0)
+            return;
+        const std::int64_t start = std::int64_t(std::floor(pos));
+        if (m_src.size() < size_t(count) * kAudioChannels)
+            m_src.resize(size_t(count) * kAudioChannels);
+        if (start >= 0) {
+            d->read(start, count, m_src.data());
+        } else { // before the file starts: silence, then the file
+            std::fill(m_src.begin(), m_src.begin() + std::ptrdiff_t(count) * kAudioChannels, 0.0f);
+            const int skip = int(std::min<std::int64_t>(count, -start));
+            if (count > skip)
+                d->read(0, count - skip, m_src.data() + size_t(skip) * kAudioChannels);
+        }
+        for (int i = 0; i < count; ++i)
+            for (int ch = 0; ch < kAudioChannels; ++ch)
+                s.in[ch][size_t(i)] = m_src[size_t(i) * kAudioChannels + ch];
+    };
+    struct Planar {
+        std::vector<float>* ch;
+        float* operator[](int c) { return ch[c].data(); }
+    };
+    if (s.nextOut != from) {
+        // Start or seek: prime the stretcher so its output starts exactly at p0.
+        const int len = int(std::ceil(lookahead(rate)));
+        readInput(p0, len);
+        s.st.outputSeek(Planar{s.in}, len);
+        s.nextIn = p0 + len;
+    }
+    // Feed what keeps the stretcher's position on the clip's source time
+    // (self-correcting, also for speed ramps).
+    const double target = p1 + lookahead(rate);
+    const int k = std::max(0, int(std::llround(target - s.nextIn)));
+    readInput(s.nextIn, k);
+    for (auto& ch : s.out)
+        ch.assign(size_t(n), 0.0f);
+    s.st.process(Planar{s.in}, k, Planar{s.out}, n);
+    s.nextIn += k;
+    s.nextOut = from + n;
+    for (int i = 0; i < n; ++i) {
+        m_clip[size_t(i) * kAudioChannels] = s.out[0][size_t(i)];
+        m_clip[size_t(i) * kAudioChannels + 1] = s.out[1][size_t(i)];
     }
 }
 

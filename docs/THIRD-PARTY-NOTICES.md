@@ -13,6 +13,7 @@ All libraries are linked **dynamically** (separate DLLs that can be replaced), w
 | libjpeg (inside Qt's JPEG plugin) | bundled with Qt | IJG license | `imageformats/qjpeg.dll` |
 | FFmpeg (libavcodec, libavformat, libavutil, libswscale, libswresample) | 8.1, shared "LGPL" build (BtbN) | **LGPL-3.0** (configured with `--enable-version3`, without `--enable-gpl` or `--enable-nonfree`) | `av*.dll`, `sw*.dll` |
 | miniaudio | 0.11.21 | Public domain (Unlicense) or MIT-0 | compiled into `MotionForge.exe` |
+| Signalsmith Stretch + Signalsmith Linear | 1.3.2 (88061fd) + 7bb1c8f | MIT, © Geraint Luff / Signalsmith Audio Ltd. | compiled into `MotionForge.exe` (header-only, `third_party/signalsmith`) |
 | CMU Pronouncing Dictionary (cmudict) | github.com/cmusphinx/cmudict, 2025 snapshot | BSD-2-Clause, © 1993-2015 Carnegie Mellon University | built into `MotionForge.exe` (`:/tts/cmudict.dict`, licence `:/tts/CMUDICT-LICENSE.txt`) |
 
 ### Libraries compiled into the FFmpeg DLLs
@@ -84,6 +85,6 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 Software licenses and codec patents are separate matters. H.264 and HEVC are patent-licensed formats; see [02-licensing.md](02-licensing.md) (codec patents) for MotionForge's approach. VP9, AV1 and Opus are royalty-free.
 
 ## License texts to include in the installer
-LGPL-3.0 (Qt, FFmpeg), GPL-3.0 (referenced by the LGPL-3.0), the FFmpeg build's `LICENSE.txt`, MIT (whisper.cpp, ggml, ONNX Runtime + `ThirdPartyNotices.txt`), miniaudio's `LICENSE.txt`, the CMUdict licence (`resources/tts/CMUDICT-LICENSE.txt`), and the short BSD / ISC / zlib / Apache-2.0 / MPL-2.0 texts for the libraries above. A note in the About dialog points to this file and to where the Qt and FFmpeg source code can be obtained.
+LGPL-3.0 (Qt, FFmpeg), GPL-3.0 (referenced by the LGPL-3.0), the FFmpeg build's `LICENSE.txt`, MIT (whisper.cpp, ggml, ONNX Runtime + `ThirdPartyNotices.txt`), miniaudio's `LICENSE.txt`, the CMUdict licence (`resources/tts/CMUDICT-LICENSE.txt`), the Signalsmith licences (`third_party/signalsmith/LICENSE-*.txt`), and the short BSD / ISC / zlib / Apache-2.0 / MPL-2.0 texts for the libraries above. A note in the About dialog points to this file and to where the Qt and FFmpeg source code can be obtained.
 
 *This is an engineering license review, not legal advice.*

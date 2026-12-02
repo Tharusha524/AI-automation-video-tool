@@ -28,9 +28,14 @@ public:
         std::int64_t next = -1;  // sample expected next
     };
 
+    struct Stretcher; // time-stretch state of one clip (speed without pitch change)
+
 private:
     AudioDecoder* decoderFor(const QString& path);
     void applyEffects(const Clip& c, std::int64_t from, int n);
+    // Fills m_clip with n samples of the clip at timeline sample `from`,
+    // time-stretched so the pitch stays (speed != 1 / ramps).
+    void stretchClip(const Clip& c, AudioDecoder* d, std::int64_t from, int n);
     QHash<QString, std::shared_ptr<AudioDecoder>> m_decoders; // path -> decoder (nullptr = failed)
     std::vector<float> m_tmp;
     std::vector<float> m_src;
@@ -38,6 +43,7 @@ private:
     std::vector<double> m_pos;
     std::vector<float> m_clip; // one clip's own sound, before effects and volume
     QHash<QString, ClipDsp> m_dsp;
+    QHash<QString, std::shared_ptr<Stretcher>> m_stretch;
 };
 
 } // namespace mf

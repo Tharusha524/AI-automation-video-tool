@@ -151,6 +151,7 @@ TEST(Speed, AudioPitchFollowsSpeed)
     c.mediaId = "wav";
     c.duration = S;
     c.speed = 2.0;
+    c.props[prop::KeepPitch].value = 0; // tape style
     t.clips = {c};
     ctx->timeline.tracks = {t};
     AudioMixer mixer;
@@ -159,7 +160,15 @@ TEST(Speed, AudioPitchFollowsSpeed)
     int crossings = 0;
     for (int i = 1; i < 4800; ++i)
         crossings += (buf[2 * (i - 1)] < 0) != (buf[2 * i] < 0);
-    EXPECT_NEAR(crossings / 2.0 / 0.1, 880.0, 30.0) << "2x speed doubles the pitch";
+    EXPECT_NEAR(crossings / 2.0 / 0.1, 880.0, 30.0) << "tape style: 2x speed doubles the pitch";
+    // Default: the pitch is kept.
+    ctx->timeline.tracks[0].clips[0].props.remove(prop::KeepPitch);
+    AudioMixer keep;
+    keep.mix(*ctx, 4800, 4800, buf.data());
+    crossings = 0;
+    for (int i = 1; i < 4800; ++i)
+        crossings += (buf[2 * (i - 1)] < 0) != (buf[2 * i] < 0);
+    EXPECT_NEAR(crossings / 2.0 / 0.1, 440.0, 30.0) << "2x speed keeps the pitch";
 
     ctx->timeline.tracks[0].clips[0].speed = 1.0;
     ctx->timeline.tracks[0].clips[0].reversed = true;

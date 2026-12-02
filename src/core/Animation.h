@@ -110,6 +110,7 @@ inline const QString EqLow = QStringLiteral("audio.eqLow");     // dB, low shelf
 inline const QString EqMid = QStringLiteral("audio.eqMid");     // dB, bell at 1.5 kHz
 inline const QString EqHigh = QStringLiteral("audio.eqHigh");   // dB, high shelf at 6 kHz
 inline const QString Compressor = QStringLiteral("audio.comp"); // 0..100 %: evens out loud and quiet parts
+inline const QString KeepPitch = QStringLiteral("audio.keepPitch"); // 1 = speed changes keep the pitch (default), 0 = like tape
 
 double defaultValue(const QString& name);
 QString displayName(const QString& name);

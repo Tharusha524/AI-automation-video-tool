@@ -168,6 +168,7 @@ Built before the release so nothing from the feature list is missing.
 | **Look for** (CLIP, optional): pick the moments / clips that show what you ask ("people smiling", "a product close-up"...); blurry or dark frames can never win | `applyWish`, `MainWindow::applyLookFor`, wizard | test with a video of beach / blurry text / sharp text parts |
 | **Sinhala voice reads numbers and English**: numbers, money, %, dates, times, phone numbers and English words (CMU dictionary, same voice) are turned into sayable words before the voice | `SpeechText.*`, `AiService::speak` | 30+ cases, real voice test |
 | **Beats with changing tempo and any metre**: tempo curve instead of one tempo, beats per bar 2/3/4/6 from bass accents, Timeline → Beat Grid corrections (saved per music file) | `BeatDetector.*`, `MainWindow::editBeatGrid` | click-track tests (ramp, jump, 2/4, 3/4, 4/4), app test |
+| **Speed changes keep the pitch** (Signalsmith Stretch, MIT): normal-sounding voices at any speed and in speed ramps; "Keep the pitch" checkbox (off = tape style) | `AudioMixer::stretchClip` | pitch, timing, seek and smoothness tests; 2.5 % CPU per clip |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress
@@ -177,7 +178,6 @@ Built before the release so nothing from the feature list is missing.
 | Feature | Planned |
 |---|---|
 | Clip grouping beyond video+audio links, rubber-band multi-selection | Later |
-| Audio time-stretch without pitch change (speed changes and ramps change the pitch, like tape) | Later |
 | 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
 | GPU-accelerated effects | Later, if needed: the heaviest style (Cinematic Depth) previews at 16 fps at ½ size and exports at ~17 fps; everything else is real time |
 | Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |

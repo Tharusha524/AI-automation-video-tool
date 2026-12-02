@@ -15,7 +15,11 @@
 #include <QProcess>
 #include <QTemporaryDir>
 
+#include <QElapsedTimer>
+
 #include <gtest/gtest.h>
+
+#include <iostream>
 
 #include <cmath>
 #include <numbers>
@@ -186,7 +190,57 @@ TEST(SpeedRamp, AudioFollowsTheRamp)
     timeline_ops::trimClip(p, id, edit::Edge::End, 6 * S, false);
     timeline_ops::updateClip(p, id, [&](Clip& c) { applySpeedRamp(c, "slowmo-middle", 0.5, 2, 30 * S); }, "ramp");
     EXPECT_NEAR(zeroCrossingHz(mixOf(p, 0.2, 0.6)), 440, 15) << "normal speed: normal pitch";
+    EXPECT_NEAR(zeroCrossingHz(mixOf(p, 2.7, 0.6)), 440, 15) << "half speed: pitch kept (default)";
+    timeline_ops::updateClip(p, id, [&](Clip& c) { c.props[prop::KeepPitch].value = 0; }, "tape");
     EXPECT_NEAR(zeroCrossingHz(mixOf(p, 2.7, 0.6)), 220, 12) << "half speed: an octave lower (tape style)";
+}
+
+namespace {
+// Time (s) of the loudest 10 ms in the first channel.
+double loudestAt(const std::vector<float>& v, double fromSec)
+{
+    const size_t win = 480;
+    double best = -1;
+    size_t at = 0;
+    for (size_t a = 0; a + win < v.size() / 2; a += win / 2) {
+        double e = 0;
+        for (size_t i = a; i < a + win; ++i)
+            e += double(v[2 * i]) * v[2 * i];
+        if (e > best) {
+            best = e;
+            at = a;
+        }
+    }
+    return fromSec + double(at + win / 2) / 48000.0;
+}
+} // namespace
+
+TEST(KeepPitch, BeepLandsOnTimeAndPlaybackIsSmooth)
+{
+    // A short 1 kHz beep at 1.0 s in the source, silence elsewhere.
+    Project p;
+    const QString id = audioProject(p, toneFile("beep_at_1s.wav", "if(between(t,1,1.1),0.5*sin(2*PI*1000*t),0)", 4));
+    timeline_ops::setSpeed(p, id, 0.5); // half speed: the beep at 2.0 s, still 1 kHz
+    const std::vector<float> mix = mixOf(p, 0.0, 4.0);
+    EXPECT_NEAR(loudestAt(mix, 0.0), 2.1, 0.08) << "beep (1.0-1.1 s source) is at 2.0-2.2 s";
+    std::vector<float> beep(mix.begin() + 2 * 48000 * 2 + 2 * 4800, mix.begin() + 2 * 48000 * 2 + 2 * 14400);
+    EXPECT_NEAR(zeroCrossingHz(beep), 1000, 40) << "pitch kept";
+    // Starting in the middle (a seek) gives the same sound as playing through.
+    const std::vector<float> fromMid = mixOf(p, 1.9, 0.4);
+    EXPECT_NEAR(loudestAt(fromMid, 1.9), 2.1, 0.08);
+    // Small blocks (like real-time playback) don't click: no sample jumps.
+    AudioMixer mixer;
+    const RenderContextPtr ctx = buildRenderContext(p, {}, false);
+    std::vector<float> all(2 * 48000 * 3), block(2 * 512);
+    for (int pos = 0; pos + 512 <= 48000 * 3; pos += 512) {
+        mixer.mix(*ctx, pos, 512, block.data());
+        std::copy(block.begin(), block.end(), all.begin() + 2 * pos);
+    }
+    double maxJump = 0;
+    for (size_t i = 2 * (2 * 48000); i < 2 * (2 * 48000 + 9600); i += 2)
+        maxJump = std::max(maxJump, double(std::abs(all[i] - all[i - 2])));
+    EXPECT_LT(maxJump, 0.25) << "smooth (a 1 kHz sine of 0.5 changes at most ~0.07 per sample)";
+    EXPECT_NEAR(loudestAt(all, 0.0), 2.1, 0.08) << "block by block: same timing";
 }
 
 TEST(AudioEffects, EqualizerLowCutAndCompressor)
@@ -240,4 +294,22 @@ TEST(AudioEffects, ContinuousAcrossBlocks)
     for (size_t i = 0; i < whole.size(); ++i)
         maxDiff = std::max(maxDiff, double(std::abs(whole[i] - parts[i])));
     EXPECT_LT(maxDiff, 1e-4) << "filters keep their state between blocks (no clicks)";
+}
+
+TEST(KeepPitch, CostIsSmall)
+{
+    Project p;
+    const QString id = audioProject(p, toneFile("tone_long.wav", "0.5*sin(2*PI*440*t)", 30));
+    timeline_ops::setSpeed(p, id, 0.8);
+    AudioMixer mixer;
+    const RenderContextPtr ctx = buildRenderContext(p, {}, false);
+    std::vector<float> block(2 * 1024);
+    QElapsedTimer t;
+    t.start();
+    for (int pos = 0; pos + 1024 <= 48000 * 20; pos += 1024)
+        mixer.mix(*ctx, pos, 1024, block.data());
+    const double ms = double(t.elapsed());
+    std::cout << "[ perf ] 20 s of time-stretched stereo audio mixed in " << ms << " ms (" << ms / 200.0
+              << " % of real time)" << std::endl;
+    EXPECT_LT(ms, 4000) << "well under real time";
 }

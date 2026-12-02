@@ -124,6 +124,8 @@ double defaultValue(const QString& name)
 {
     if (name == ScaleX || name == ScaleY || name == Opacity || name == TrimEnd)
         return 100.0;
+    if (name == KeepPitch)
+        return 1.0;
     if (name == CamZoom || name == CamFocus)
         return 1800.0; // ~56 degree view on a 1920 px canvas; z = 0 is in focus
     if (name.startsWith(QLatin1String("mask.")) && name.endsWith(QLatin1String(".opacity")))
@@ -148,7 +150,7 @@ QString displayName(const QString& name)
         {PathOffset, QStringLiteral("Path Offset")}, {Volume, QStringLiteral("Volume")},
         {TimeRemap, QStringLiteral("Speed Ramp (source s)")}, {AutoOrient, QStringLiteral("Orient Along Path")}, {LowCut, QStringLiteral("Low Cut")},
         {EqLow, QStringLiteral("Bass")}, {EqMid, QStringLiteral("Mids")}, {EqHigh, QStringLiteral("Treble")},
-        {Compressor, QStringLiteral("Compressor")},        {Pan, QStringLiteral("Pan")},
+        {Compressor, QStringLiteral("Compressor")}, {KeepPitch, QStringLiteral("Keep Pitch")},        {Pan, QStringLiteral("Pan")},
         {FadeIn, QStringLiteral("Fade In")},       {FadeOut, QStringLiteral("Fade Out")},
     };
     if (auto it = names.constFind(name); it != names.constEnd())

@@ -78,9 +78,12 @@ void ClipInspector::buildTimeSection()
     speed->setSingleStep(5);
     speed->setKeyboardTracking(false);
     auto* reverse = new QCheckBox(tr("Play backwards"), g);
+    auto* keepPitch = new QCheckBox(tr("Keep the pitch of the sound"), g);
+    keepPitch->setToolTip(tr("On: voices sound normal at any speed. Off: the pitch follows the speed, like tape."));
     f->addRow(tr("Speed"), speed);
     f->addRow(tr("Reverse"), reverse);
-    f->addRow(note(tr("Speed keeps the same content and changes the clip length. Audio pitch follows the speed."), g));
+    f->addRow(tr("Audio"), keepPitch);
+    f->addRow(note(tr("Speed keeps the same content and changes the clip length."), g));
     // Speed ramp: smooth slow motion / speed-up inside the clip.
     auto* ramp = new QComboBox(g);
     for (const SpeedRampPreset& p : speedRampPresets()) {
@@ -131,13 +134,29 @@ void ClipInspector::buildTimeSection()
         if (!m_refreshing && m_project)
             timeline_ops::setReversed(*m_project, m_clipId, on);
     });
-    m_refreshers.push_back([this, speed, reverse, rampNote] {
+    connect(keepPitch, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_refreshing || !m_project)
+            return;
+        // The clip and its linked sound.
+        timeline_ops::updateClips(*m_project, m_project->timeline()->withLinked({m_clipId}), [on](Clip& cl) {
+            if (on) {
+                cl.props.remove(prop::KeepPitch); // the default
+            } else {
+                Property p;
+                p.value = 0;
+                cl.props[prop::KeepPitch] = p;
+            }
+        }, on ? tr("Keep Pitch") : tr("Pitch Follows Speed"));
+    });
+    m_refreshers.push_back([this, speed, reverse, rampNote, keepPitch] {
         const Clip* c = clip();
         if (!c)
             return;
-        const QSignalBlocker b1(speed), b2(reverse);
+        const QSignalBlocker b1(speed), b2(reverse), b3(keepPitch);
         speed->setValue(c->speed * 100.0);
         reverse->setChecked(c->reversed);
+        keepPitch->setChecked(c->value(prop::KeepPitch, m_time) >= 0.5);
+        keepPitch->setEnabled(!c->reversed);
         const bool ramped = c->hasSpeedRamp();
         speed->setEnabled(!ramped);
         reverse->setEnabled(!ramped);
