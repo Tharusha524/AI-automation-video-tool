@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (after Phase 9: the remaining features)_
+_Last updated: 2026-12-02 (Phase 10: release 1.0.0)_
 
 ## Completed
 
@@ -182,8 +182,21 @@ Built before the release so nothing from the feature list is missing.
 | **Manage My Templates**: edit a saved template's name, category, description and inputs; delete; editable copy of built-ins | `TemplateManagerDialog`, `saveTemplateDetails` | test |
 | **AI pack support**: models next to the app (`ai-models`) or in the Models folder are set up automatically (user choices kept, non-commercial models skipped) | `autoConfigureModels` | test |
 
+### Phase 10: Release (v1.0.0)
+| Work | Where | Result |
+|---|---|---|
+| **Installer** (Inno Setup 6): for all users or just me, any folder (D: works), Start menu / desktop shortcuts, `.mfproj` association, uninstaller that keeps the user's data | `packaging/MotionForge.iss` | 54 MB download, 177 MB / 47 files installed |
+| **Release script**: build, stage only the needed files (checked with `dumpbin /dependents`), app-local Microsoft C++ runtime, licences, notices, readme, user guide, installer(s); debug symbols kept apart for crash reports | `scripts/make-release.ps1` | one command |
+| **AI Models Pack** (optional installer): the 9 commercially usable models + `AI-MODELS.txt` (source and licence of each) + licence texts (MIT, Apache-2.0, MPL-2.0 with the source location); installs into the program's `ai-models` folder (found from the program's install record); the program sets them up by itself | `packaging/MotionForge-AI-Pack.iss`, `packaging/ai-pack/` | 1.27 GB, installs in ~110 s |
+| **Self-test**: `MotionForge.exe --self-test [report]` creates a project, builds a template video, saves, exports 2 s of H.264, plays it back and checks the picture; runs every AI model that is set up; own data folder | `src/app/SelfTest.*` | 17 checks with the AI pack |
+| **Clean-environment test**: installed silently, run with only Windows folders on the PATH, no Qt variables, a fresh data folder; every DLL the process loaded was recorded | - | **PASSED** with and without the AI pack; all non-Windows DLLs came from the install folder; normal start: window shown, responsive, 49 MB, clean exit; uninstall removed program, entries, shortcuts and association |
+| **User guide** (for end users): Help -> User Guide in the app, `User Guide.html` in the installer | `docs/user-guide.md` | - |
+| App icon and Windows version information; release notes; version 1.0.0 | `resources/icons`, `resources/motionforge.rc`, `docs/RELEASE-NOTES.md` | - |
+
+Limits of the clean test: it ran on the development PC with a stripped environment, not on a second PC or a fresh Windows installation (Windows Sandbox is not enabled here). Everything else the program loads is part of Windows 10. The installer is not code-signed (SmartScreen may ask once).
+
 ## In progress
-- None. Waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
+- None. Version 1.0.0 is complete.
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |

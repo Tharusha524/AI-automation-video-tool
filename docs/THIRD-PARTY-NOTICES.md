@@ -81,7 +81,7 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 | MSVC, CMake, Ninja, windeployqt | Tools |
 
 ## Not shipped (found in the build folder, removed from the release)
-`mf_tests.exe`, `Qt6Test.dll`, `Qt6Network.dll` and the `tls/`, `networkinformation/`, `generic/` plugins (the app never uses the network), the PostgreSQL / ODBC / Mimer SQL drivers, `parakeet.dll`, `dxcompiler.dll` / `dxil.dll`, `opengl32sw.dll`. A minimal folder without them was verified: the app starts, opens a project and exits normally (27 files, 173 MB including the optional AI plugin).
+`mf_tests.exe`, `Qt6Test.dll`, `Qt6Network.dll`, `Qt6OpenGL.dll` and the `tls/`, `networkinformation/`, `generic/` plugins (the app never uses the network), the PostgreSQL / ODBC / Mimer SQL drivers, `parakeet.dll`, `dxcompiler.dll` / `dxil.dll`, `opengl32sw.dll`. A minimal folder without them was verified: the app starts, opens a project and exits normally (27 files, 173 MB including the optional AI plugin).
 
 ## Codec patents
 Software licenses and codec patents are separate matters. H.264 and HEVC are patent-licensed formats; see [02-licensing.md](02-licensing.md) (codec patents) for MotionForge's approach. VP9, AV1 and Opus are royalty-free.
