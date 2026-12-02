@@ -1,4 +1,6 @@
 #pragma once
+
+#include "TranslationPipeline.h"
 // Tools > AI Model Manager and Tools > Generate Subtitles dialogs.
 
 #include <QDialog>
@@ -6,6 +8,7 @@
 class QCheckBox;
 class QComboBox;
 class QListWidget;
+class QTableWidget;
 class QPlainTextEdit;
 class QSpinBox;
 class QLabel;
@@ -69,6 +72,18 @@ private:
 };
 
 QString languageName(const QString& code);
+
+// Translation glossary: terms with a fixed translation, or kept as they are
+// (names, brands). Shows how many corrections the memory holds.
+class GlossaryDialog : public QDialog {
+    Q_OBJECT
+public:
+    GlossaryDialog(const Glossary& glossary, int memoryEntries, QWidget* parent = nullptr);
+    Glossary glossary() const;
+
+private:
+    QTableWidget* m_table = nullptr;
+};
 
 // The planned story: clips with their roles; drag to change the order.
 class StoryDialog : public QDialog {

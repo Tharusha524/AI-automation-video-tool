@@ -667,6 +667,19 @@ void MainWindow::createMenus()
         if (n >= 0)
             statusBar()->showMessage(tr("%n subtitle line(s) translated.", nullptr, n), 8000);
     });
+    m_toolsMenu->addAction(tr("Translation Glossary…"), this, [this] {
+        Glossary g;
+        g.load(translationFile(QStringLiteral("glossary.json")));
+        TranslationMemory mem;
+        mem.load(translationFile(QStringLiteral("memory.json")));
+        GlossaryDialog dlg(g, mem.size(), this);
+        enableDarkTitleBar(&dlg);
+        if (dlg.exec() == QDialog::Accepted) {
+            g = dlg.glossary();
+            if (!g.save(translationFile(QStringLiteral("glossary.json"))))
+                warn(tr("Translation Glossary"), tr("The glossary could not be saved."));
+        }
+    });
     m_toolsMenu->addAction(tr("Sinhala Voice-over (AI)…"), this, [this] {
         if (!m_project)
             return;
@@ -2875,6 +2888,32 @@ int MainWindow::generateSubtitles(const QString& modelPath, const QString& langu
     return int(lines.size());
 }
 
+QString MainWindow::translationFile(const QString& name) const
+{
+    const QString dir = QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Translation"));
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(name);
+}
+
+int MainWindow::learnTranslationCorrections(TranslationMemory& memory)
+{
+    if (!m_project)
+        return 0;
+    int n = 0;
+    for (const Track& t : m_project->timeline()->tracks())
+        for (const Clip& c : t.clips) {
+            const QJsonObject mt = c.content.value(QStringLiteral("mtSource")).toObject();
+            if (mt.isEmpty())
+                continue;
+            const QString now = TextStyle::fromJson(c.content).text.trimmed();
+            if (!now.isEmpty() && now != mt.value("machine").toString().trimmed()) {
+                memory.add(mt.value("from").toString(), mt.value("to").toString(), mt.value("text").toString(), now, true);
+                ++n;
+            }
+        }
+    return n;
+}
+
 int MainWindow::translateSubtitles(const QString& modelDir, const QString& from, const QString& to, bool hideOriginal)
 {
     const auto freeModels = qScopeGuard([this] { releaseAiModels(); }); // the models take 0.2-2 GB
@@ -2884,31 +2923,76 @@ int MainWindow::translateSubtitles(const QString& modelDir, const QString& from,
     QVector<Track> tracks = m_project->timeline()->tracks();
     QVector<int> subtitleTracks;
     QStringList lines;
+    QVector<double> gaps; // seconds to the next line (sentences may continue)
+    // Only original subtitles are translated; an older translation into the
+    // same language is hidden (the new one replaces it).
+    auto isTranslation = [](const Track& t, QString* lang) {
+        for (const Clip& c : t.clips) {
+            const QJsonObject mt = c.content.value(QStringLiteral("mtSource")).toObject();
+            if (!mt.isEmpty()) {
+                if (lang)
+                    *lang = mt.value("to").toString();
+                return true;
+            }
+        }
+        return false;
+    };
+    for (Track& t : tracks) {
+        QString lang;
+        if (isTranslation(t, &lang) && lang == to)
+            t.hidden = true;
+    }
     for (int i = 0; i < tracks.size(); ++i) {
         bool any = false;
+        const Clip* prev = nullptr;
+        if (isTranslation(tracks[i], nullptr))
+            continue;
         for (const Clip& c : tracks[i].clips)
             if (c.kind == ClipKind::Text && c.content.value(kSubtitleKey).toBool()) {
+                if (prev)
+                    gaps << time::toSeconds(c.start - prev->end());
+                else if (!gaps.isEmpty() || !lines.isEmpty())
+                    gaps << 1e9; // another track: never joined
                 lines << TextStyle::fromJson(c.content).text;
+                prev = &c;
                 any = true;
             }
         if (any)
             subtitleTracks << i;
     }
+    gaps << 1e9;
     if (lines.isEmpty()) {
         warn(tr("Translate Subtitles"), tr("There are no subtitles on the timeline."));
         return -1;
     }
-    AiService::Translation result;
+    // Glossary and memory (with the corrections made to earlier translations).
+    Glossary glossary;
+    glossary.load(translationFile(QStringLiteral("glossary.json")));
+    TranslationMemory memory;
+    memory.load(translationFile(QStringLiteral("memory.json")));
+    learnTranslationCorrections(memory);
+    TranslatedLines result;
+    QString error;
+    bool cancelled = false;
     if (!runBusy(tr("Translating %n subtitle line(s) (offline)…", nullptr, int(lines.size())), 100,
                  [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
-                     result = ai().translate(modelDir, lines, from, to, [&](int p) { done = p; }, &cancel);
+                     result = translateLines(lines, gaps, from, to, glossary, &memory, [&](const QStringList& sentences) {
+                         const AiService::Translation t = ai().translate(modelDir, sentences, from, to, [&](int p) { done = p; }, &cancel);
+                         cancelled = t.cancelled;
+                         if (!t.ok && !t.cancelled)
+                             error = t.error;
+                         return t.ok ? t.lines : QStringList();
+                     });
                  }) ||
-        result.cancelled)
+        cancelled)
         return -1;
-    if (!result.ok || result.lines.size() != lines.size()) {
-        warn(tr("Translate Subtitles"), result.error.isEmpty() ? tr("The translation failed.") : result.error);
+    if (!error.isEmpty() || result.lines.size() != lines.size()) {
+        warn(tr("Translate Subtitles"), error.isEmpty() ? tr("The translation failed.") : error);
         return -1;
     }
+    memory.save(translationFile(QStringLiteral("memory.json")));
+    qInfo().noquote() << QStringLiteral("Translation: %1 lines, %2 from memory, %3 sentences translated")
+                             .arg(lines.size()).arg(result.fromMemory).arg(result.machine);
     // New track(s) with the same timing and style; one undo step for everything.
     int k = 0;
     QVector<Track> added;
@@ -2923,9 +3007,13 @@ int MainWindow::translateSubtitles(const QString& modelDir, const QString& from,
             Clip n = c;
             n.id = Timeline::newId();
             TextStyle ts = TextStyle::fromJson(c.content);
+            const QString source = ts.text;
             ts.text = result.lines[k++];
             QJsonObject content = ts.toJson();
             content[kSubtitleKey] = true;
+            // Remembered so a later correction of this line teaches the memory.
+            content[QStringLiteral("mtSource")] =
+                QJsonObject{{"text", source}, {"from", from}, {"to", to}, {"machine", ts.text}};
             n.content = content;
             if (!ts.text.isEmpty())
                 t.clips.push_back(n);

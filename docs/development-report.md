@@ -173,6 +173,7 @@ Built before the release so nothing from the feature list is missing.
 | **Story order** (CLIP): opening wide shot, people, action, reactions, details, ending; important shots get longer scenes; the order can be changed in a dialog before the video is made | `planStory`, `MainWindow::planClipStory`, `StoryDialog` | planner, scene-length and real-photo tests |
 | **Faces and smiles** (YuNet + CLIP, optional): "Prefer shots with people and smiles", story roles from faces, face-centred crops for vertical videos | `AiService::detectFaces`, `applyPeople`, generator | matches OpenCV's YuNet on reference photos; 14–26 ms per 1080p frame |
 | **Fast people cut-out for video** (PP-HumanSeg + fast guided filter + steady edges): ~6–12× faster than U²-Net, half the edge flicker; U²-Net still used for objects | `AiService::segmentPeople`, `matteVideo(people)` | reference masks from OpenCV, speed and flicker comparison |
+| **Better subtitle translation**: names, brands, links and numbers kept; glossary; memory that learns from your corrections; sentences over several lines translated together | `TranslationPipeline.*`, Tools → Translation Glossary | pipeline tests + real model |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress

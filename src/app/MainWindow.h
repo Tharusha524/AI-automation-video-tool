@@ -3,6 +3,7 @@
 #include "ClipAnalysis.h"
 #include "PathEditing.h"
 #include "SmartClips.h"
+#include "TranslationPipeline.h"
 #include "TemplateBuilder.h"
 
 #include "BeatDetector.h"
@@ -139,6 +140,10 @@ public:
     // Translates every subtitle line onto a new subtitle track (one undo step).
     // Returns the number of lines, -1 on error / cancel.
     int translateSubtitles(const QString& modelDir, const QString& from, const QString& to, bool hideOriginal);
+    // <data>/Translation/<name> (glossary.json, memory.json).
+    QString translationFile(const QString& name) const;
+    // Lines the user corrected after a translation go into the memory.
+    int learnTranslationCorrections(TranslationMemory& memory);
     // Reads `text` with a voice and puts it on a new audio track at `at`
     // (optionally with subtitles). Returns the new audio clip id ("" on error).
     QString addVoiceOver(const QString& voiceDir, const QString& text, double speed, Flicks at, bool subtitles);

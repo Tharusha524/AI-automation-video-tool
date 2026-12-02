@@ -1,4 +1,5 @@
 #include "AiDialogs.h"
+#include <QTableWidget>
 #include <QListWidget>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -357,6 +358,61 @@ QStringList StoryDialog::order() const
     for (int i = 0; i < m_list->count(); ++i)
         ids << m_list->item(i)->data(Qt::UserRole).toString();
     return ids;
+}
+
+// ================================================================ glossary
+GlossaryDialog::GlossaryDialog(const Glossary& g, int memoryEntries, QWidget* parent) : QDialog(parent)
+{
+    setWindowTitle(tr("Translation Glossary"));
+    resize(560, 440);
+    auto* intro = new QLabel(tr("Terms translated your way. Leave the translation empty to keep a word as it is "
+                                "(names, brands). Your corrections of translated subtitles are remembered "
+                                "automatically (%n line(s) so far).", nullptr, memoryEntries),
+                             this);
+    intro->setWordWrap(true);
+    m_table = new QTableWidget(int(g.terms.size()), 2, this);
+    m_table->setHorizontalHeaderLabels({tr("Term"), tr("Translation (empty = keep)")});
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    for (int r = 0; r < g.terms.size(); ++r) {
+        m_table->setItem(r, 0, new QTableWidgetItem(g.terms[r].source));
+        m_table->setItem(r, 1, new QTableWidgetItem(g.terms[r].target));
+    }
+    auto* add = new QPushButton(tr("Add"), this);
+    auto* remove = new QPushButton(tr("Remove"), this);
+    connect(add, &QPushButton::clicked, this, [this] {
+        const int r = m_table->rowCount();
+        m_table->insertRow(r);
+        m_table->setItem(r, 0, new QTableWidgetItem);
+        m_table->setItem(r, 1, new QTableWidgetItem);
+        m_table->editItem(m_table->item(r, 0));
+    });
+    connect(remove, &QPushButton::clicked, this, [this] {
+        if (m_table->currentRow() >= 0)
+            m_table->removeRow(m_table->currentRow());
+    });
+    auto* row = new QHBoxLayout;
+    row->addWidget(add);
+    row->addWidget(remove);
+    row->addStretch(1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(intro);
+    layout->addWidget(m_table, 1);
+    layout->addLayout(row);
+    layout->addWidget(buttons);
+}
+
+Glossary GlossaryDialog::glossary() const
+{
+    Glossary g;
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        const QString s = m_table->item(r, 0) ? m_table->item(r, 0)->text().trimmed() : QString();
+        if (!s.isEmpty())
+            g.terms << GlossaryTerm{s, m_table->item(r, 1) ? m_table->item(r, 1)->text().trimmed() : QString(), {}, {}};
+    }
+    return g;
 }
 
 } // namespace mf
