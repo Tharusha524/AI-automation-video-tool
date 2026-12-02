@@ -28,7 +28,9 @@ struct LayerState {
     QRectF visible;      // content after cropping
     double opacity = 1.0;
     bool is3D = false;
+    double distance = 0.0;  // 3D: distance from the camera (larger = farther)
     double depthBlur = 0.0; // depth-of-field blur radius (canvas px)
+    bool fixedOrder = false; // track matte pairs / adjustment layers keep their place
 };
 
 // Lookups shared by all layers of one frame.

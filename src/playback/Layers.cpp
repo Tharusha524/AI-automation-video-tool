@@ -131,6 +131,7 @@ bool evaluateClip(const RenderContext& ctx, const QString& trackId, const Clip& 
         if (dz < 1.0)
             return false; // behind the camera
         const double k = zoom / dz;
+        s.distance = dz;
         world = world * QTransform::fromTranslate(-camVal(prop::CamX), -camVal(prop::CamY)) *
                 QTransform::fromScale(k, k);
         s.is3D = true;
@@ -159,6 +160,7 @@ QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t)
 {
     const LayerIndex idx = indexLayers(ctx, t);
     QVector<LayerState> out;
+    bool nextIsMatteSource = false;
     for (const Track& tr : ctx.timeline.tracks) {
         if (tr.type != TrackType::Video || tr.hidden)
             continue;
@@ -166,8 +168,28 @@ QVector<LayerState> evaluateLayers(const RenderContext& ctx, Flicks t)
         if (!c || !c->enabled)
             continue;
         LayerState s;
-        if (evaluateClip(ctx, tr.id, *c, t, idx, &s))
+        if (evaluateClip(ctx, tr.id, *c, t, idx, &s)) {
+            const LayerLook look = LayerLook::fromJson(c->look);
+            // A track matte uses the layer directly above: both stay in place.
+            s.fixedOrder = c->kind == ClipKind::Adjustment || look.matte != MatteMode::None || nextIsMatteSource;
+            nextIsMatteSource = look.matte != MatteMode::None;
             out.push_back(s);
+        }
+    }
+    // 3D layers next to each other are drawn far to near (the camera sees the
+    // nearest in front, whatever the track order). 2D layers, adjustment
+    // layers and matte pairs keep their place and separate the groups.
+    for (qsizetype a = 0; a < out.size();) {
+        if (!out[a].is3D || out[a].fixedOrder) {
+            ++a;
+            continue;
+        }
+        qsizetype b = a;
+        while (b < out.size() && out[b].is3D && !out[b].fixedOrder)
+            ++b;
+        std::stable_sort(out.begin() + a, out.begin() + b,
+                         [](const LayerState& x, const LayerState& y) { return x.distance > y.distance; });
+        a = b;
     }
     return out;
 }

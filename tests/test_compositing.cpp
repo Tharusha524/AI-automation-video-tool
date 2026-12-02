@@ -342,3 +342,42 @@ TEST(Compositing, FiveLayersTwoEffectsAtHalfResolution)
     std::cout << "[ perf ] 5 layers + 2 effects at 960x540: " << ms << " ms per frame\n";
     EXPECT_LT(ms, 40.0) << "preview must stay responsive (frame cache covers the rest)";
 }
+
+TEST(Compositing, ThreeDLayersDrawNearestInFront)
+{
+    Compositor comp;
+    LayerLook threeD;
+    threeD.is3D = true;
+    // Bottom track: blue, near the camera. Top track: red, farther away.
+    Clip blue = box(60, 60, 0xFF0000FF);
+    setLook(blue, threeD);
+    blue.props[prop::PosZ].value = -400;
+    Clip red = box(60, 60, 0xFFFF0000);
+    setLook(red, threeD);
+    red.props[prop::PosZ].setKey(0, 0);
+    red.props[prop::PosZ].setKey(4 * S, -800); // flies towards the camera, passes blue at 2 s
+    for (Keyframe& k : red.props[prop::PosZ].keys)
+        k.out = Easing::linear();
+    QImage img = comp.render(*ctxOf({{blue}, {red}}), S, kCanvas);
+    EXPECT_EQ(at(img, 100, 50).blue(), 255) << "blue is nearer: in front although its track is lower";
+    EXPECT_EQ(at(img, 100, 50).red(), 0);
+    img = comp.render(*ctxOf({{blue}, {red}}), 3 * S, kCanvas);
+    EXPECT_EQ(at(img, 100, 50).red(), 255) << "red came closer: now in front";
+
+    // A 2D layer on top stays on top of every 3D layer.
+    Clip green = box(20, 20, 0xFF00FF00);
+    img = comp.render(*ctxOf({{blue}, {red}, {green}}), S, kCanvas);
+    EXPECT_EQ(at(img, 100, 50).green(), 255);
+    // ...and a 2D layer below stays below.
+    img = comp.render(*ctxOf({{green}, {blue}, {red}}), S, kCanvas);
+    EXPECT_EQ(at(img, 100, 50).blue(), 255);
+
+    // A track matte pair keeps its order (the matte is the layer above).
+    LayerLook matted = threeD;
+    matted.matte = MatteMode::Alpha;
+    Clip m = blue;
+    setLook(m, matted);
+    const auto layers = evaluateLayers(*ctxOf({{m}, {red}}), S);
+    ASSERT_EQ(layers.size(), 2);
+    EXPECT_EQ(layers[0].clip->id, m.id) << "matte pair not re-ordered";
+}
