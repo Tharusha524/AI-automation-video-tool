@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 
 #include "AppPaths.h"
+#include "AudioAnalysis.h"
+#include "AudioGain.h"
 #include "AppSettings.h"
 #include "AutosaveManager.h"
 #include "HomePage.h"
@@ -271,6 +273,25 @@ void MainWindow::createActions()
     m_actZoomIn = make(tr("Zoom In"), QKeySequence(Qt::Key_Equal), [this] { m_timelinePanel->timeline()->zoomIn(); });
     m_actZoomOut = make(tr("Zoom Out"), QKeySequence(Qt::Key_Minus), [this] { m_timelinePanel->timeline()->zoomOut(); });
     m_actZoomFit = make(tr("Zoom to Fit"), QKeySequence(Qt::SHIFT | Qt::Key_Z), [this] { m_timelinePanel->timeline()->zoomToFit(); });
+    m_actNormalize = make(tr("Normalize Loudness (−14 LUFS)"), QKeySequence(), [this] {
+        const QStringList ids = audioClipsOf(m_timelinePanel->timeline()->selectedClips());
+        if (ids.isEmpty()) {
+            statusBar()->showMessage(tr("Select one or more audio clips (or video clips with sound) first."), 6000);
+            return;
+        }
+        const int n = normalizeLoudness(ids);
+        statusBar()->showMessage(tr("Normalized %n clip(s) to −14 LUFS (the YouTube / Spotify level).", nullptr, n), 6000);
+    });
+    m_actDuck = make(tr("Duck Music Under Voice"), QKeySequence(), [this] {
+        const QStringList ids = audioClipsOf(m_timelinePanel->timeline()->selectedClips());
+        if (ids.isEmpty()) {
+            statusBar()->showMessage(tr("Select the music clip(s) first; the other audio clips are treated as voice."), 6000);
+            return;
+        }
+        const int n = duckMusicUnderVoice(ids);
+        statusBar()->showMessage(n > 0 ? tr("Music lowered by 12 dB during %n speech passage(s). Edit the volume keyframes to adjust.", nullptr, n)
+                                       : tr("No speech found in the other audio clips."), 8000);
+    });
     m_actDetectBeats = make(tr("Detect Beats in Music"), QKeySequence(), [this] {
         const int n = detectBeatsInTimeline();
         statusBar()->showMessage(n > 0 ? tr("Beat markers added to %n music file(s). Clips now snap to the beats.", nullptr, n)
@@ -382,6 +403,12 @@ void MainWindow::createDocks()
     m_actRemove->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_library->view()->addAction(m_actRemove);
 
+    connect(m_clipInspector, &ClipInspector::normalizeRequested, this, [this](const QString& id) {
+        if (normalizeLoudness({id}) > 0)
+            statusBar()->showMessage(tr("Volume set for −14 LUFS."), 5000);
+        else
+            statusBar()->showMessage(tr("Already at −14 LUFS, or the clip has no measurable sound."), 5000);
+    });
     connect(m_library, &MediaLibraryPanel::importRequested, this, &MainWindow::onImport);
     connect(m_library, &MediaLibraryPanel::filesDropped, this, &MainWindow::importFiles);
     connect(m_library, &MediaLibraryPanel::currentMediaChanged, this, &MainWindow::onCurrentMediaChanged);
@@ -444,6 +471,9 @@ void MainWindow::createMenus()
     tlMenu->addSeparator();
     tlMenu->addAction(m_actSnap);
     tlMenu->addAction(m_actDetectBeats);
+    tlMenu->addSeparator();
+    tlMenu->addAction(m_actNormalize);
+    tlMenu->addAction(m_actDuck);
     tlMenu->addAction(m_actZoomIn);
     tlMenu->addAction(m_actZoomOut);
     tlMenu->addAction(m_actZoomFit);
@@ -1343,7 +1373,7 @@ void MainWindow::updateActions()
     for (QAction* a : {m_actPlay, m_actSplit, m_actDeleteClips, m_actRippleDelete, m_actPrevFrame, m_actNextFrame,
                        m_actHome, m_actEnd, m_actSnap, m_actZoomIn, m_actZoomOut, m_actZoomFit, m_actAddText, m_actAddRect,
                        m_actAddEllipse, m_actAddStar, m_actAddPolygon, m_actAddSolid, m_actAddAdjustment,
-                       m_actAddCamera, m_actDetectBeats, m_actExport})
+                       m_actAddCamera, m_actDetectBeats, m_actExport, m_actNormalize, m_actDuck})
         a->setEnabled(has);
     UndoStack* s = has ? m_project->undoStack() : nullptr;
     m_actUndo->setEnabled(s && s->canUndo());
@@ -1743,6 +1773,129 @@ void MainWindow::onExportFinished(int id)
     } else if (j->status == RenderQueue::Status::Failed) {
         warn(tr("Export Failed"), tr("%1 could not be exported.\n\n%2").arg(j->name, j->result.error));
     }
+}
+
+// ============================================================ audio studio
+namespace {
+// Source-time range a clip plays (reversed clips run backwards).
+std::pair<Flicks, Flicks> sourceRange(const Clip& c)
+{
+    const Flicks span = c.sourceSpan();
+    return c.reversed ? std::pair{c.sourceIn - span, c.sourceIn} : std::pair{c.sourceIn, c.sourceIn + span};
+}
+} // namespace
+
+QStringList MainWindow::audioClipsOf(const QStringList& clipIds) const
+{
+    QStringList out;
+    if (!m_project)
+        return out;
+    const Timeline& tl = *m_project->timeline();
+    for (const Track& t : tl.tracks()) {
+        if (t.type != TrackType::Audio)
+            continue;
+        for (const Clip& c : t.clips) {
+            bool picked = clipIds.contains(c.id);
+            if (!picked && !c.linkId.isEmpty())
+                for (const QString& id : clipIds)
+                    if (const Clip* o = tl.findClip(id); o && o->linkId == c.linkId)
+                        picked = true;
+            if (picked && !out.contains(c.id))
+                out << c.id;
+        }
+    }
+    return out;
+}
+
+int MainWindow::normalizeLoudness(const QStringList& clipIds, double targetLufs)
+{
+    if (!m_project || clipIds.isEmpty())
+        return 0;
+    struct Job { QString clipId, path; Flicks start, duration; LoudnessResult result; };
+    QVector<Job> jobs;
+    for (const QString& id : clipIds) {
+        const Clip* c = m_project->timeline()->findClip(id);
+        const MediaItem* m = c ? m_project->findMedia(c->mediaId) : nullptr;
+        if (!m || m->missing || !m->info.hasAudio)
+            continue;
+        const auto [a, b] = sourceRange(*c);
+        jobs.push_back({id, m->path, a, b - a, {}});
+    }
+    if (jobs.isEmpty())
+        return 0;
+    if (!runBusy(tr("Measuring loudness…"), int(jobs.size()), [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+            for (Job& j : jobs) {
+                if (cancel)
+                    return;
+                j.result = measureFileLoudness(j.path, j.start, j.duration, &cancel);
+                ++done;
+            }
+        }))
+        return 0;
+    QHash<QString, double> delta;
+    for (const Job& j : jobs)
+        if (j.result.ok) {
+            delta[j.clipId] = normalizationGainDb(j.result, targetLufs);
+            qInfo().noquote() << QStringLiteral("Loudness %1: %2 LUFS, peak %3 dBFS -> %4 dB")
+                                     .arg(QFileInfo(j.path).fileName())
+                                     .arg(j.result.lufs, 0, 'f', 1)
+                                     .arg(j.result.peakDb, 0, 'f', 1)
+                                     .arg(delta[j.clipId], 0, 'f', 1);
+        }
+    // The measurement is of the source; the clip's own volume is replaced
+    // (keyframes keep their shape, shifted).
+    return timeline_ops::updateClips(*m_project, delta.keys(), [&](Clip& c) {
+        Property& p = c.props[prop::Volume];
+        const double old = p.animated() ? p.keys.first().value : p.value;
+        const double shift = delta.value(c.id) - old;
+        p.value += shift;
+        for (Keyframe& k : p.keys)
+            k.value += shift;
+    }, tr("Normalize Loudness"));
+}
+
+int MainWindow::duckMusicUnderVoice(const QStringList& musicClipIds, double duckDb)
+{
+    if (!m_project || musicClipIds.isEmpty())
+        return 0;
+    struct Voice { QString path; Clip clip; Flicks start, duration; QVector<std::pair<Flicks, Flicks>> ranges; };
+    QVector<Voice> voices;
+    for (const Track& t : m_project->timeline()->tracks()) {
+        if (t.type != TrackType::Audio || t.muted)
+            continue;
+        for (const Clip& c : t.clips) {
+            if (musicClipIds.contains(c.id) || !c.enabled)
+                continue;
+            const MediaItem* m = m_project->findMedia(c.mediaId);
+            if (!m || m->missing || !m->info.hasAudio)
+                continue;
+            const auto [a, b] = sourceRange(c);
+            voices.push_back({m->path, c, a, b - a, {}});
+        }
+    }
+    if (voices.isEmpty())
+        return 0;
+    if (!runBusy(tr("Finding speech…"), int(voices.size()), [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+            for (Voice& v : voices) {
+                if (cancel)
+                    return;
+                v.ranges = detectSpeech(v.path, v.start, v.duration, &cancel);
+                ++done;
+            }
+        }))
+        return 0;
+    QVector<std::pair<Flicks, Flicks>> speech; // timeline time
+    for (const Voice& v : voices)
+        for (const auto& [a, b] : v.ranges) {
+            const Flicks ta = v.clip.timelineTime(a), tb = v.clip.timelineTime(b);
+            speech.push_back({std::min(ta, tb), std::max(ta, tb)});
+        }
+    if (speech.isEmpty())
+        return 0;
+    const int changed = timeline_ops::updateClips(*m_project, musicClipIds, [&](Clip& c) {
+        audio::duckClip(c, speech, duckDb, time::fromSeconds(0.25), time::fromSeconds(0.5));
+    }, tr("Duck Music Under Voice"));
+    return changed > 0 ? int(speech.size()) : 0;
 }
 
 } // namespace mf

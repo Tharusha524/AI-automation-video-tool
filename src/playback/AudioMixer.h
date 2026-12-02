@@ -25,6 +25,7 @@ private:
     QHash<QString, std::shared_ptr<AudioDecoder>> m_decoders; // path -> decoder (nullptr = failed)
     std::vector<float> m_tmp;
     std::vector<float> m_src;
+    std::vector<float> m_gain;
 };
 
 } // namespace mf

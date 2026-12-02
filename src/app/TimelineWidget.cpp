@@ -1,5 +1,6 @@
 #include "TimelineWidget.h"
 
+#include "AudioGain.h"
 #include "EffectsPanel.h"
 #include "MediaListModel.h"
 #include "Project.h"
@@ -222,6 +223,18 @@ TimelineWidget::Hit TimelineWidget::hitTest(const QPoint& p) const
         if (p.x() < r.left() - kEdgeZone / 2 || p.x() > r.right() + kEdgeZone / 2)
             continue;
         h.clipId = c.id;
+        if (row->type == TrackType::Audio && r.width() > 30 && p.y() <= r.top() + 22) {
+            const int xin = xFor(c.start + time::fromSeconds(c.props.value(prop::FadeIn).value));
+            const int xout = xFor(c.end() - time::fromSeconds(c.props.value(prop::FadeOut).value));
+            if (std::abs(p.x() - xin) <= 6 && p.x() >= r.left()) {
+                h.zone = Hit::FadeIn;
+                return h;
+            }
+            if (std::abs(p.x() - xout) <= 6 && p.x() <= r.right()) {
+                h.zone = Hit::FadeOut;
+                return h;
+            }
+        }
         const bool wide = r.width() > 3 * kEdgeZone;
         if (wide && p.x() <= r.left() + kEdgeZone)
             h.zone = Hit::StartEdge;
@@ -572,12 +585,47 @@ void TimelineWidget::paintClip(QPainter& p, const Row& row, const Clip& c, bool 
                     }
                     // Square-root scale: closer to perceived loudness, so quiet
                     // recordings stay readable (as in most editors).
-                    const double shi = std::sqrt(double(std::max(0.0f, hi)));
-                    const double slo = -std::sqrt(double(std::max(0.0f, -lo)));
+                    // Drawn at the clip's real volume (keyframes and fades).
+                    const double g = std::min(2.0, audio::clipGain(c, timeAt(x) - offset));
+                    const double shi = std::min(1.0, std::sqrt(double(std::max(0.0f, hi)) * g));
+                    const double slo = -std::min(1.0, std::sqrt(double(std::max(0.0f, -lo)) * g));
                     p.drawLine(x, mid - int(shi * amp), x, mid - int(slo * amp));
                 }
             }
         }
+    }
+    // Fades: shaded curve + handles at the top corners (drag to change).
+    if (!ghost && row.type == TrackType::Audio && r.width() > 30) {
+        const double fin = c.props.value(prop::FadeIn).value, fout = c.props.value(prop::FadeOut).value;
+        const int top = r.top() + 14, bottom = r.bottom();
+        auto shade = [&](int x0, int x1, bool rising) {
+            if (x1 - x0 < 2)
+                return;
+            QPainterPath curve;
+            curve.moveTo(x0, top);
+            for (int x = x0; x <= x1; x += 2) {
+                double u = double(x - x0) / double(x1 - x0);
+                if (!rising)
+                    u = 1.0 - u;
+                const double s = std::sin(u * 1.5707963267948966);
+                curve.lineTo(x, bottom - (bottom - top) * s * s);
+            }
+            curve.lineTo(x1, top);
+            curve.closeSubpath();
+            p.fillPath(curve, QColor(0, 0, 0, 110));
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1));
+            p.drawPath(curve);
+        };
+        const int xin = xFor(c.start + time::fromSeconds(fin) + offset);
+        const int xout = xFor(c.end() - time::fromSeconds(fout) + offset);
+        if (fin > 0)
+            shade(r.left(), std::min(xin, r.right()), true);
+        if (fout > 0)
+            shade(std::max(xout, r.left()), r.right(), false);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 220));
+        p.drawRect(QRect(std::clamp(xin, r.left(), r.right() - 6), top, 6, 6));
+        p.drawRect(QRect(std::clamp(xout - 6, r.left(), r.right() - 6), top, 6, 6));
     }
     // Beat markers on music clips (downbeats taller and brighter).
     if (m && !ghost && row.type == TrackType::Audio && m_beatLookup) {
@@ -739,7 +787,13 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e)
     m_dragTrack = h.trackId;
     m_dragOffset = 0;
     m_dragRowDelta = 0;
-    m_drag = h.zone == Hit::StartEdge ? Drag::TrimStart : h.zone == Hit::EndEdge ? Drag::TrimEnd : Drag::Move;
+    m_drag = h.zone == Hit::StartEdge ? Drag::TrimStart
+             : h.zone == Hit::EndEdge ? Drag::TrimEnd
+             : h.zone == Hit::FadeIn  ? Drag::FadeIn
+             : h.zone == Hit::FadeOut ? Drag::FadeOut
+                                      : Drag::Move;
+    if (m_drag == Drag::FadeIn || m_drag == Drag::FadeOut)
+        m_project->undoStack()->breakMerge(); // each fade drag is its own undo step
     if (m_drag != Drag::Move)
         selectClips({h.clipId});
 }
@@ -750,7 +804,10 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e)
         return;
     if (m_drag == Drag::None) {
         const Hit h = hitTest(e->pos());
-        setCursor(h.zone == Hit::StartEdge || h.zone == Hit::EndEdge ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        setCursor(h.zone == Hit::StartEdge || h.zone == Hit::EndEdge ? Qt::SizeHorCursor
+                  : h.zone == Hit::FadeIn || h.zone == Hit::FadeOut  ? Qt::SplitHCursor
+                                                                     : Qt::ArrowCursor);
+        setToolTip(h.zone == Hit::FadeIn ? tr("Drag to fade in") : h.zone == Hit::FadeOut ? tr("Drag to fade out") : QString());
         return;
     }
     if (m_drag == Drag::Scrub) {
@@ -766,6 +823,17 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e)
         return;
     }
 
+    if (m_drag == Drag::FadeIn || m_drag == Drag::FadeOut) {
+        const bool in = m_drag == Drag::FadeIn;
+        const double other = c->props.value(in ? prop::FadeOut : prop::FadeIn).value;
+        const double len = time::toSeconds(c->duration);
+        const Flicks t = frameRound(timeAt(e->pos().x()));
+        double sec = in ? time::toSeconds(t - c->start) : time::toSeconds(c->end() - t);
+        sec = std::clamp(sec, 0.0, std::max(0.0, len - other));
+        timeline_ops::setProperty(*m_project, m_dragClip, in ? prop::FadeIn : prop::FadeOut, c->start,
+                                  std::round(sec * 100.0) / 100.0, true);
+        return;
+    }
     if (m_drag == Drag::Move) {
         const QStringList moving = m_project->timeline()->withLinked(QStringList(m_selection.begin(), m_selection.end()));
         Flicks delta = frameRound(c->start + (timeAt(e->pos().x()) - timeAt(m_pressPos.x()))) - c->start;
@@ -835,6 +903,8 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent* e)
 {
     if (!m_project)
         return;
+    if (m_drag == Drag::FadeIn || m_drag == Drag::FadeOut)
+        m_project->undoStack()->breakMerge();
     if (m_dragActive) {
         if (m_drag == Drag::Move)
             finishMove();

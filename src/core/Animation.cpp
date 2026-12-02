@@ -145,6 +145,8 @@ QString displayName(const QString& name)
         {CamX, QStringLiteral("Camera X")},        {CamY, QStringLiteral("Camera Y")},
         {CamZ, QStringLiteral("Camera Dolly")},    {CamZoom, QStringLiteral("Camera Zoom")},
         {CamFocus, QStringLiteral("Focus Distance")}, {CamAperture, QStringLiteral("Aperture (blur)")},
+        {Volume, QStringLiteral("Volume")},        {Pan, QStringLiteral("Pan")},
+        {FadeIn, QStringLiteral("Fade In")},       {FadeOut, QStringLiteral("Fade Out")},
     };
     if (auto it = names.constFind(name); it != names.constEnd())
         return it.value();

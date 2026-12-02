@@ -112,6 +112,11 @@ bool trimClip(Project& project, const QString& clipId, edit::Edge edge, Flicks n
 bool updateClip(Project& project, const QString& clipId, const std::function<void(Clip&)>& mutate,
                 const QString& text, const QString& mergeKey = {});
 
+// Applies `mutate(clip)` to several clips as ONE undoable edit (locked
+// tracks are skipped). Returns the number of clips changed.
+int updateClips(Project& project, const QStringList& clipIds, const std::function<void(Clip&)>& mutate,
+                const QString& text);
+
 // Sets a property at timeline time t: a keyframe if the property is
 // animated, otherwise the static value.
 bool setProperty(Project& project, const QString& clipId, const QString& name, Flicks t, double value,

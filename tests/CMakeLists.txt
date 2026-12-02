@@ -27,6 +27,7 @@ add_executable(mf_tests
     test_beats.cpp
     test_templates.cpp
     test_export.cpp
+    test_audio.cpp
 )
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)
 target_compile_definitions(mf_tests PRIVATE

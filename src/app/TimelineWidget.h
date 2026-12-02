@@ -93,9 +93,9 @@ private:
     struct Hit {
         QString clipId;
         QString trackId;
-        enum Zone { None, Body, StartEdge, EndEdge } zone = None;
+        enum Zone { None, Body, StartEdge, EndEdge, FadeIn, FadeOut } zone = None;
     };
-    enum class Drag { None, Scrub, Move, TrimStart, TrimEnd };
+    enum class Drag { None, Scrub, Move, TrimStart, TrimEnd, FadeIn, FadeOut };
 
     void rebuildRows();
     const Row* rowAt(int y) const;

@@ -37,6 +37,8 @@ public:
     QString property() const { return m_property; }
     void setState(double value, bool animated, bool keyHere);
     QDoubleSpinBox* spin() const { return m_spin; }
+    // Static-only properties (e.g. fade lengths) hide the keyframe button.
+    void setKeyframeable(bool on);
 
 signals:
     void edited(const QString& property, double value);
@@ -57,6 +59,10 @@ public:
     void setClip(Project* project, const QString& clipId);
     QString clipId() const { return m_clipId; }
     void setTime(Flicks t);   // playhead (timeline time)
+
+signals:
+    // Audio clips: "Normalize Loudness" pressed (MainWindow measures it).
+    void normalizeRequested(const QString& clipId);
 
 protected:
     bool eventFilter(QObject* obj, QEvent* e) override;
@@ -80,6 +86,7 @@ private:
     void buildMasksSection();
     void buildEffectsSection();
     void buildCameraSection();
+    void buildAudioSection();
     static QString structureSignature(const Clip& c);
 
     QPointer<Project> m_project;

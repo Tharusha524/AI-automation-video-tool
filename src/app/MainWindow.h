@@ -100,6 +100,18 @@ public:
     int detectBeatsInTimeline();
     const BeatInfo* beatsFor(const MediaItem& m);
 
+    // --- audio studio (Phase 8) ---------------------------------------------
+    // Audio-track clips among `clipIds` (a selected video clip brings its
+    // linked audio).
+    QStringList audioClipsOf(const QStringList& clipIds) const;
+    // Sets each clip's volume so it measures `targetLufs` (one undo step).
+    // Returns the number of clips changed.
+    int normalizeLoudness(const QStringList& clipIds, double targetLufs = -14.0);
+    // Lowers the given music clips by duckDb wherever the other audio clips
+    // contain speech (volume keyframes, one undo step). Returns the number of
+    // speech passages found.
+    int duckMusicUnderVoice(const QStringList& musicClipIds, double duckDb = 12.0);
+
     // --- export (Phase 7) ----------------------------------------------------
     RenderQueue* renderQueue() const { return m_renderQueue; }
     // Snapshots the current timeline and queues an export; returns the job id.
@@ -246,6 +258,8 @@ private:
     QAction* m_actAddCamera = nullptr;
     QAction* m_actFromTemplate = nullptr;
     QAction* m_actExport = nullptr;
+    QAction* m_actNormalize = nullptr;
+    QAction* m_actDuck = nullptr;
     QAction* m_actDetectBeats = nullptr;
     QMenu* m_recentMenu = nullptr;
     QMenu* m_workspaceMenu = nullptr;

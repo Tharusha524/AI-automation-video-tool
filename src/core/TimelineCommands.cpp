@@ -291,6 +291,34 @@ bool updateClip(Project& project, const QString& clipId, const std::function<voi
     return true;
 }
 
+int updateClips(Project& project, const QStringList& clipIds, const std::function<void(Clip&)>& mutate,
+                const QString& text)
+{
+    const Timeline& tl = *project.timeline();
+    QStringList tracks;
+    for (const QString& id : clipIds) {
+        QString trackId;
+        if (tl.findClip(id, &trackId) && !tl.track(trackId)->locked && !tracks.contains(trackId))
+            tracks << trackId;
+    }
+    if (tracks.isEmpty())
+        return 0;
+    const edit::ClipLists before = capture(tl, tracks);
+    edit::ClipLists after = before;
+    int changed = 0;
+    for (auto it = after.begin(); it != after.end(); ++it)
+        for (Clip& c : it.value())
+            if (clipIds.contains(c.id)) {
+                const Clip old = c;
+                mutate(c);
+                changed += !(old == c);
+            }
+    if (changed == 0)
+        return 0;
+    project.undoStack()->push(std::make_unique<EditClipsCommand>(project.timeline(), text, before, after));
+    return changed;
+}
+
 bool setProperty(Project& project, const QString& clipId, const QString& name, Flicks t, double value, bool merge)
 {
     const Clip* c = project.timeline()->findClip(clipId);

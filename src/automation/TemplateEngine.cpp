@@ -745,6 +745,10 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
             r.warnings << QStringLiteral("The music is shorter than the video (%1 s vs %2 s).")
                               .arg(time::toSeconds(m->info.duration), 0, 'f', 1)
                               .arg(time::toSeconds(r.duration), 0, 'f', 1);
+        // Gentle fade-out so the music never stops abruptly at the end.
+        Property fade;
+        fade.value = std::min(2.0, time::toSeconds(music.duration) / 4.0);
+        music.props[prop::FadeOut] = fade;
         a1.clips = {music};
         break;
     }

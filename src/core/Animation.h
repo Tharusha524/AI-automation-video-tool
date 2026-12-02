@@ -89,6 +89,11 @@ inline const QString CamZ = QStringLiteral("camera.z");       // dolly: + moves 
 inline const QString CamZoom = QStringLiteral("camera.zoom"); // distance to the z = 0 plane (px)
 inline const QString CamFocus = QStringLiteral("camera.focus");       // focus distance (px)
 inline const QString CamAperture = QStringLiteral("camera.aperture"); // depth-of-field blur (0 = off)
+// Audio clips (Phase 8)
+inline const QString Volume = QStringLiteral("audio.volume");   // dB, 0 = unchanged (keyframeable)
+inline const QString Pan = QStringLiteral("audio.pan");         // -100 (left) .. 100 (right)
+inline const QString FadeIn = QStringLiteral("audio.fadeIn");   // seconds
+inline const QString FadeOut = QStringLiteral("audio.fadeOut"); // seconds
 
 double defaultValue(const QString& name);
 QString displayName(const QString& name);

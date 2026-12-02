@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QWheelEvent>
@@ -93,6 +94,11 @@ PropertyRow::PropertyRow(const QString& property, double min, double max, double
         m.exec(m_key->mapToGlobal(pos));
     });
     setState(0, false, false);
+}
+
+void PropertyRow::setKeyframeable(bool on)
+{
+    m_key->setVisible(on);
 }
 
 void PropertyRow::setState(double value, bool animated, bool keyHere)
@@ -275,11 +281,9 @@ void ClipInspector::rebuild()
     m_project->timeline()->findClip(m_clipId, &trackId);
     const bool isVideo = m_project->timeline()->track(trackId)->type == TrackType::Video;
     if (!isVideo) {
-        auto* note = new QLabel(tr("Audio clip. Volume and audio effects arrive in the Audio Studio phase."), m_body);
-        note->setWordWrap(true);
-        note->setStyleSheet(QStringLiteral("color:#8b8e95;"));
-        m_layout->addWidget(note);
+        buildAudioSection();
         m_layout->addStretch(1);
+        refresh();
         return;
     }
 
@@ -704,6 +708,28 @@ void ClipInspector::refresh()
     for (const auto& r : std::as_const(m_refreshers))
         r();
     m_refreshing = false;
+}
+
+void ClipInspector::buildAudioSection()
+{
+    auto* ag = group(tr("Audio"), m_body);
+    auto* af = formFor(ag);
+    addRow(af, prop::Volume, -60, 12, 0.5, tr(" dB"));
+    addRow(af, prop::Pan, -100, 100, 1, QString())->spin()->setToolTip(tr("-100 = left, 0 = centre, 100 = right"));
+    addRow(af, prop::FadeIn, 0, 60, 0.1, tr(" s"))->setKeyframeable(false);
+    addRow(af, prop::FadeOut, 0, 60, 0.1, tr(" s"))->setKeyframeable(false);
+    auto* normalize = new QPushButton(tr("Normalize Loudness (−14 LUFS)"), ag);
+    normalize->setToolTip(tr("Sets the volume so this clip is as loud as YouTube / Spotify expect, "
+                             "with the peak kept below −1 dB."));
+    af->addRow(QString(), normalize);
+    auto* note = new QLabel(tr("Tip: drag the small handles at the top corners of an audio clip on the timeline to "
+                               "fade. Click ◆ next to Volume to animate it. Timeline → Duck Music Under Voice lowers "
+                               "selected music while people speak."), ag);
+    note->setWordWrap(true);
+    note->setStyleSheet(QStringLiteral("color:#8b8e95;"));
+    af->addRow(note);
+    connect(normalize, &QPushButton::clicked, this, [this] { emit normalizeRequested(m_clipId); });
+    m_layout->addWidget(ag);
 }
 
 } // namespace mf
