@@ -31,6 +31,11 @@
 #include <QSplitter>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QPainter>
+#include <QThread>
+#include <QtConcurrent>
 
 namespace mf {
 
@@ -146,6 +151,8 @@ TemplateWizard::TemplateWizard(const QVector<TemplateDef>& templates, const Proj
         item->setToolTip(t.sourcePath.startsWith(QLatin1Char(':')) ? tr("Built-in template")
                                                                     : QDir::toNativeSeparators(t.sourcePath));
     }
+    m_list->setIconSize(QSize(112, 63));
+    startThumbnails();
 
     // ---- right: description, inputs, options
     m_title = new QLabel(this);
@@ -700,6 +707,140 @@ TemplateRequest TemplateWizard::request() const
         r.canvas = t->canvas;
     r.fps = t->fps;
     return r;
+}
+
+namespace {
+// Neutral sample pictures for the gallery thumbnails (created once).
+QStringList sampleMedia(QString* logo)
+{
+    const QDir dir(QDir(QDir::tempPath()).filePath(QStringLiteral("MotionForgeSamples")));
+    QDir().mkpath(dir.path());
+    struct Spec { const char* name; QColor a, b; };
+    const Spec specs[] = {{"sample_1.png", QColor(0xff, 0x9a, 0x3c), QColor(0x7b, 0x2f, 0x8f)},
+                          {"sample_2.png", QColor(0x3a, 0xb7, 0xd6), QColor(0x1d, 0x3b, 0x7a)},
+                          {"sample_3.png", QColor(0x7c, 0xd3, 0x6b), QColor(0x14, 0x5c, 0x4a)}};
+    QStringList photos;
+    for (const Spec& s : specs) {
+        const QString path = dir.filePath(QLatin1String(s.name));
+        if (!QFileInfo::exists(path)) {
+            QImage img(960, 540, QImage::Format_RGB32);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing);
+            QLinearGradient g(0, 0, 0, 540);
+            g.setColorAt(0, s.a);
+            g.setColorAt(1, s.b);
+            p.fillRect(img.rect(), g);
+            p.setBrush(QColor(255, 255, 255, 70));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(640, 200), 110, 110);
+            p.setBrush(s.b.darker(160));
+            QPolygonF hills;
+            hills << QPointF(0, 540) << QPointF(0, 380) << QPointF(260, 300) << QPointF(520, 400) << QPointF(760, 320)
+                  << QPointF(960, 390) << QPointF(960, 540);
+            p.drawPolygon(hills);
+            p.end();
+            img.save(path);
+        }
+        photos << path;
+    }
+    *logo = dir.filePath(QStringLiteral("sample_logo.png"));
+    if (!QFileInfo::exists(*logo)) {
+        QImage img(600, 240, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(QColor(0x4d, 0xab, 0xf7));
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(QRectF(10, 20, 200, 200), 46, 46);
+        QFont f(QStringLiteral("Segoe UI"));
+        f.setPixelSize(120);
+        f.setWeight(QFont::Black);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(240, 0, 360, 240), Qt::AlignVCenter, QStringLiteral("LOGO"));
+        p.end();
+        img.save(*logo);
+    }
+    return photos;
+}
+} // namespace
+
+TemplateWizard::~TemplateWizard()
+{
+    if (m_thumbCancel)
+        *m_thumbCancel = true;
+    m_thumbWatcher.waitForFinished();
+}
+
+void TemplateWizard::startThumbnails()
+{
+    m_thumbCancel = std::make_shared<std::atomic<bool>>(false);
+    auto cancel = m_thumbCancel;
+    const QVector<TemplateDef> tpls = m_templates;
+    connect(&m_thumbWatcher, &QFutureWatcher<QVector<QImage>>::finished, this, [this] {
+        const QVector<QImage> thumbs = m_thumbWatcher.result();
+        m_thumbsDone = 0;
+        for (int i = 0; i < thumbs.size() && i < m_list->count(); ++i)
+            if (!thumbs[i].isNull()) {
+                QPixmap pm(112, 63);
+                pm.fill(QColor(0x10, 0x11, 0x14));
+                QPainter p(&pm);
+                const QImage img = thumbs[i].scaled(pm.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                p.drawImage(QPoint((pm.width() - img.width()) / 2, (pm.height() - img.height()) / 2), img);
+                p.end();
+                m_list->item(i)->setIcon(QIcon(pm));
+                ++m_thumbsDone;
+            }
+    });
+    m_thumbWatcher.setFuture(QtConcurrent::run([tpls, cancel]() {
+        QVector<QImage> out(tpls.size());
+        QString logo;
+        const QStringList photos = sampleMedia(&logo);
+        for (int i = 0; i < tpls.size() && !*cancel; ++i) {
+            const TemplateDef& t = tpls[i];
+            Project p;
+            ProjectSettings ps;
+            ps.width = t.canvas.width();
+            ps.height = t.canvas.height();
+            p.setSettings(ps);
+            GeneratorInput in;
+            in.beatSync = false;
+            int index = 0;
+            auto add = [&](const QString& path) {
+                const ImportOutcome o = MediaImporter::importOne(path, nullptr);
+                if (!o.error.isEmpty())
+                    return QString();
+                p.insertMedia(index++, o.item);
+                return o.item.id;
+            };
+            for (const TemplateSlot& s : t.inputs) {
+                if (s.type == TemplateSlot::Type::Image)
+                    in.media[s.id] = add(logo);
+                else if (s.type == TemplateSlot::Type::Media)
+                    in.media[s.id] = add(photos.first());
+                else if (s.type == TemplateSlot::Type::MediaList)
+                    for (const QString& ph : photos)
+                        in.lists[s.id] << add(ph);
+            }
+            const QSize box = t.canvas.scaled(QSize(224, 126), Qt::KeepAspectRatio);
+            const QVector<QImage> f = renderTemplatePreview(t, in, p, box, 1, cancel.get());
+            if (!f.isEmpty())
+                out[i] = f.first();
+        }
+        return out;
+    }));
+}
+
+int TemplateWizard::waitForThumbnails(int timeoutMs)
+{
+    QElapsedTimer t;
+    t.start();
+    while (!m_thumbWatcher.isFinished() && t.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(10);
+    }
+    QCoreApplication::processEvents();
+    return m_thumbsDone;
 }
 
 } // namespace mf

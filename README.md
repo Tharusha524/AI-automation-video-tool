@@ -3,7 +3,7 @@
 Offline motion graphics and automated video creation studio for Windows.
 C++20 · Qt 6 · FFmpeg (LGPL) · OpenGL · SQLite. No cloud, no accounts, no telemetry.
 
-**Status:** Phase 8 of 10 complete: audio studio, particles, advanced text, camera moves, Logo Reveal Studio, and optional offline AI (subtitles, background removal) in a separate plugin. See [docs/development-report.md](docs/development-report.md).
+**Status:** Phase 9 of 10 complete: 1-hour soak test, real crash tests, crash/hang reports, background autosave, profiling fixes and the final license audit. Next: the installer (Phase 10). See [docs/development-report.md](docs/development-report.md).
 
 ## Build & run
 

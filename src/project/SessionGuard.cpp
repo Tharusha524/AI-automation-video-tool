@@ -16,7 +16,53 @@
 
 namespace mf {
 
-SessionGuard::SessionGuard(const QString& sessionsDir) : m_dir(sessionsDir) {}
+SessionGuard::SessionGuard(const QString& sessionsDir) : m_dir(sessionsDir)
+{
+    m_writer = std::thread([this] { writerLoop(); });
+}
+
+SessionGuard::~SessionGuard()
+{
+    {
+        std::lock_guard lk(m_mutex);
+        m_stop = true;
+    }
+    m_cv.notify_all();
+    m_writer.join(); // writes anything still pending first
+}
+
+void SessionGuard::writerLoop()
+{
+    std::unique_lock lk(m_mutex);
+    for (;;) {
+        m_cv.wait(lk, [this] { return m_pending.has_value() || m_stop; });
+        if (!m_pending && m_stop)
+            return;
+        const SessionInfo info = *m_pending;
+        m_pending.reset();
+        m_writing = true;
+        lk.unlock();
+        writeLockFile(info);
+        lk.lock();
+        m_writing = false;
+        m_cv.notify_all();
+    }
+}
+
+void SessionGuard::writeAsync(const SessionInfo& info)
+{
+    {
+        std::lock_guard lk(m_mutex);
+        m_pending = info; // a newer state replaces one not yet written
+    }
+    m_cv.notify_all();
+}
+
+void SessionGuard::flush()
+{
+    std::unique_lock lk(m_mutex);
+    m_cv.wait(lk, [this] { return !m_pending && !m_writing; });
+}
 
 bool SessionGuard::begin()
 {
@@ -40,11 +86,12 @@ void SessionGuard::update(const QString& projectPath, const QString& projectName
         m_info.autosavePath = autosavePath;
         m_info.autosaveTime = autosavePath.isEmpty() ? QDateTime() : QDateTime::currentDateTime();
     }
-    writeLockFile(m_info);
+    writeAsync(m_info);
 }
 
 void SessionGuard::endCleanly()
 {
+    flush(); // no write may land after the removal
     if (m_active)
         QFile::remove(m_info.lockFile);
     m_active = false;

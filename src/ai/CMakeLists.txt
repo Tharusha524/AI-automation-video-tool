@@ -17,6 +17,7 @@ target_link_libraries(MotionForgeAI PRIVATE
 
 # The plugin's own dependencies go next to it (and the exe).
 file(GLOB _ai_dlls "${MF_WHISPER_ROOT}/bin/*.dll" "${MF_ONNXRUNTIME_ROOT}/bin/*.dll")
+list(FILTER _ai_dlls EXCLUDE REGEX "parakeet") # whisper.cpp extra, not used
 foreach(_dll IN LISTS _ai_dlls)
     add_custom_command(TARGET MotionForgeAI POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:MotionForgeAI>"

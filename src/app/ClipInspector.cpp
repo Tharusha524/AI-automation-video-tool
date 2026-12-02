@@ -109,6 +109,12 @@ void PropertyRow::setState(double value, bool animated, bool keyHere)
     const QSignalBlocker block(m_spin);
     if (!m_spin->hasFocus() || std::abs(m_spin->value() - value) > 1e-9)
         m_spin->setValue(value);
+    // Called on every playhead move: only touch the button when its state
+    // changes (setStyleSheet re-polishes the widget and is expensive).
+    const int state = (animated ? 1 : 0) | (keyHere ? 2 : 0);
+    if (state == m_keyState)
+        return;
+    m_keyState = state;
     m_key->setText(keyHere ? QStringLiteral("◆") : QStringLiteral("◇"));
     m_key->setStyleSheet(QStringLiteral("QToolButton{color:%1; font-size:14px;}")
                              .arg((animated ? kKeyOn : kKeyOff).name()));
@@ -232,8 +238,10 @@ QToolButton* ClipInspector::colourButton(const QString& field)
     b->setFixedSize(60, 22);
     auto paint = [b](quint32 argb) {
         const QColor c = QColor::fromRgba(argb);
-        b->setStyleSheet(QStringLiteral("QToolButton{background:%1; border:1px solid #555; border-radius:3px;}")
-                             .arg(c.alpha() == 0 ? QStringLiteral("transparent") : c.name(QColor::HexArgb)));
+        const QString css = QStringLiteral("QToolButton{background:%1; border:1px solid #555; border-radius:3px;}")
+                                .arg(c.alpha() == 0 ? QStringLiteral("transparent") : c.name(QColor::HexArgb));
+        if (b->styleSheet() != css) // refreshed on every playhead move; restyling is expensive
+            b->setStyleSheet(css);
         b->setToolTip(c.alpha() == 0 ? tr("None (click to choose)") : c.name(QColor::HexArgb));
     };
     connect(b, &QToolButton::clicked, this, [this, field, paint] {
@@ -349,6 +357,15 @@ void ClipInspector::rebuild()
         if (!c)
             return;
         const QSignalBlocker block(parent);
+        // Refreshed on every playhead move: rebuild the list only when the
+        // timeline changed (it lists every video clip, slow in big projects).
+        const quint64 rev = m_project->timeline()->revision();
+        if (parent->property("rev").toULongLong() == rev && parent->property("for").toString() == c->id) {
+            parent->setCurrentIndex(std::max(0, parent->findData(c->parentId)));
+            return;
+        }
+        parent->setProperty("rev", rev);
+        parent->setProperty("for", c->id);
         parent->clear();
         parent->addItem(tr("None"), QString());
         for (const Track& t : m_project->timeline()->tracks()) {
@@ -981,8 +998,10 @@ void ClipInspector::buildParticlesSection()
         }
         for (int i = 0; i < swatches.size(); ++i) {
             const QColor col = i < s.colors.size() ? QColor::fromRgba(s.colors[i]) : QColor(0, 0, 0, 0);
-            swatches[i]->setStyleSheet(col.alpha() ? QStringLiteral("QToolButton{background:%1; border:1px solid #555; border-radius:3px;}").arg(col.name())
-                                                   : QStringLiteral("QToolButton{background:transparent; border:1px dashed #555; border-radius:3px;}"));
+            const QString css = col.alpha() ? QStringLiteral("QToolButton{background:%1; border:1px solid #555; border-radius:3px;}").arg(col.name())
+                                            : QStringLiteral("QToolButton{background:transparent; border:1px dashed #555; border-radius:3px;}");
+            if (swatches[i]->styleSheet() != css)
+                swatches[i]->setStyleSheet(css);
             swatches[i]->setText(col.alpha() ? QString() : QStringLiteral("+"));
         }
     });

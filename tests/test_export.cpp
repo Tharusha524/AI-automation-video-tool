@@ -602,3 +602,40 @@ TEST(MainWindow, CtrlMOpensTheExportDialog)
     EXPECT_TRUE(opened);
     EXPECT_EQ(w.renderQueue()->jobs().size(), 0) << "cancelled: nothing queued";
 }
+
+TEST(ExportDialog, ExportsAPartOfTheTimeline)
+{
+    QTemporaryDir dir;
+    Project p;
+    const RenderContextPtr ctx = makeProject(p, {320, 180});
+    ExportDialog dlg(ctx, "Range", *AppSettings::global(), {{"libopenh264", 50.0}}, nullptr, {S / 2, 3 * S / 2});
+    dlg.setOutputPath(outFile(dir, "range.mp4"));
+    ExportSettings s = dlg.exportSettings();
+    EXPECT_EQ(s.start, 0);
+    EXPECT_EQ(s.end, -1) << "whole timeline by default";
+    dlg.setRange(1);
+    s = dlg.exportSettings();
+    EXPECT_EQ(s.start, S / 2);
+    EXPECT_EQ(s.end, 3 * S / 2) << "selected clips' span";
+    dlg.setRange(2, 0.25, 1.25);
+    s = dlg.exportSettings();
+    EXPECT_EQ(exportFrameCount(*ctx, s), 30);
+    const ExportResult r = exportVideo(*ctx, s);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_EQ(countFrames(r.path), 30);
+    // The first exported frame is the timeline at 0.25 s.
+    Compositor comp;
+    VideoDecoder dec;
+    ASSERT_TRUE(dec.open(r.path));
+    EXPECT_GT(lumaPsnr(comp.render(*ctx, S / 4, {320, 180}), dec.frameAt(0, {320, 180})), 33.0);
+}
+
+TEST(About, LicenseNoticesAreBuiltIntoTheApp)
+{
+    MainWindow w(*AppSettings::global()); // registers the resources
+    QFile f(":/about/THIRD-PARTY-NOTICES.md");
+    ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(f.readAll());
+    for (const char* must : {"LGPL-3.0", "FFmpeg", "Qt", "miniaudio", "whisper.cpp", "ONNX Runtime", "--enable-gpl"})
+        EXPECT_TRUE(text.contains(must)) << must;
+}

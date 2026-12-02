@@ -7,15 +7,21 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 
 | Component | License | How we use it | Status |
 |---|---|---|---|
-| Qt 6.8.3 (Core, Gui, Widgets, OpenGL, OpenGLWidgets, Svg, Sql, Concurrent) | LGPL v3 | **Dynamic linking only** (DLLs next to the exe) | 🔎 |
+| Qt 6.8.3 (Core, Gui, Widgets, Svg, Sql, Concurrent) | LGPL v3 | **Dynamic linking only** (DLLs next to the exe) | ✅ Phase 9 audit: only LGPL modules are used (checked with `dumpbin /dependents`); no GPL-only modules |
 | FFmpeg 8.1 (BtbN `lgpl-shared` build) | **LGPL v3** (`--enable-version3`), x264/x265 excluded | Dynamic linking (`avcodec-*.dll`, etc.) | ✅ Checked with `ffmpeg -L` and the build configuration |
-| SQLite (bundled with Qt Sql) | Public domain | Project files | 🔎 |
+| SQLite (bundled with Qt Sql) | Public domain | Project files | ✅ |
 | Effects, transitions, LUT loader | Our own code (no third-party code) | Phase 5 | ✅ |
 | OpenGL | Industry API (no license) | Rendering | ✅ |
-| Mesa llvmpipe (`opengl32sw.dll`, ships with Qt) | MIT | Software OpenGL fallback | 🔎 |
-| GoogleTest | BSD-3-Clause | Tests only, never shipped | 🔎 |
+| Mesa llvmpipe (`opengl32sw.dll`) | MIT | Not needed: the compositor renders on the CPU (D27); not shipped | ✅ |
+| GoogleTest | BSD-3-Clause | Tests only, never shipped | ✅ |
 | miniaudio 0.11.21 | Public domain / MIT-0 (license text in `third_party/miniaudio/LICENSE.txt`) | Audio playback (vendored, compiled in) | ✅ License text checked; SHA-256 recorded in `third_party/README.md` |
-| KISS FFT or PocketFFT (planned) | BSD-3-Clause | Waveforms and beat detection | 🔎 |
+| FFT for beat detection | Our own code (no third-party FFT was needed) | Phase 6 | ✅ |
+
+### Phase 9 audit result
+- Every file the release would ship was inventoried; the full list with licenses is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- No GPL or non-free code: FFmpeg is an LGPL-3.0 build without `--enable-gpl` / `--enable-nonfree`; Qt modules are LGPL; everything else is MIT / BSD / Apache / public domain / LGPL.
+- Test-only and unused files found in the build folder (test runner, Qt Test, Qt Network + TLS plugins, extra SQL drivers, `parakeet.dll`, DirectX shader compiler, software OpenGL) are excluded from the release; the app was verified to run from a folder without them.
+- Remaining for the installer (Phase 10): include the license texts (`licenses/` folder, About → Licenses) and the whisper.cpp MIT text.
 
 ### Rules for LGPL components (Qt and FFmpeg)
 1. Link **dynamically only**. Never statically link Qt or FFmpeg into our exe.

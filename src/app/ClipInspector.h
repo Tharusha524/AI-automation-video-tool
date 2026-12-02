@@ -49,6 +49,7 @@ private:
     QString m_property;
     QToolButton* m_key;
     QDoubleSpinBox* m_spin;
+    int m_keyState = -1; // last drawn (animated, keyHere): restyling is expensive
 };
 
 class ClipInspector : public QWidget {

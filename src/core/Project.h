@@ -10,6 +10,8 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QObject>
+
+#include <memory>
 #include <QVector>
 
 namespace mf {
@@ -57,6 +59,11 @@ public:
     // --- workspace (dock layout saved with the project) --------------------
     QByteArray workspaceState() const { return m_workspaceState; }
     void setWorkspaceState(const QByteArray& state) { m_workspaceState = state; }
+
+    // A detached copy of everything that is saved (id, settings, media,
+    // timeline, layout). Cheap: Qt containers share their data until changed.
+    // Used to save in the background while editing continues.
+    std::unique_ptr<Project> snapshotForSave() const;
 
     UndoStack* undoStack() { return &m_undo; }
     Timeline* timeline() { return &m_timeline; }

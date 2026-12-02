@@ -175,6 +175,7 @@ private:
     void onRevealMedia(const QString& id);
     void onSettings();
     void onAbout();
+    void onLicenses();
     void onSaveWorkspaceAs();
     void applySettings();
 
@@ -201,6 +202,7 @@ private:
     QDockWidget* m_queueDock = nullptr;
     QLabel* m_renderLabel = nullptr;
     void onExportFinished(int id);
+    void cleanupInterruptedExports();
     void updateRenderStatus();
     std::unique_ptr<BeatCache> m_beatCache;
     QHash<QString, BeatInfo> m_beats; // media id -> analysis (invalid = none cached)

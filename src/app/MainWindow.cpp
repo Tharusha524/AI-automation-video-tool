@@ -73,6 +73,9 @@
 #include <QTabWidget>
 #include <QTime>
 #include <QToolButton>
+#include <QVBoxLayout>
+#include <QDialogButtonBox>
+#include <QTextBrowser>
 #include <QThreadPool>
 #include <QUrl>
 #include <QtConcurrent>
@@ -82,6 +85,9 @@
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #endif
+
+// Resources compiled into this static library must be registered explicitly.
+static void initAboutResources() { Q_INIT_RESOURCE(about); }
 
 namespace mf {
 
@@ -100,6 +106,7 @@ void enableDarkTitleBar(QWidget* window)
 MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     : QMainWindow(parent), m_settings(settings), m_session(settings.folder(Folder::Sessions))
 {
+    initAboutResources();
     setWindowTitle(QStringLiteral("MotionForge Studio"));
     setAcceptDrops(true);
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks);
@@ -148,6 +155,26 @@ MainWindow::MainWindow(AppSettings& settings, QWidget* parent)
     connect(m_renderQueue, &RenderQueue::benchmarkUpdated, this,
             [this] { m_settings.setEncoderBenchmark(m_renderQueue->benchmark()); });
     connect(m_renderQueue, &RenderQueue::jobChanged, this, &MainWindow::updateRenderStatus);
+    connect(m_renderQueue, &RenderQueue::jobChanged, this, [this](int id) {
+        // Remember the partial file while an export runs (crash cleanup).
+        const RenderQueue::Job* j = m_renderQueue->job(id);
+        if (!j || (j->status != RenderQueue::Status::Rendering && j->status != RenderQueue::Status::Testing))
+            return;
+        const QString part = j->settings.outputPath + QStringLiteral(".part");
+        QStringList list = m_settings.exportsInProgress();
+        if (!list.contains(part)) {
+            list << part;
+            m_settings.setExportsInProgress(list);
+        }
+    });
+    connect(m_renderQueue, &RenderQueue::jobFinished, this, [this](int id) {
+        if (const RenderQueue::Job* j = m_renderQueue->job(id)) {
+            QStringList list = m_settings.exportsInProgress();
+            list.removeAll(j->settings.outputPath + QStringLiteral(".part"));
+            m_settings.setExportsInProgress(list);
+        }
+    });
+    cleanupInterruptedExports();
     connect(m_renderQueue, &RenderQueue::jobFinished, this, &MainWindow::onExportFinished);
     connect(m_home, &HomePage::openRecentRequested, this, &MainWindow::openProject);
     connect(m_importer, &MediaImporter::batchFinished, this, &MainWindow::onImportFinished);
@@ -594,6 +621,7 @@ void MainWindow::createMenus()
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(log::currentLogFile()).absolutePath()));
     });
     help->addSeparator();
+    help->addAction(tr("Licenses and Credits"), this, &MainWindow::onLicenses);
     help->addAction(tr("About MotionForge Studio"), this, &MainWindow::onAbout);
 }
 
@@ -1276,6 +1304,25 @@ void MainWindow::onSettings()
         applySettings();
 }
 
+void MainWindow::onLicenses()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Licenses and Credits"));
+    dlg.resize(900, 700);
+    auto* view = new QTextBrowser(&dlg);
+    view->setOpenExternalLinks(false);
+    QFile f(QStringLiteral(":/about/THIRD-PARTY-NOTICES.md"));
+    if (f.open(QIODevice::ReadOnly))
+        view->setMarkdown(QString::fromUtf8(f.readAll()));
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
+    connect(close, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* l = new QVBoxLayout(&dlg);
+    l->addWidget(view);
+    l->addWidget(close);
+    enableDarkTitleBar(&dlg);
+    dlg.exec();
+}
+
 void MainWindow::onAbout()
 {
     QMessageBox::about(
@@ -1287,8 +1334,10 @@ void MainWindow::onAbout()
            "<ul>"
            "<li>Qt %2 — LGPL v3 (dynamically linked)</li>"
            "<li>FFmpeg — LGPL v3 (dynamically linked, no GPL components)</li>"
-           "<li>SQLite — public domain</li>"
+           "<li>SQLite — public domain · miniaudio — public domain / MIT-0</li>"
+           "<li>Optional AI plugin: whisper.cpp, ONNX Runtime — MIT</li>"
            "</ul>"
+           "<p>Full list and licenses: Help → Licenses and Credits.</p>"
            "<p>Data folder: %3</p>")
             .arg(QStringLiteral(MF_VERSION), QString::fromLatin1(qVersion()),
                  QDir::toNativeSeparators(AppPaths::dataRoot())));
@@ -1829,7 +1878,13 @@ void MainWindow::onExport()
         info(tr("Export Video"), tr("The timeline is empty. Add some clips first."));
         return;
     }
-    ExportDialog dlg(ctx, m_project->settings().name, m_settings, m_renderQueue->benchmark(), this);
+    std::pair<Flicks, Flicks> selection{0, 0};
+    for (const QString& id : m_timelinePanel->timeline()->selectedClips())
+        if (const Clip* c = m_project->timeline()->findClip(id)) {
+            selection.first = selection.second > selection.first ? std::min(selection.first, c->start) : c->start;
+            selection.second = std::max(selection.second, c->end());
+        }
+    ExportDialog dlg(ctx, m_project->settings().name, m_settings, m_renderQueue->benchmark(), this, selection);
     enableDarkTitleBar(&dlg);
     if (dlg.exec() != QDialog::Accepted)
         return;
@@ -1843,6 +1898,22 @@ int MainWindow::queueExport(const ExportSettings& settings, const QString& name)
     if (!m_project)
         return -1;
     return m_renderQueue->add(name, buildRenderContext(*m_project, {}, false), settings);
+}
+
+void MainWindow::cleanupInterruptedExports()
+{
+    // Exports only leave "<file>.part" behind if the app was killed or the PC
+    // lost power mid-export; nothing else uses these files.
+    const QStringList parts = m_settings.exportsInProgress();
+    for (const QString& part : parts)
+        if (part.endsWith(QLatin1String(".part")) && QFileInfo::exists(part)) {
+            if (QFile::remove(part))
+                qInfo().noquote() << "Removed an unfinished export left by a crash:" << QDir::toNativeSeparators(part);
+            else
+                qWarning().noquote() << "Could not remove unfinished export" << QDir::toNativeSeparators(part);
+        }
+    if (!parts.isEmpty())
+        m_settings.setExportsInProgress({});
 }
 
 void MainWindow::updateRenderStatus()

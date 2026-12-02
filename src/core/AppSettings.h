@@ -51,6 +51,10 @@ public:
     // the last choices in the Export dialog.
     QHash<QString, double> encoderBenchmark() const;
     void setEncoderBenchmark(const QHash<QString, double>& fps);
+    // Partial export files ("<file>.part") of exports still running; left
+    // over only if the app was killed, and then deleted at the next start.
+    QStringList exportsInProgress() const;
+    void setExportsInProgress(const QStringList& parts);
     QString lastExportPreset() const;
     void setLastExportPreset(const QString& id);
     int exportQuality() const;
@@ -59,6 +63,10 @@ public:
     // Optional AI: where each model file is (empty = not set up).
     QString aiModelPath(const QString& modelId) const;
     void setAiModelPath(const QString& modelId, const QString& path);
+
+    // When the app last started (crash-report detection).
+    qint64 lastStartMsecs() const;
+    void setLastStartMsecs(qint64 ms);
 
     QStringList recentProjects() const;
     void addRecentProject(const QString& path);

@@ -89,6 +89,10 @@ Working name: **MotionForge Studio**. The name can change; it only appears in a 
 | D51 | **AI lives in a separate plugin DLL with a small C interface, loaded at run time** | The app never links whisper.cpp / ONNX Runtime (verified with `dumpbin`); removing the DLL only disables the AI commands. A C interface survives compiler / runtime differences. |
 | D52 | **Models are located, never bundled or downloaded; each model's license is shown and confirmed** | Keeps the app small and licensing clean (e.g. MODNet and the Sinhala Whisper fine-tune are not cleared for commercial use). |
 | D53 | **Scene detection is classic (colour-histogram change), not AI** | Fast, exact to the frame on cuts, and available without the plugin. |
+| D54 | **No disk flushes on the UI thread for automatic writes** (autosave = snapshot + worker; session lock file = background writer) | On the D: hard disk a flush can take seconds while it is busy; the UI must never wait for it (found by the soak test). |
+| D55 | **Crash and hang reports built in** (minidump + stack via DbgHelp; a watchdog samples all threads with allocation-free unwinding if the UI stalls) | Bugs that only happen after an hour, or on someone else's PC, can be found from the report. The same tool served as a sampling profiler in Phase 9. |
+| D56 | **Playback renders ahead by the measured render time and shows the newest due frame** | Heavy scenes degrade to "as fast as rendering allows" instead of collapsing to a few frames per second. |
+| D57 | **Long-session and crash-safety tests are real**: the actual main window for an hour, and real process kills (TerminateProcess) | Simulated crashes miss what a real kill leaves behind (e.g. the partial export file). |
 
 ## 3. Source layout
 

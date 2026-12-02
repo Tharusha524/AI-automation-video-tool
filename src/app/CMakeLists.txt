@@ -19,6 +19,7 @@ add_library(mf_ui STATIC
     LogoRevealStudio.h LogoRevealStudio.cpp
     AiService.h AiService.cpp
     AiDialogs.h AiDialogs.cpp
+    ${CMAKE_SOURCE_DIR}/resources/about.qrc
     LayerOps.h LayerOps.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp

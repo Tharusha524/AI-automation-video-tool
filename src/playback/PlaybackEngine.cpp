@@ -6,7 +6,9 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace mf {
 
@@ -274,16 +276,17 @@ void PlaybackEngine::tick()
     std::int64_t shownIndex = -1;
     {
         std::lock_guard lk(m_mutex);
-        while (!m_queue.empty() && m_queue.front().index < target) {
-            if (m_queue.front().index > m_lastShown)
-                ++m_dropped; // rendered but too late to show
-            m_queue.pop_front();
-        }
-        if (!m_queue.empty() && m_queue.front().index == target && target != m_lastShown) {
+        // Frames that are already due: show the newest of them (a little
+        // late beats not at all); older ones are dropped.
+        while (!m_queue.empty() && m_queue.front().index <= target) {
+            if (shownIndex > m_lastShown)
+                ++m_dropped; // superseded by a newer due frame
             show = m_queue.front().image;
-            shownIndex = target;
+            shownIndex = m_queue.front().index;
             m_queue.pop_front();
         }
+        if (shownIndex <= m_lastShown)
+            shownIndex = -1;
     }
     m_cv.notify_all(); // queue has room again
     if (shownIndex >= 0) {
@@ -324,8 +327,14 @@ void PlaybackEngine::renderLoop()
             m_seekPending = false;
             index = time::flicksToFrame(m_seekTarget, fr);
         } else {
-            // Skip ahead if playback has overtaken the renderer.
-            index = std::max(m_nextFrame, m_displayFrame.load());
+            // Skip ahead if playback has overtaken the renderer. When a frame
+            // takes longer to render than to show, render the frame that will
+            // be due once it is finished (otherwise every frame arrives late
+            // and is dropped).
+            const double frameMs = 1000.0 / std::max(1.0, fr.toDouble());
+            const std::int64_t lead =
+                m_renderMsRecent > frameMs ? std::int64_t(std::ceil(m_renderMsRecent / frameMs)) : 0;
+            index = std::max(m_nextFrame, m_displayFrame.load() + lead);
             m_nextFrame = index + 1;
         }
         QImage img;
@@ -341,6 +350,7 @@ void PlaybackEngine::renderLoop()
             lk.lock();
             m_renderMsTotal += ms;
             ++m_renderCount;
+            m_renderMsRecent = m_renderMsRecent <= 0 ? ms : m_renderMsRecent * 0.8 + ms * 0.2;
             if (m_ctx == ctx && qFuzzyCompare(m_scale, scale))
                 m_cache.insert(index, new QImage(img), int(std::max<qsizetype>(1, img.sizeInBytes() / 1024)));
         } else {

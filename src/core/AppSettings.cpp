@@ -132,6 +132,17 @@ void AppSettings::setEncoderBenchmark(const QHash<QString, double>& fps)
     m_s->setValue(QStringLiteral("export/encoderFps"), m);
 }
 
+QStringList AppSettings::exportsInProgress() const
+{
+    return m_s->value(QStringLiteral("export/inProgress")).toStringList();
+}
+
+void AppSettings::setExportsInProgress(const QStringList& parts)
+{
+    m_s->setValue(QStringLiteral("export/inProgress"), parts);
+    m_s->sync(); // must survive a crash
+}
+
 QString AppSettings::lastExportPreset() const { return m_s->value(QStringLiteral("export/preset")).toString(); }
 void AppSettings::setLastExportPreset(const QString& id) { m_s->setValue(QStringLiteral("export/preset"), id); }
 int AppSettings::exportQuality() const { return std::clamp(m_s->value(QStringLiteral("export/quality"), 2).toInt(), 0, 2); }
@@ -149,6 +160,9 @@ void AppSettings::setAiModelPath(const QString& id, const QString& path)
     else
         m_s->setValue(QStringLiteral("ai/models/") + id, path);
 }
+
+qint64 AppSettings::lastStartMsecs() const { return m_s->value(QStringLiteral("app/lastStart"), 0).toLongLong(); }
+void AppSettings::setLastStartMsecs(qint64 ms) { m_s->setValue(QStringLiteral("app/lastStart"), ms); }
 
 QStringList AppSettings::recentProjects() const
 {

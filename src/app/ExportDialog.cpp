@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -48,8 +49,8 @@ const QVector<ExportPreset>& exportPresets()
 }
 
 ExportDialog::ExportDialog(RenderContextPtr ctx, const QString& projectName, AppSettings& settings,
-                           const QHash<QString, double>& bench, QWidget* parent)
-    : QDialog(parent), m_ctx(std::move(ctx)), m_settings(settings), m_bench(bench)
+                           const QHash<QString, double>& bench, QWidget* parent, std::pair<Flicks, Flicks> selection)
+    : QDialog(parent), m_ctx(std::move(ctx)), m_settings(settings), m_bench(bench), m_selection(selection)
 {
     setWindowTitle(tr("Export Video"));
     setMinimumWidth(620);
@@ -76,6 +77,31 @@ ExportDialog::ExportDialog(RenderContextPtr ctx, const QString& projectName, App
     m_encoder = new QComboBox(this);
     m_audio = new QCheckBox(tr("Include sound"), this);
     m_audio->setChecked(true);
+    // Range: whole timeline, the selected clips, or custom times.
+    const double total = time::toSeconds(m_ctx->timeline.duration);
+    m_range = new QComboBox(this);
+    m_range->addItem(tr("Whole timeline (%1 s)").arg(total, 0, 'f', 1), 0);
+    if (m_selection.second > m_selection.first)
+        m_range->addItem(tr("Selected clips (%1 – %2 s)")
+                             .arg(time::toSeconds(m_selection.first), 0, 'f', 1)
+                             .arg(time::toSeconds(m_selection.second), 0, 'f', 1), 1);
+    m_range->addItem(tr("Custom"), 2);
+    m_from = new QDoubleSpinBox(this);
+    m_to = new QDoubleSpinBox(this);
+    for (QDoubleSpinBox* s : {m_from, m_to}) {
+        s->setRange(0, total);
+        s->setDecimals(2);
+        s->setSingleStep(0.5);
+        s->setSuffix(tr(" s"));
+        s->setKeyboardTracking(false);
+    }
+    m_to->setValue(total);
+    auto* rangeRow = new QHBoxLayout;
+    rangeRow->addWidget(m_range, 1);
+    rangeRow->addWidget(new QLabel(tr("from"), this));
+    rangeRow->addWidget(m_from);
+    rangeRow->addWidget(new QLabel(tr("to"), this));
+    rangeRow->addWidget(m_to);
 
     m_summary = new QLabel(this);
     m_summary->setWordWrap(true);
@@ -91,6 +117,7 @@ ExportDialog::ExportDialog(RenderContextPtr ctx, const QString& projectName, App
     form->addRow(tr("Quality"), m_quality);
     form->addRow(tr("Encoder"), m_encoder);
     form->addRow(tr("Audio"), m_audio);
+    form->addRow(tr("Range"), rangeRow);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     m_ok = buttons->addButton(tr("Export"), QDialogButtonBox::AcceptRole);
@@ -116,6 +143,9 @@ ExportDialog::ExportDialog(RenderContextPtr ctx, const QString& projectName, App
     for (QComboBox* c : {m_size, m_quality, m_encoder})
         connect(c, &QComboBox::currentIndexChanged, this, &ExportDialog::refresh);
     connect(m_audio, &QCheckBox::toggled, this, &ExportDialog::refresh);
+    connect(m_range, &QComboBox::currentIndexChanged, this, &ExportDialog::refresh);
+    connect(m_from, &QDoubleSpinBox::valueChanged, this, &ExportDialog::refresh);
+    connect(m_to, &QDoubleSpinBox::valueChanged, this, &ExportDialog::refresh);
     connect(m_path, &QLineEdit::textChanged, this, &ExportDialog::refresh);
     connect(browse, &QToolButton::clicked, this, &ExportDialog::browse);
     connect(buttons, &QDialogButtonBox::accepted, this, &ExportDialog::accept);
@@ -210,13 +240,38 @@ ExportSettings ExportDialog::exportSettings() const
     s.quality = m_quality->currentData().toInt();
     s.encoder = m_encoder->currentData().toString();
     s.audio = m_audio->isChecked();
+    switch (m_range->currentData().toInt()) {
+    case 1:
+        s.start = m_selection.first;
+        s.end = m_selection.second;
+        break;
+    case 2:
+        s.start = time::fromSeconds(m_from->value());
+        s.end = time::fromSeconds(std::max(m_from->value(), m_to->value()));
+        break;
+    default:
+        break; // whole timeline
+    }
     return s;
 }
 
 QString ExportDialog::jobName() const { return QFileInfo(QDir::fromNativeSeparators(m_path->text())).fileName(); }
 
+void ExportDialog::setRange(int mode, double fromSec, double toSec)
+{
+    m_range->setCurrentIndex(std::max(0, m_range->findData(mode)));
+    if (mode == 2) {
+        m_from->setValue(fromSec);
+        m_to->setValue(toSec);
+    }
+    refresh();
+}
+
 void ExportDialog::refresh()
 {
+    const bool custom = m_range->currentData().toInt() == 2;
+    m_from->setEnabled(custom);
+    m_to->setEnabled(custom);
     const ExportSettings s = exportSettings();
     const int frames = exportFrameCount(*m_ctx, s);
     const double sec = frames / std::max(1.0, m_ctx->fps.toDouble());

@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/about">
+        <file alias="THIRD-PARTY-NOTICES.md">../docs/THIRD-PARTY-NOTICES.md</file>
+    </qresource>
+</RCC>

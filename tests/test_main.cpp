@@ -2,6 +2,7 @@
 
 #include "AppPaths.h"
 #include "AppSettings.h"
+#include "CrashHandler.h"
 
 #include <QApplication>
 #include <QDir>
@@ -29,6 +30,13 @@ int main(int argc, char** argv)
     mf::AppSettings settings(mf::AppPaths::settingsFile());
     mf::AppSettings::setGlobal(&settings);
 
+    // A crash prints a symbolized stack trace (and writes a minidump) instead
+    // of being swallowed by GoogleTest as a generic "SEH exception".
+    mf::crash::install(QDir(QString::fromLocal8Bit(tmp)).filePath(QStringLiteral("mf_crashes")), true);
+    ::testing::GTEST_FLAG(catch_exceptions) = false;
+    // A frozen UI for 60 s prints every thread's stack (deadlock hunting).
+    mf::crash::startHangWatchdog(QDir(QString::fromLocal8Bit(tmp)).filePath(QStringLiteral("mf_crashes")),
+                                 qEnvironmentVariableIsSet("MF_HANG_MS") ? qEnvironmentVariableIntValue("MF_HANG_MS") : 60000, true);
     ::testing::InitGoogleTest(&argc, argv);
     const int rc = RUN_ALL_TESTS();
     mf::AppSettings::setGlobal(nullptr);

@@ -722,3 +722,10 @@ TEST(Screenshots, LogoRevealStudio)
     QTest::qWait(700);
     studio.grab().save(QDir(out).filePath("logo_studio.png"));
 }
+
+TEST(TemplateWizard, GalleryShowsARenderedThumbnailForEveryTemplate)
+{
+    const QVector<TemplateDef> templates = loadTemplates({});
+    TemplateWizard wizard(templates, nullptr, nullptr);
+    EXPECT_EQ(wizard.waitForThumbnails(120000), int(templates.size()));
+}

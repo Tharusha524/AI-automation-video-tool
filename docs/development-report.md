@@ -2,7 +2,7 @@
 
 Updated at the end of every phase. A feature is only "Completed" when its tests pass.
 
-_Last updated: 2026-12-02 (end of Phase 8)_
+_Last updated: 2026-12-02 (end of Phase 9)_
 
 ## Completed
 
@@ -133,23 +133,36 @@ _Last updated: 2026-12-02 (end of Phase 8)_
 | **Remove Background (AI)** for photos (U²-Net): transparent PNG cut-out added to the library | `AiPlugin.cpp` (matte), `removeBackgrounds` | test (subject kept, background removed) |
 | **AI Model Manager:** plugin status, supported models with task, size and license; find models in a folder or locate a file; license shown and confirmed before a model is enabled; non-commercial models flagged | `AiDialogs.*` | manual + settings test |
 
+### Phase 9: Testing & optimization (v0.9.0)
+| Work | Where | Result |
+|---|---|---|
+| **One-hour soak test**: real main window, repeated full sessions (template video with photos + music, scrub, play, split, effects, motion presets, undo/redo, export through the queue, logo previews, save, close) | `tests/test_soak.cpp` (`MF_SOAK_MINUTES=60`; a 6-session version runs with every test run) | **543 sessions in 60 min: memory 118 MB → 139 MB, peak 181 MB, flat over the last 15 min** (no unbounded growth). Final code re-run: see "Performance results" |
+| Leak bisection per operation (diagnostic, `MF_LEAK_HUNT=n`) | `test_soak.cpp` | Growth per operation 0–80 KB (bounded caches); the playback frame cache grows to its limit by design (1 GB in Balanced) and empties on every edit |
+| **Real crash tests**: the test runner starts itself as a child and kills it with TerminateProcess (like a crash / power cut) | `tests/test_crash.cpp` | Killed mid-export: no broken video, partial file removed at the next start. Killed mid-save (5 random moments, 600-layer project): the project always opens intact |
+| **Crash reports**: minidump + readable stack trace (function names, source lines) in `Logs\crashes`; the next start logs it | `src/core/CrashHandler.*` | Verified with a deliberate crash in a child process |
+| **Hang reports**: a watchdog writes every thread's stack if the UI stops responding (30 s in the app) | `CrashHandler.cpp` | Verified with a deliberate freeze; used to find the bugs below |
+| Interrupted exports are cleaned up at the next start | `MainWindow::cleanupInterruptedExports` | Real kill test |
+| **Autosave in the background** (snapshot on the UI thread, written on a worker) and crash-recovery lock file written by a background thread | `AutosaveManager`, `SessionGuard`, `Project::snapshotForSave` | Autosave call returns in < 100 ms; edits during the save are not mixed in (test) |
+| Profiling: big projects, startup, playback, editing while exporting, per-layer render cost | `tests/test_perf.cpp` (`MF_PERF=1`) | Numbers in "Performance results" |
+| **Final license audit** of every file a release would ship | [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), [02-licensing.md](02-licensing.md) | No GPL / non-free code; test-only and unused files identified and excluded; minimal runtime verified (27 files, 173 MB incl. AI plugin) |
+| Help → **Licenses and Credits** (notices built into the app) | `MainWindow::onLicenses` | Test |
+| Export **range**: whole timeline, selected clips, or custom start/end | `ExportDialog` | Test (exact frames, first frame = range start) |
+| **Template gallery thumbnails** (rendered previews with sample media) | `TemplateWizard` | Test: all 12 templates render a thumbnail |
+
 ## In progress
-- None. Phase 8 is complete; waiting for approval to start Phase 9 (testing & optimization).
+- None. Phase 9 is complete; waiting for approval to start Phase 10 (release: installer, clean-PC test, user guide).
 
 ## Pending (from the original feature list, not yet built)
 | Feature | Planned |
 |---|---|
-| Clip grouping beyond video+audio links, rubber-band multi-selection | Phase 9 (polish) |
-| Free-form (Bezier) masks; masks drawn directly in the monitor | Phase 9 (polish) |
-| Motion paths (drawing a curved path in the monitor); particles ✅ done | Motion paths: Phase 9 |
+| Clip grouping beyond video+audio links, rubber-band multi-selection | Later |
+| Free-form (Bezier) masks; masks drawn directly in the monitor | Later |
+| Motion paths (drawing a curved path in the monitor) | Later |
 | Speed ramps (animated speed); audio time-stretch without pitch change | Later (speed is constant per clip; audio pitch follows speed) |
 | 3D layers are drawn in track order, not sorted by depth | By design for now; arrange tracks front-to-back |
-| GPU-accelerated effects | Phase 9, only if exports with many heavy effects prove too slow |
+| GPU-accelerated effects | Later, if needed: the heaviest style (Cinematic Depth) previews at 16 fps at ½ size and exports at ~17 fps; everything else is real time |
 | Typography still missing: 3D extruded look, animatable line spacing (gradient, glow/shadow via effects, glitch, scramble, arc/wave paths ✅ done) | Later |
 | Variable-frame-rate sources: decoding is timestamp-based and exports are always constant frame rate (each output frame is rendered at its exact time) | ✅ handled |
-| Export of a part of the timeline (in/out range): supported by the exporter, no UI yet | Phase 9 (polish) |
-| Faster export with heavy effects (GPU compositing) | Phase 9, only if needed: typical 1080p motion graphics already export faster than real time |
-| Template gallery previews (thumbnails / animated previews of each template) | Phase 9 (polish) |
 | Visual template editor (templates are JSON files for now; format documented in [templates.md](templates.md)) | Later, if needed |
 | Beat detection for music with tempo changes (one steady tempo is assumed; downbeats assume 4/4) | Later |
 | Hardware decoding | Only if a driver update makes it faster than software |
@@ -165,7 +178,7 @@ _Last updated: 2026-12-02 (end of Phase 8)_
 | Proxies are created one at a time at low priority | Large 4K batches take a while | By design (keeps the editor responsive) |
 | Changing the Cache folder needs a restart | Minor | Stated in Settings |
 | `windeployqt` copies `Qt6Network.dll` + tls/network plugins although the app never loads them (verified with `dumpbin`) | ~5 MB of unused files in the build folder | Exclude in the Phase 10 installer |
-| One-time ~130 ms UI settle after creating/opening a project (layout and style setup) | Barely noticeable | Revisit in Phase 9 profiling |
+| Saving (Ctrl+S, and the first save of a new project) still writes on the UI thread | ~0.3–1.3 s on the D: hard disk for big projects (1500 clips: 1.3 s) | Autosave is in the background; manual save could follow if it bothers users |
 | C: drive still full | Not used by the app | Free space when convenient |
 | Intel GPU driver from 2022 | Quick Sync encodes at 25 fps (software OpenH264: 52 fps), so the automatic choice uses software | Update the driver, then Settings → Performance → "Test Again on Next Export" |
 | HEVC files may not play in the Windows 10 "Films & TV" app without Microsoft's HEVC Video Extensions | Only for the HEVC preset (VLC, phones and TVs play them) | Stated in the Export dialog; H.264 is the default |
@@ -191,6 +204,13 @@ _Last updated: 2026-12-02 (end of Phase 8)_
 5. **Starting playback froze the UI for ~0.3 s** while audio files opened (seen in a real-app test). The audio clock now waits for real audio instead of blocking.
 6. Scrolling the Inspector with the mouse wheel changed values under the cursor (seen in a real-app test). The wheel now scrolls unless a field was clicked.
 7. Inspector content was cut off (font list too wide), and the curve editor resized itself when its hint text changed. Both fixed.
+
+### Bugs found and fixed during Phase 9
+1. **The app could freeze for 15+ seconds** (Windows closed it as "not responding" in a test): the crash-recovery lock file was written with a full disk flush on the UI thread at every project change, and autosave saved the whole project on the UI thread. On a busy hard disk one flush took seconds. Found with the soak test and the new hang watchdog. Both now run on background threads.
+2. **An Inspector refresh took 83 ms in big projects**, on every playhead move: the "Parent" list was rebuilt from all video clips each time. Now rebuilt only when the timeline changes: **0.3 ms**. This also removed a 0.5–0.8 s pause on the first clip selection. Worst UI pause while editing: 0.83 s → 54 ms; while exporting: 0.9 s → 46 ms.
+3. Keyframe buttons and colour swatches re-applied their stylesheet on every playhead move (expensive in Qt); now only when they change.
+4. **Playback of heavy scenes showed 3 fps** with 64 frames dropped although frames rendered in 50 ms: the renderer always started on the frame due *now*, which was late by the time it finished. It now renders the frame that will be due, and shows the newest finished frame: **16.5 fps** for the heaviest style (real-time scenes unchanged at 30 fps).
+5. A killed export left its `.part` file behind; now removed at the next start.
 
 ### Bugs found and fixed during Phase 8
 1. Three particle presets (Twinkling Stars, Embers, Sparks) were almost invisible. Found in the contact-sheet review; sizes, density and a 1 px minimum line width fixed.
@@ -254,11 +274,21 @@ _Last updated: 2026-12-02 (end of Phase 8)_
 | Logo Reveal (every style animates the logo; studio → app) | 2 | ✅ |
 | Scene detection, subtitles, AI plugin (missing DLL, real speech, background removal), app flow | 6 | ✅ |
 | Screenshots (opt-in: `MF_SCREENSHOTS=<folder>`) | 4 | skipped by default |
-| **Total** | **172 + 5 opt-in** | **✅ all pass** (≈2.5 min, mostly Whisper) |
+| Soak (short version always; 1 hour opt-in) and leak bisection (opt-in) | 1 + 2 opt-in | ✅ |
+| Real crash safety (kill during export, kill during save, crash report, hang report) | 4 | ✅ |
+| Background autosave, background session writes | 2 | ✅ |
+| Export range, gallery thumbnails, licenses in the app | 3 | ✅ |
+| Performance profiling (opt-in: `MF_PERF=1`) | 6 | ✅ |
+| **Total** | **182 + 13 opt-in** | **✅ all pass** |
 
 Golden images live in `tests/golden/` (26 files). They were reviewed visually as a contact sheet before being committed. To re-create them after an intended change: run the tests with `MF_UPDATE_GOLDEN=1`, review, commit.
 
 Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, vertical, WAV, MP3, PNG, SVG, a corrupt file and a Sinhala file name.
+
+### Verification on the real app (Phase 9)
+- A minimal folder with only the files a release ships (27 files): the app started, opened the demo project and exited normally ✅
+- Startup to project open: 0.43 s (measured from the real executable) ✅
+- Crash and hang reports written with readable stacks (function names, source lines) ✅
 
 ### Verification on the real app (Phase 8)
 - `MotionForge.exe` depends only on Qt, FFmpeg and Windows DLLs (checked with `dumpbin /dependents`: no whisper / ONNX Runtime).
@@ -324,6 +354,12 @@ Tests generate real media with FFmpeg on first run: H.264/AAC MP4, 29.97 fps, ve
 | Whisper Small, 8.6 s of speech | **10.8 s** with the model loaded and the language chosen (~1.25× real time); first run 18–30 s (loading 190 MB from the D: hard disk + language detection). Whisper processes 30 s windows, so short clips cost relatively more |
 | U²-Net background removal, 640×480 photo | 1.8 s including model load |
 | Logo Reveal Studio previews (8 styles × 18 frames) | a few seconds in the background; the window stays responsive |
+| **One-hour soak** (543 full sessions) | memory 118 → 139 MB (peak 181 MB), flat at the end: **no unbounded growth** |
+| App start → project open (real exe) | **0.43 s** |
+| 1500-clip project | open **16 ms**, save 1.3 s (592 KB), timeline paint 19 ms, 7-layer frame at ½ size 4.8 ms |
+| Inspector refresh per playhead move (1500-clip project) | 83 ms → **0.3 ms** |
+| UI pauses while editing during an 8 s 1080p export | p95 37 ms, worst 46 ms (was 99 / 897 ms) |
+| Preview at ½: Product Ad / Particle Burst / Cinematic Depth | 30 / 30 / 16.5 fps (Cinematic Depth renders in ~50 ms; was 3 fps) |
 
 ## License verification status
 See [02-licensing.md](02-licensing.md). Phase 6 adds no new dependencies (beat detection and the FFT are our own code). Phase 7 uses encoders already inside the LGPL FFmpeg build (OpenH264 BSD-2, Kvazaar BSD-3, SVT-AV1 BSD-3-Clause-Clear, libvpx BSD-3, Opus BSD-3); see the codec patent notes in 02-licensing.md. New in Phase 2: GoogleTest (BSD-3, test-only, never shipped). New in Phase 3: miniaudio 0.11.21 (public domain / MIT-0, vendored). FFmpeg's native MJPEG encoder (LGPL) is used for proxies.

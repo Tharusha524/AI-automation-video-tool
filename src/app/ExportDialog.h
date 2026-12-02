@@ -10,6 +10,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -31,14 +32,18 @@ const QVector<ExportPreset>& exportPresets();
 class ExportDialog : public QDialog {
     Q_OBJECT
 public:
+    // selection: time span of the selected clips (start >= end = none).
     ExportDialog(RenderContextPtr ctx, const QString& projectName, AppSettings& settings,
-                 const QHash<QString, double>& bench, QWidget* parent = nullptr);
+                 const QHash<QString, double>& bench, QWidget* parent = nullptr,
+                 std::pair<Flicks, Flicks> selection = {0, 0});
 
     ExportSettings exportSettings() const;
     QString jobName() const;
 
     // For tests.
     bool selectPreset(const QString& id);
+    // 0 whole timeline, 1 selected clips, 2 custom (seconds).
+    void setRange(int mode, double fromSec = 0, double toSec = 0);
     void setOutputPath(const QString& path);
     QString problem() const { return m_problemText; }
 
@@ -61,6 +66,10 @@ private:
     QComboBox* m_quality = nullptr;
     QComboBox* m_encoder = nullptr;
     QCheckBox* m_audio = nullptr;
+    QComboBox* m_range = nullptr;
+    QDoubleSpinBox* m_from = nullptr;
+    QDoubleSpinBox* m_to = nullptr;
+    std::pair<Flicks, Flicks> m_selection;
     QLabel* m_summary = nullptr;
     QLabel* m_problem = nullptr;
     QPushButton* m_ok = nullptr;

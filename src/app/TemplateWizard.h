@@ -15,6 +15,7 @@
 #include "TemplateEngine.h"
 
 #include <QDialog>
+#include <QFutureWatcher>
 #include <QHash>
 #include <QSize>
 #include <QVariant>
@@ -65,7 +66,11 @@ public:
     TemplateWizard(const QVector<TemplateDef>& templates, const Project* project, ThumbnailCache* thumbs,
                    QWidget* parent = nullptr);
 
+    ~TemplateWizard() override;
+
     TemplateRequest request() const;
+    // Waits for the gallery thumbnails; returns how many were rendered. For tests.
+    int waitForThumbnails(int timeoutMs);
 
     // For tests / scripting.
     bool selectTemplate(const QString& id);
@@ -107,6 +112,11 @@ private:
     // (logo, music...) carry over.
     QHash<QString, QVariant> m_values;
     QHash<QString, std::function<void()>> m_refreshers; // slot id -> update its widget from m_values
+    // Gallery thumbnails rendered in the background with sample media.
+    void startThumbnails();
+    QFutureWatcher<QVector<QImage>> m_thumbWatcher;
+    std::shared_ptr<std::atomic<bool>> m_thumbCancel;
+    int m_thumbsDone = 0;
 };
 
 } // namespace mf

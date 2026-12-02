@@ -147,6 +147,7 @@ TEST(MainWindow, CrashRecoveryRestoresAutosave)
 
         // Simulate a crash: copy this session's lock under a dead PID.
         SessionInfo info;
+        w.session().flush(); // lock-file updates are written in the background
         ASSERT_TRUE(SessionGuard::readLockFile(w.session().lockFile(), &info));
         EXPECT_EQ(info.autosavePath, autosavePath);
         info.pid = 999999; // not running

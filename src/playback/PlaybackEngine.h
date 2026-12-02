@@ -121,6 +121,7 @@ private:
     QCache<std::int64_t, QImage> m_cache;
     double m_renderMsTotal = 0;
     int m_renderCount = 0;
+    double m_renderMsRecent = 0; // moving average (render-ahead when slower than real time)
     std::atomic<quint64> m_generation{1};
     std::atomic<std::int64_t> m_displayFrame{0};
     std::thread m_renderThread;

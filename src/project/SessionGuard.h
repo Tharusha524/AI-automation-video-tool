@@ -9,6 +9,12 @@
 #include <QString>
 #include <QVector>
 
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
 namespace mf {
 
 struct SessionInfo {
@@ -25,6 +31,7 @@ struct SessionInfo {
 class SessionGuard {
 public:
     explicit SessionGuard(const QString& sessionsDir);
+    ~SessionGuard();
 
     bool begin();
     void update(const QString& projectPath, const QString& projectName, const QString& autosavePath);
@@ -40,10 +47,25 @@ public:
     static bool writeLockFile(const SessionInfo& info);
     static bool readLockFile(const QString& file, SessionInfo* out);
 
+    // Waits until queued lock-file writes are on disk (tests, clean exit).
+    void flush();
+
 private:
+    // Lock-file updates are written by a background thread (latest wins):
+    // a file flush on a busy hard disk can take seconds and must never
+    // freeze the UI.
+    void writeAsync(const SessionInfo& info);
+    void writerLoop();
+
     QString m_dir;
     SessionInfo m_info;
     bool m_active = false;
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    std::optional<SessionInfo> m_pending;
+    bool m_writing = false;
+    bool m_stop = false;
+    std::thread m_writer;
 };
 
 } // namespace mf

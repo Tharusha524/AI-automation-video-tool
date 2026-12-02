@@ -1,10 +1,12 @@
 #include "AppPaths.h"
 #include "AppSettings.h"
+#include "CrashHandler.h"
 #include "Logger.h"
 #include "MainWindow.h"
 #include "Theme.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QTimer>
 
@@ -42,6 +44,14 @@ int main(int argc, char* argv[])
 
     mf::log::install(settings.folder(mf::Folder::Logs));
     qInfo() << "MotionForge" << MF_VERSION << "starting. Data folder:" << mf::AppPaths::dataRoot();
+    // Crash reports (minidump + readable stack trace) go to Logs/crashes.
+    const QString crashDir = QDir(settings.folder(mf::Folder::Logs)).filePath(QStringLiteral("crashes"));
+    const QString lastCrash = mf::crash::lastCrashReport(crashDir, settings.lastStartMsecs());
+    mf::crash::install(crashDir);
+    settings.setLastStartMsecs(QDateTime::currentMSecsSinceEpoch());
+    mf::crash::startHangWatchdog(crashDir, 30000); // writes a report if the UI freezes for 30 s
+    if (!lastCrash.isEmpty())
+        qWarning().noquote() << "The previous session crashed; report:" << QDir::toNativeSeparators(lastCrash);
 
     mf::applyDarkTheme(app);
     DarkFrameFilter darkFrames;

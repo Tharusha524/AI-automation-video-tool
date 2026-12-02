@@ -116,4 +116,19 @@ void Project::touch()
         emit modifiedChanged(true);
 }
 
+std::unique_ptr<Project> Project::snapshotForSave() const
+{
+    auto p = std::make_unique<Project>();
+    p->setId(id());
+    p->setSettings(settings());
+    p->setCreated(created());
+    p->setFilePath(filePath());
+    p->setWorkspaceState(workspaceState());
+    const QVector<MediaItem> items = media();
+    for (int i = 0; i < items.size(); ++i)
+        p->insertMedia(i, items[i]);
+    p->timeline()->setTracks(timeline()->tracks());
+    return p;
+}
+
 } // namespace mf
