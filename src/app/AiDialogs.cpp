@@ -1,4 +1,5 @@
 #include "AiDialogs.h"
+#include <QListWidget>
 #include <QSpinBox>
 #include <QPlainTextEdit>
 #include <QCheckBox>
@@ -321,5 +322,39 @@ QString VoiceOverDialog::voiceDir() const { return m_voice->currentData().toStri
 QString VoiceOverDialog::text() const { return m_text->toPlainText(); }
 double VoiceOverDialog::speed() const { return m_speed->value() / 100.0; }
 bool VoiceOverDialog::addSubtitles() const { return m_subs->isChecked(); }
+
+// ================================================================ story
+StoryDialog::StoryDialog(const QVector<std::pair<QString, QString>>& items, QWidget* parent) : QDialog(parent)
+{
+    setWindowTitle(tr("Story Order"));
+    resize(520, 460);
+    auto* intro = new QLabel(tr("The clips in story order: opening shot, people, action, reactions, details, ending. "
+                                "Drag to change the order."),
+                             this);
+    intro->setWordWrap(true);
+    m_list = new QListWidget(this);
+    m_list->setDragDropMode(QAbstractItemView::InternalMove);
+    m_list->setDefaultDropAction(Qt::MoveAction);
+    for (const auto& [id, text] : items) {
+        auto* it = new QListWidgetItem(text, m_list);
+        it->setData(Qt::UserRole, id);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+    buttons->addButton(tr("Use This Order"), QDialogButtonBox::AcceptRole);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(intro);
+    layout->addWidget(m_list, 1);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+QStringList StoryDialog::order() const
+{
+    QStringList ids;
+    for (int i = 0; i < m_list->count(); ++i)
+        ids << m_list->item(i)->data(Qt::UserRole).toString();
+    return ids;
+}
 
 } // namespace mf

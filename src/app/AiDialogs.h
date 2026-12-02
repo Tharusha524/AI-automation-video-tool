@@ -5,6 +5,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QListWidget;
 class QPlainTextEdit;
 class QSpinBox;
 class QLabel;
@@ -68,6 +69,18 @@ private:
 };
 
 QString languageName(const QString& code);
+
+// The planned story: clips with their roles; drag to change the order.
+class StoryDialog : public QDialog {
+    Q_OBJECT
+public:
+    // items: (media id, "Role — file name")
+    StoryDialog(const QVector<std::pair<QString, QString>>& items, QWidget* parent = nullptr);
+    QStringList order() const;
+
+private:
+    QListWidget* m_list = nullptr;
+};
 
 class SubtitleDialog : public QDialog {
     Q_OBJECT

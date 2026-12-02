@@ -55,6 +55,141 @@ void applyWish(ClipAnalysis& a, const QVector<QVector<float>>& wish, const QVect
     a.quality = 0.5 * a.quality + 0.5 * best; // clips that show the wish come first
 }
 
+// ================================================================ story
+QString storyRoleName(StoryRole r)
+{
+    switch (r) {
+    case StoryRole::Establishing: return QStringLiteral("Establishing");
+    case StoryRole::Introduction: return QStringLiteral("Introduction");
+    case StoryRole::Action: return QStringLiteral("Action");
+    case StoryRole::Reaction: return QStringLiteral("Reaction");
+    case StoryRole::Detail: return QStringLiteral("Detail");
+    case StoryRole::Ending: return QStringLiteral("Ending");
+    }
+    return {};
+}
+
+const QVector<QStringList>& storyRolePrompts()
+{
+    static const QVector<QStringList> p = {
+        {"a wide shot of a place", "an aerial view of a city or landscape", "a building exterior", "a wide view of a stadium or a venue"},
+        {"a portrait of a person", "a person looking at the camera", "a group of people posing", "a product on a table"},
+        {"people in action", "a person running or jumping", "sports action", "people dancing", "a person using a product"},
+        {"people celebrating", "a smiling face close-up", "people cheering and clapping", "a happy crowd"},
+        {"a close-up of an object", "a close-up of hands", "a close-up of food", "close-up details of clothing or a product"},
+        {"a sunset", "a calm wide view at the end of the day", "people waving goodbye", "a final pose"},
+    };
+    return p;
+}
+
+QVector<StoryRole> storySequence(const QString& category)
+{
+    using R = StoryRole;
+    const QString c = category.toLower();
+    if (c.contains(QLatin1String("advert")) || c.contains(QLatin1String("product")) || c.contains(QLatin1String("social")))
+        return {R::Establishing, R::Introduction, R::Detail, R::Action, R::Reaction, R::Ending};
+    if (c.contains(QLatin1String("fashion")))
+        return {R::Establishing, R::Introduction, R::Detail, R::Action, R::Ending, R::Reaction};
+    if (c.contains(QLatin1String("sport")))
+        return {R::Establishing, R::Introduction, R::Action, R::Reaction, R::Detail, R::Ending};
+    return {R::Establishing, R::Introduction, R::Action, R::Reaction, R::Detail, R::Ending}; // events, travel, general
+}
+
+QStringList StoryPlan::ids() const
+{
+    QStringList out;
+    for (const StoryClip& c : clips)
+        out << c.id;
+    return out;
+}
+
+QHash<QString, double> StoryPlan::weights() const
+{
+    QHash<QString, double> w;
+    for (const StoryClip& c : clips)
+        w.insert(c.id, c.importance);
+    return w;
+}
+
+StoryPlan planStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
+                    const QHash<QString, QVector<double>>& roleScores, const QString& category)
+{
+    StoryPlan plan;
+    const QVector<StoryRole> seq = storySequence(category);
+    struct Item {
+        QString id;
+        double score[kStoryRoles] = {};
+        double quality = 0.5, activity = 0.3;
+        int role = 2;
+    };
+    QVector<Item> items;
+    for (const QString& id : ids) {
+        Item it;
+        it.id = id;
+        const auto a = analysis.constFind(id);
+        if (a != analysis.constEnd() && a->valid) {
+            it.quality = a->quality;
+            double act = 0;
+            for (const MomentSample& s : a->samples)
+                act += s.activity;
+            it.activity = a->samples.isEmpty() ? 0.3 : act / a->samples.size();
+        }
+        const QVector<double> rs = roleScores.value(id);
+        for (int r = 0; r < kStoryRoles; ++r)
+            it.score[r] = r < rs.size() ? rs[r] : 1.0 / kStoryRoles;
+        // Motion: moving shots are action, still shots establish or show details.
+        it.score[int(StoryRole::Action)] += 0.25 * (it.activity - 0.3);
+        it.score[int(StoryRole::Establishing)] += 0.1 * (0.3 - it.activity);
+        int best = 0;
+        for (int r = 1; r < kStoryRoles; ++r)
+            if (it.score[r] > it.score[best])
+                best = r;
+        it.role = best;
+        items << it;
+    }
+    if (items.isEmpty())
+        return plan;
+    // The opening is the clip that establishes best; the closing the best
+    // ending (when there are enough clips).
+    auto takeBest = [&](StoryRole r) {
+        int b = -1;
+        for (int i = 0; i < items.size(); ++i)
+            if (b < 0 || items[i].score[int(r)] + 0.1 * items[i].quality > items[b].score[int(r)] + 0.1 * items[b].quality)
+                b = i;
+        Item it = items.takeAt(b);
+        it.role = int(r);
+        return it;
+    };
+    QVector<Item> opening, closing;
+    if (items.size() >= 3)
+        opening << takeBest(StoryRole::Establishing);
+    if (items.size() >= 3 && seq.contains(StoryRole::Ending))
+        closing << takeBest(StoryRole::Ending);
+    // The rest in the order of the roles; inside a role, better shots first.
+    QVector<Item> middle;
+    for (StoryRole r : seq) {
+        QVector<Item> group;
+        for (const Item& it : items)
+            if (it.role == int(r))
+                group << it;
+        std::stable_sort(group.begin(), group.end(), [](const Item& a, const Item& b) { return a.quality > b.quality; });
+        middle << group;
+    }
+    for (const QVector<Item>& part : {opening, middle, closing})
+        for (const Item& it : part) {
+            StoryClip c;
+            c.id = it.id;
+            c.role = StoryRole(it.role);
+            // Importance: action and reactions stay longer, details are quick.
+            const double roleFactor = c.role == StoryRole::Action || c.role == StoryRole::Reaction ? 1.25
+                                      : c.role == StoryRole::Detail                                  ? 0.8
+                                                                                                     : 1.0;
+            c.importance = std::clamp(roleFactor * (0.85 + 0.3 * it.quality), 0.75, 1.5);
+            plan.clips << c;
+        }
+    return plan;
+}
+
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                             const SmartOrderOptions& o)
 {

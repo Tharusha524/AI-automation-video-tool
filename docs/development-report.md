@@ -170,6 +170,7 @@ Built before the release so nothing from the feature list is missing.
 | **Beats with changing tempo and any metre**: tempo curve instead of one tempo, beats per bar 2/3/4/6 from bass accents, Timeline → Beat Grid corrections (saved per music file) | `BeatDetector.*`, `MainWindow::editBeatGrid` | click-track tests (ramp, jump, 2/4, 3/4, 4/4), app test |
 | **Speed changes keep the pitch** (Signalsmith Stretch, MIT): normal-sounding voices at any speed and in speed ramps; "Keep the pitch" checkbox (off = tape style) | `AudioMixer::stretchClip` | pitch, timing, seek and smoothness tests; 2.5 % CPU per clip |
 | **3D layers in depth order**: nearer 3D layers are drawn in front whatever the track order | `evaluateLayers` | compositing test |
+| **Story order** (CLIP): opening wide shot, people, action, reactions, details, ending; important shots get longer scenes; the order can be changed in a dialog before the video is made | `planStory`, `MainWindow::planClipStory`, `StoryDialog` | planner, scene-length and real-photo tests |
 | AI models are unloaded after each task (they take 0.2–2 GB) | plugin `release` | full test run: memory back to ~190 MB after the AI tests (was 3.2 GB) |
 
 ## In progress

@@ -79,6 +79,9 @@ struct GeneratorInput {
     // Best-moment analysis per media id (optional): videos then use their best
     // stretch for each scene instead of a fixed part.
     QHash<QString, ClipAnalysis> moments;
+    // Scene length factor per media id in repeated sections (story importance;
+    // 1 = the template's length). With music the scene keeps whole bars.
+    QHash<QString, double> sceneWeights;
 };
 
 struct GeneratorResult {

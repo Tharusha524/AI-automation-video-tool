@@ -369,3 +369,115 @@ TEST(MainWindow, LookForPicksTheMomentThatShowsIt)
     EXPECT_TRUE(start + 1.5 <= 3.25 || start >= 8.75) << "start " << start;
     AppSettings::global()->setAiModelPath("clip", before);
 }
+
+// ---------------------------------------------------------------- story order
+namespace {
+QVector<double> roles(double est, double intro, double act, double react, double detail, double end)
+{
+    return {est, intro, act, react, detail, end};
+}
+} // namespace
+
+TEST(Story, PlanFollowsTheRoles)
+{
+    QHash<QString, ClipAnalysis> a;
+    for (const char* id : {"wide", "face", "run", "run2", "cheer", "hands", "sunset"})
+        a[id] = fake(0.7);
+    a["run2"].quality = 0.4;
+    const QHash<QString, QVector<double>> s = {
+        {"wide", roles(0.7, 0.1, 0.05, 0.05, 0.05, 0.05)},  {"face", roles(0.1, 0.6, 0.1, 0.1, 0.05, 0.05)},
+        {"run", roles(0.05, 0.1, 0.7, 0.05, 0.05, 0.05)},   {"run2", roles(0.05, 0.1, 0.6, 0.1, 0.1, 0.05)},
+        {"cheer", roles(0.05, 0.1, 0.1, 0.65, 0.05, 0.05)}, {"hands", roles(0.05, 0.05, 0.1, 0.05, 0.7, 0.05)},
+        {"sunset", roles(0.2, 0.05, 0.05, 0.05, 0.05, 0.6)}};
+    const QStringList shuffled = {"hands", "sunset", "run2", "cheer", "wide", "run", "face"};
+    StoryPlan p = planStory(shuffled, a, s, "Events");
+    EXPECT_EQ(p.ids(), QStringList({"wide", "face", "run", "run2", "cheer", "hands", "sunset"}));
+    EXPECT_EQ(p.clips.first().role, StoryRole::Establishing);
+    EXPECT_EQ(p.clips.last().role, StoryRole::Ending);
+    const auto w = p.weights();
+    EXPECT_GT(w.value("run"), w.value("hands")) << "action gets more time than a detail";
+    EXPECT_GE(w.value("hands"), 0.75);
+    EXPECT_LE(w.value("run"), 1.5);
+    // Advertising shows the details before the action.
+    p = planStory(shuffled, a, s, "Advertising");
+    EXPECT_LT(p.ids().indexOf("hands"), p.ids().indexOf("run"));
+    // Two clips: no forced opening / ending, roles still order them.
+    p = planStory({"sunset", "wide"}, a, s, "Events");
+    EXPECT_EQ(p.ids(), QStringList({"wide", "sunset"}));
+}
+
+TEST(Story, SceneLengthsFollowImportance)
+{
+    Project p;
+    const QString a = addMediaTo(p, test::media().png), b = addMediaTo(p, test::media().svg);
+    GeneratorInput in;
+    in.lists["clips"] = {a, b};
+    in.beatSync = false;
+    in.sceneWeights = {{a, 1.5}, {b, 0.75}};
+    const GeneratorResult r = generateVideo(slideshow(), in, p, nullptr);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    QVector<Clip> clips;
+    for (const Track& t : r.tracks)
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Media && t.type == TrackType::Video)
+                clips << c;
+    ASSERT_EQ(clips.size(), 2);
+    std::sort(clips.begin(), clips.end(), [](const Clip& x, const Clip& y) { return x.start < y.start; });
+    EXPECT_NEAR(time::toSeconds(clips[0].duration), 2.25, 0.05);
+    EXPECT_NEAR(time::toSeconds(clips[1].duration), 1.125, 0.05);
+    // With music: whole bars.
+    BeatInfo beats;
+    beats.bpm = 120;
+    beats.beatsPerBar = 4;
+    for (int i = 0; i < 64; ++i)
+        beats.beats << Flicks(i) * S / 2;
+    in.beatSync = true;
+    in.sceneSeconds = 2.0; // 4 beats = 1 bar
+    in.sceneWeights = {{a, 1.5}, {b, 1.0}};
+    const GeneratorResult rb = generateVideo(slideshow(), in, p, &beats);
+    ASSERT_TRUE(rb.ok);
+    clips.clear();
+    for (const Track& t : rb.tracks)
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Media && t.type == TrackType::Video)
+                clips << c;
+    std::sort(clips.begin(), clips.end(), [](const Clip& x, const Clip& y) { return x.start < y.start; });
+    const double beatsA = time::toSeconds(clips[0].duration) / 0.5, beatsB = time::toSeconds(clips[1].duration) / 0.5;
+    EXPECT_NEAR(std::fmod(beatsA, 4.0), 0.0, 0.05) << beatsA << " beats: whole bars";
+    EXPECT_GT(beatsA, beatsB);
+}
+
+TEST(MainWindow, StoryOpensWithTheWideShot)
+{
+    const QString clipModel = QDir(kClipDir).filePath("vision_model_quantized.onnx");
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().supportsClip() || !QFileInfo::exists(clipModel))
+        GTEST_SKIP() << "AI plugin or CLIP model not available";
+    const QString before = AppSettings::global()->aiModelPath("clip");
+    AppSettings::global()->setAiModelPath("clip", clipModel);
+    QTemporaryDir dir;
+    ASSERT_TRUE(w.newProject(ProjectSettings{}, QDir(dir.path()).filePath("Story.mfproj")));
+    Project* p = w.project();
+    // Two text pages and a real landscape photo (a Windows 10 wallpaper:
+    // mountains at night; read in place, not copied into the project).
+    const QString beach = QStringLiteral("C:/Windows/Web/Wallpaper/Theme1/img13.jpg");
+    if (!QFileInfo::exists(beach)) {
+        AppSettings::global()->setAiModelPath("clip", before);
+        GTEST_SKIP() << "Windows sample wallpaper not found";
+    }
+    const QString doc1 = QDir(dir.path()).filePath("doc1.png"), doc2 = QDir(dir.path()).filePath("doc2.png");
+    ASSERT_TRUE(documentPicture(640, 360).save(doc1));
+    ASSERT_TRUE(documentPicture(640, 360).mirrored(true, false).save(doc2));
+    const QStringList ids = {addMediaTo(*p, doc1), addMediaTo(*p, doc2), addMediaTo(*p, beach)};
+    const QHash<QString, ClipAnalysis> an = w.analyseClips(ids, true);
+    ASSERT_EQ(an.size(), 3);
+    const StoryPlan plan = w.planClipStory(ids, an, "Travel");
+    ASSERT_EQ(plan.clips.size(), 3);
+    EXPECT_EQ(plan.clips.first().id, ids[2]) << "the wide landscape opens the story";
+    EXPECT_EQ(plan.clips.first().role, StoryRole::Establishing);
+    for (const StoryClip& c : plan.clips)
+        std::cout << "[ info ] " << storyRoleName(c.role).toStdString() << " " << c.importance << " "
+                  << (c.id == ids[2] ? "landscape" : "text page") << std::endl;
+    AppSettings::global()->setAiModelPath("clip", before);
+}

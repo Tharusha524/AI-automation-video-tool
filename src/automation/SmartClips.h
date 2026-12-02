@@ -36,6 +36,34 @@ double similarity(const QVector<float>& a, const QVector<float>& b);
 // quality for ordering when the wish is clearly present.
 void applyWish(ClipAnalysis& a, const QVector<QVector<float>>& wish, const QVector<QVector<float>>& neutral);
 
+// ---- Story order (rule based, no language model)
+// Each clip gets a role; the roles follow a story: where we are, who, what
+// happens, how people react, the details, the end.
+enum class StoryRole { Establishing = 0, Introduction, Action, Reaction, Detail, Ending };
+constexpr int kStoryRoles = 6;
+QString storyRoleName(StoryRole r);
+// CLIP descriptions for each role (several per role).
+const QVector<QStringList>& storyRolePrompts();
+// The role sequence for a template category ("Advertising", "Events", "Sport"...).
+QVector<StoryRole> storySequence(const QString& category);
+
+struct StoryClip {
+    QString id;
+    StoryRole role = StoryRole::Action;
+    double importance = 1.0; // scene length factor (0.75 .. 1.5)
+};
+struct StoryPlan {
+    QVector<StoryClip> clips; // in story order
+    QStringList ids() const;
+    QHash<QString, double> weights() const; // id -> scene length factor
+};
+
+// roleScores: per clip, how well it matches each role (0..1, e.g. CLIP
+// softmax over the role prompts). Motion (activity) and quality from the
+// analysis refine it. Clips without scores get roles from motion only.
+StoryPlan planStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
+                    const QHash<QString, QVector<double>>& roleScores, const QString& category);
+
 SmartOrderResult smartOrder(const QStringList& ids, const QHash<QString, ClipAnalysis>& analysis,
                             const SmartOrderOptions& options = {});
 

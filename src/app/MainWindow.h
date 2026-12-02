@@ -2,6 +2,7 @@
 
 #include "ClipAnalysis.h"
 #include "PathEditing.h"
+#include "SmartClips.h"
 #include "TemplateBuilder.h"
 
 #include "BeatDetector.h"
@@ -149,6 +150,8 @@ public:
     // "Look for" (CLIP): fills each analysis' relevance for the wish
     // ("a person smiling, people celebrating"). False if CLIP isn't available.
     bool applyLookFor(QHash<QString, ClipAnalysis>& analyses, const QString& lookFor);
+    // Story roles of the clips (CLIP; empty scores without it) and the plan.
+    StoryPlan planClipStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, const QString& category);
     // Removes the background of a video clip in the background (status bar
     // shows progress, Cancel stops it). When done the clip uses the cut-out
     // (transparent) video. Returns false if it can't start.

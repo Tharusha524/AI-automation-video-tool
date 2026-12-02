@@ -799,13 +799,23 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
                 t = snapToBeat(t);
                 beatIdx = std::lower_bound(sc.beats->beats.begin(), sc.beats->beats.end(), t) - sc.beats->beats.begin();
             }
+            qsizetype beatPos = beatIdx;
             for (int i = 0; i < items.size(); ++i) {
                 sc.item = items[i];
                 sc.caption = i < captions.size() ? captions[i].trimmed() : QString();
                 sc.index = i;
-                Flicks end = t + time::fromSeconds(sceneSec);
-                if (beatIdx >= 0 && beatIdx + qsizetype(beatsPerScene) * (i + 1) < sc.beats->beats.size())
-                    end = sc.beats->beats[beatIdx + qsizetype(beatsPerScene) * (i + 1)];
+                const double weight = std::clamp(in.sceneWeights.value(items[i], 1.0), 0.25, 4.0);
+                Flicks end = t + time::fromSeconds(sceneSec * weight);
+                if (beatPos >= 0) {
+                    // Whole bars (or beats for short scenes), scaled by the weight.
+                    int beats = std::max(1, int(std::lround(beatsPerScene * weight)));
+                    const int bar = std::max(1, sc.beats->beatsPerBar);
+                    if (beatsPerScene >= bar && beats > bar)
+                        beats = std::max(bar, int(std::lround(double(beats) / bar)) * bar);
+                    beatPos += beats;
+                    if (beatPos < sc.beats->beats.size())
+                        end = sc.beats->beats[beatPos];
+                }
                 end = snapFrame(end, sc.frame);
                 for (const QJsonValue& lv : layers) {
                     Placed p;

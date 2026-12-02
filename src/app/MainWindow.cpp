@@ -2192,6 +2192,48 @@ bool MainWindow::applyLookFor(QHash<QString, ClipAnalysis>& analyses, const QStr
     return true;
 }
 
+StoryPlan MainWindow::planClipStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                                    const QString& category)
+{
+    QHash<QString, QVector<double>> scores;
+    const QString model = configuredModel(m_settings, QStringLiteral("understand"));
+    if (!model.isEmpty() && ai().supportsClip()) {
+        const QString dir = QFileInfo(model).absolutePath();
+        // Each role: its best matching description; then a softmax over the roles.
+        QVector<QVector<QVector<float>>> roleText;
+        for (const QStringList& prompts : storyRolePrompts()) {
+            QVector<QVector<float>> v;
+            for (const QString& p : prompts)
+                if (const QVector<float> e = ai().clipTextEmbedding(dir, p); !e.isEmpty())
+                    v << e;
+            roleText << v;
+        }
+        for (const QString& id : ids) {
+            const ClipAnalysis a = analyses.value(id);
+            if (a.embedding.isEmpty())
+                continue;
+            QVector<double> logits;
+            for (const auto& prompts : roleText) {
+                double best = -1;
+                for (const QVector<float>& t : prompts)
+                    best = std::max(best, similarity(a.embedding, t));
+                logits << 100.0 * best;
+            }
+            const double top = *std::max_element(logits.begin(), logits.end());
+            double sum = 0;
+            for (double& l : logits) {
+                l = std::exp(l - top);
+                sum += l;
+            }
+            for (double& l : logits)
+                l /= sum;
+            scores.insert(id, logits);
+        }
+        releaseAiModels();
+    }
+    return planStory(ids, analyses, scores, category);
+}
+
 bool MainWindow::createFromTemplate(const TemplateRequest& req)
 {
     // 0. Destination.
@@ -2287,14 +2329,15 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     // 2b. Smart clip choice: best moments of each video, smart order.
     QStringList smartNotes;
     const bool lookFor = !req.lookFor.trimmed().isEmpty();
-    if (req.bestMoments || req.smartOrder || lookFor) {
+    if (req.bestMoments || req.smartOrder || lookFor || req.storyOrder) {
         QStringList ids;
         for (const QString& id : in.media)
             ids << id;
         for (const QStringList& l : in.lists)
             ids << l;
         bool cancelled = false;
-        QHash<QString, ClipAnalysis> moments = analyseClips(ids, req.smartOrder || lookFor, &cancelled, lookFor);
+        QHash<QString, ClipAnalysis> moments =
+            analyseClips(ids, req.smartOrder || lookFor || req.storyOrder, &cancelled, lookFor);
         if (cancelled) {
             statusBar()->showMessage(tr("Video creation cancelled."), 5000);
             return false;
@@ -2305,13 +2348,39 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
             qInfo().noquote() << "Look for:" << req.lookFor;
         if (req.bestMoments || lookFor)
             in.moments = moments;
-        if (req.smartOrder)
+        if (req.smartOrder || req.storyOrder)
             for (auto it = in.lists.begin(); it != in.lists.end(); ++it) {
-                const SmartOrderResult so = smartOrder(it.value(), moments);
+                SmartOrderOptions opt;
+                opt.reorder = !req.storyOrder; // the story decides the order
+                opt.skipDuplicates = opt.skipBad = req.smartOrder;
+                const SmartOrderResult so = smartOrder(it.value(), moments, opt);
                 it.value() = so.ids;
                 for (int i = 0; i < so.skipped.size(); ++i)
                     if (const MediaItem* m = project.findMedia(so.skipped[i]))
                         smartNotes << tr("Left out \"%1\": %2").arg(m->displayName(), so.reasons.value(i));
+                if (!req.storyOrder)
+                    continue;
+                const StoryPlan plan = planClipStory(it.value(), moments, req.tpl.category);
+                QStringList order = plan.ids();
+                if (m_interactive && order.size() > 1) {
+                    QVector<std::pair<QString, QString>> rows;
+                    for (const StoryClip& sc : plan.clips)
+                        if (const MediaItem* m = project.findMedia(sc.id))
+                            rows.push_back({sc.id, QStringLiteral("%1 — %2").arg(storyRoleName(sc.role), m->displayName())});
+                    StoryDialog dlg(rows, this);
+                    enableDarkTitleBar(&dlg);
+                    if (dlg.exec() != QDialog::Accepted) {
+                        statusBar()->showMessage(tr("Video creation cancelled."), 5000);
+                        return false;
+                    }
+                    order = dlg.order();
+                }
+                it.value() = order;
+                const QHash<QString, double> w = plan.weights();
+                for (auto wi = w.cbegin(); wi != w.cend(); ++wi)
+                    in.sceneWeights.insert(wi.key(), wi.value());
+                for (const StoryClip& sc : plan.clips)
+                    qInfo().noquote() << "Story:" << storyRoleName(sc.role) << sc.id << sc.importance;
             }
     }
 
