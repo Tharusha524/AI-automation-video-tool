@@ -70,6 +70,7 @@ public:
         bool cancelled = false;
         QString error;
         QString language;
+        double languageSure = 0;           // 0..1, with language "detect" (only the language is found)
         QVector<SubtitleSegment> segments; // times relative to the audio start
     };
     Transcript transcribe(const QString& modelPath, const std::vector<float>& samples16kMono, const QString& language,
@@ -126,6 +127,12 @@ public:
     double smileScore(const QString& clipDir, const QImage& faceCrop);
     bool supportsTranslation(); // plugin version 2 or newer
     bool supportsSpeech();
+    // The editing "brain": a small language model (GGUF, e.g. Qwen3.5-4B)
+    // answers one request. grammar (GBNF) can force the answer's form (JSON).
+    // Empty on error (error set). Blocks: call it from a worker thread.
+    QString chat(const QString& modelPath, const QString& system, const QString& user, const QString& grammar = {},
+                 int maxTokens = 512, QString* error = nullptr, const std::atomic<bool>* cancel = nullptr);
+    bool supportsChat(); // plugin version 3, built with llama.cpp
 
 private:
     std::unique_ptr<SentencePieceBpe> m_tokenizer;

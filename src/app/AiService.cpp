@@ -46,6 +46,10 @@ const QVector<AiModelInfo>& aiModels()
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
         {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
+        {"qwen3.5-4b", "Qwen3.5 4B (the editing brain)", "brain", "Qwen3.5-4B-Q4_K_M.gguf", "qwen3.5-4b", 2900,
+         "Apache 2.0 (Qwen)", true,
+         "Understands what people say and what you ask (any words, many languages): keeps the interesting parts, "
+         "follows typed wishes. Runs on this PC; a few seconds per decision."},
     };
     return list;
 }
@@ -209,7 +213,8 @@ AiService::Transcript AiService::transcribe(const QString& modelPath, const std:
     }
     t.cancelled = cancel && cancel->load();
     t.ok = rc == 0;
-    t.language = QString::fromUtf8(lang);
+    t.language = QString::fromUtf8(lang).section(QLatin1Char('|'), 0, 0);
+    t.languageSure = QString::fromUtf8(lang).section(QLatin1Char('|'), 1, 1).toDouble();
     if (!t.ok && !t.cancelled)
         t.error = QString::fromUtf8(err);
     return t;
@@ -658,6 +663,47 @@ double AiService::smileScore(const QString& clipDir, const QImage& face)
 
 bool AiService::supportsTranslation() { return available() && m_api->version >= 2 && m_api->generate; }
 bool AiService::supportsSpeech() { return available() && m_api->version >= 2 && m_api->synthesize; }
+bool AiService::supportsChat() { return available() && m_api->version >= 3 && m_api->chat; }
+
+QString AiService::chat(const QString& modelPath, const QString& system, const QString& user, const QString& grammar,
+                        int maxTokens, QString* error, const std::atomic<bool>* cancel)
+{
+    if (!supportsChat()) {
+        if (error)
+            *error = available() ? QObject::tr("The AI plugin has no language model engine.") : m_error;
+        return {};
+    }
+    volatile int cancelFlag = 0;
+    std::atomic<bool> done{false};
+    QThread* watcher = nullptr;
+    if (cancel) {
+        watcher = QThread::create([&] {
+            while (!done) {
+                if (cancel->load())
+                    cancelFlag = 1;
+                QThread::msleep(50);
+            }
+        });
+        watcher->start();
+    }
+    std::vector<char> out(std::size_t(maxTokens) * 16 + 256, 0);
+    char err[512] = {};
+    const QByteArray m = modelPath.toUtf8(), s = system.toUtf8(), u = user.toUtf8(), g = grammar.toUtf8();
+    const int threads = std::max(1, QThread::idealThreadCount() / 2);
+    const int rc = m_api->chat(m.constData(), s.constData(), u.constData(), grammar.isEmpty() ? nullptr : g.constData(),
+                               maxTokens, out.data(), int(out.size()), threads, &cancelFlag, err, int(sizeof(err)));
+    done = true;
+    if (watcher) {
+        watcher->wait();
+        delete watcher;
+    }
+    if (rc != 0) {
+        if (error)
+            *error = QString::fromUtf8(err);
+        return {};
+    }
+    return QString::fromUtf8(out.data());
+}
 
 QStringList AiService::translationLanguages(const QString& modelDir)
 {

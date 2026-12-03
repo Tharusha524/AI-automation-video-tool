@@ -984,3 +984,49 @@ TEST(MainWindow, TheLookOnARealVideo)
     AppSettings::global()->setAiModelPath("whisper-small", beforeWhisper);
     QFile::remove(p->filePath());
 }
+
+// A real video in any language (set MF_REAL_VOICE): the language is found
+// first and the speech model chosen for it; the captions are printed.
+TEST(MainWindow, ListensInTheRightLanguage)
+{
+    const QString file = qEnvironmentVariable("MF_REAL_VOICE");
+    const QString small = whisperModel();
+    const QString big = QStringLiteral("D:/devtools/models/whisper-large-turbo/model.bin");
+    if (file.isEmpty() || !QFileInfo::exists(file) || small.isEmpty() || !QFileInfo::exists(big))
+        GTEST_SKIP() << "set MF_REAL_VOICE to a video with speech";
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().available())
+        GTEST_SKIP() << "AI plugin not available";
+    const QString beforeSmall = AppSettings::global()->aiModelPath("whisper-small");
+    const QString beforeBig = AppSettings::global()->aiModelPath("whisper-large-turbo");
+    AppSettings::global()->setAiModelPath("whisper-small", small);
+    AppSettings::global()->setAiModelPath("whisper-large-turbo", big);
+    static QStringList logged;
+    logged.clear();
+    static QtMessageHandler previous = nullptr;
+    previous = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext& c, const QString& m) {
+        if (m.startsWith("Auto Edit"))
+            logged << m;
+        if (previous)
+            previous(t, c, m);
+    });
+    AutoEditRequest r;
+    r.files = {file};
+    r.showEditing = false;
+    QElapsedTimer t;
+    t.start();
+    ASSERT_TRUE(w.autoEdit(r));
+    qInstallMessageHandler(previous);
+    std::cout << "[ perf ] Auto Edit: " << t.elapsed() / 1000 << " s" << std::endl;
+    for (const QString& l : logged)
+        std::cout << "[ log  ] " << l.toStdString() << std::endl;
+    for (const Track& tr : w.project()->timeline()->tracks())
+        for (const Clip& c : tr.clips)
+            if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                std::cout << "[ cap  ] " << time::toSeconds(c.start) << " s: " << TextStyle::fromJson(c.content).text.toStdString() << std::endl;
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("language"); }));
+    AppSettings::global()->setAiModelPath("whisper-small", beforeSmall);
+    AppSettings::global()->setAiModelPath("whisper-large-turbo", beforeBig);
+    QFile::remove(w.project()->filePath());
+}

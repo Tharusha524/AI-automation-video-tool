@@ -15,8 +15,9 @@ extern "C" {
 #endif
 
 /* Version 2 adds generate() (translation) and synthesize() (text to speech).
+ * Version 3 adds chat() (a small language model: the editing "brain").
  * The struct only grows at the end: check version before using newer fields. */
-#define MF_AI_API_VERSION 2
+#define MF_AI_API_VERSION 3
 
 #if defined(_WIN32) && defined(MF_AI_BUILDING)
 #define MF_AI_EXPORT __declspec(dllexport)
@@ -87,6 +88,15 @@ typedef struct MfAiApi {
      * (name, data, element count), e.g. the face detector's 12 outputs. */
     int (*runModelOutputs)(const char* modelPath, const float* data, const long long* dims, int ndims,
                            MfAiTensorFn onOutput, void* user, int threads, char* err, int errLen);
+
+    /* ---- version 3 ---- */
+    /* A small language model (llama.cpp, GGUF file) answers one request.
+     * system: how to answer; user: the request. grammar: GBNF the answer
+     * must follow (e.g. a JSON shape), or NULL. The answer (UTF-8) goes to
+     * out, at most outLen - 1 bytes. NULL when the plugin was built without
+     * a language model engine. */
+    int (*chat)(const char* modelPath, const char* system, const char* user, const char* grammar, int maxTokens,
+                char* out, int outLen, int threads, const volatile int* cancel, char* err, int errLen);
 } MfAiApi;
 
 typedef const MfAiApi* (*MfAiApiFn)(void);

@@ -4023,7 +4023,7 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
         QFile f(j.cacheFile);
         if (f.open(QIODevice::ReadOnly)) {
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-            if (o.value("version").toInt() == 3) {
+            if (o.value("version").toInt() == 4) { // 4: the language is chosen first
                 j.words = speechFromJson(o.value("words").toArray());
                 j.done = true;
             }
@@ -4046,8 +4046,36 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
             auto hear = [&]() {
                 if (parts.isEmpty())
                     return true;
+                // AI chooses how to listen. The fast model finds the language
+                // (one look at the first 30 s). Clear English: the fast model
+                // listens. Anything else (another language, a strong accent,
+                // unsure): the big model, which is much better there, finds
+                // the language again and listens. Told the language when it is
+                // sure, so the words cannot drift into other scripts.
+                const std::vector<float> first(batch.begin(), batch.begin() + std::min<std::size_t>(batch.size(), kRate * 30));
+                const AiService::Transcript probe = ai().transcribe(model, first, QStringLiteral("detect"), {}, &cancel, 0);
+                if (probe.cancelled || cancel)
+                    return false;
+                QString language = probe.language;
+                double sure = probe.languageSure;
+                QString use = model;
+                const QString big = m_settings.aiModelPath(QStringLiteral("whisper-large-turbo"));
+                if (!(language == QLatin1String("en") && sure >= 0.7) && QFileInfo(big).isFile() && big != model) {
+                    use = big;
+                    const AiService::Transcript again = ai().transcribe(big, first, QStringLiteral("detect"), {}, &cancel, 0);
+                    if (again.cancelled || cancel)
+                        return false;
+                    if (again.ok && !again.language.isEmpty()) {
+                        language = again.language;
+                        sure = again.languageSure;
+                    }
+                }
+                if (language.isEmpty() || sure < 0.5)
+                    language = QStringLiteral("auto");
+                qInfo().noquote() << QStringLiteral("Auto Edit speech: language %1 (%2 % sure), model %3")
+                                         .arg(language).arg(int(std::lround(sure * 100))).arg(QFileInfo(use).dir().dirName());
                 const AiService::Transcript t =
-                    ai().transcribe(model, batch, QStringLiteral("auto"), [&](int p) { done = std::min(99, p); }, &cancel, 1);
+                    ai().transcribe(use, batch, language, [&](int p) { done = std::min(99, p); }, &cancel, 1);
                 if (t.cancelled || cancel)
                     return false;
                 if (!t.ok)
@@ -4097,7 +4125,7 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
                 j.done = true;
                 QFile f(j.cacheFile);
                 if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-                    f.write(QJsonDocument(QJsonObject{{"version", 3}, {"words", speechToJson(j.words)}}).toJson(QJsonDocument::Compact));
+                    f.write(QJsonDocument(QJsonObject{{"version", 4}, {"words", speechToJson(j.words)}}).toJson(QJsonDocument::Compact));
             }
             done = 100;
         });
