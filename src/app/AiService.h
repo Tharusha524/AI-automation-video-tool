@@ -109,6 +109,9 @@ public:
     // "voice", "subtitles"); path: the model file (voice / translation: any file
     // in its folder). Thread-safe (only plugin calls).
     QFuture<void> warmUp(const QString& task, const QString& path);
+    // In the background: load the language model and read these instructions
+    // now, so a request with them later starts at once.
+    QFuture<void> prepareChat(const QString& modelPath, const QString& system);
     // Frees the models the plugin keeps loaded (0.2-2 GB); called after each AI task.
     void releaseModels();
     // CLIP (folder with vision_model_quantized.onnx, text_model_quantized.onnx,

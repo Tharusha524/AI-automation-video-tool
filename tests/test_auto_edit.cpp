@@ -1091,3 +1091,163 @@ TEST(Brain, TheModelRatesByMeaning)
     EXPECT_GT(r[1], r[2]);
     EXPECT_GT(r[1], r[3]);
 }
+
+// Every command the brain may answer with means exactly one thing to the rules.
+TEST(Brain, EveryCommandIsUnderstoodByTheRules)
+{
+    using K = EditWish::Kind;
+    const QVector<std::pair<const char*, K>> commands{
+        {"undo", K::Undo}, {"shorter", K::Shorter}, {"much shorter", K::Shorter}, {"longer", K::Longer},
+        {"much longer", K::Longer}, {"make it 45 seconds", K::LengthSeconds}, {"full length", K::FullLength},
+        {"bigger captions", K::CaptionsBigger}, {"much bigger captions", K::CaptionsBigger},
+        {"smaller captions", K::CaptionsSmaller}, {"captions higher", K::CaptionsHigher}, {"captions lower", K::CaptionsLower},
+        {"captions on", K::CaptionsOn}, {"captions off", K::CaptionsOff}, {"captions light blue", K::CaptionColour},
+        {"captions yellow", K::CaptionColour}, {"music quieter", K::MusicQuieter}, {"music louder", K::MusicLouder},
+        {"no music", K::MusicOff}, {"change the music", K::MusicChange}, {"another style", K::OtherStyle},
+        {"product style", K::Style}, {"event slideshow style", K::Style}, {"social ad style", K::Style},
+        {"talking video style", K::Style}, {"make it vertical", K::Format}, {"make it landscape", K::Format},
+        {"remove sentence 3", K::DropPart}, {"start with sentence 12", K::StartWith},
+        {"remove the part about \"the price\"", K::DropPart}, {"start with the part about \"the gym\"", K::StartWith},
+        {"title \"MEAL PLAN\"", K::Title}, {"no title", K::NoTitle}, {"put \"SALE and more\" behind me", K::TextBehind},
+        {"no text behind", K::NoTextBehind}, {"blur the background", K::Background}, {"a red background", K::Background},
+        {"a light blue background", K::Background}, {"the original background", K::Background},
+        {"a new background picture", K::Background}, {"a plain background", K::Background}, {"logo top left", K::Logo},
+        {"logo bottom right", K::Logo}, {"no logo", K::NoLogo}, {"no effects", K::NoEffects}, {"slow zoom", K::Motion},
+        {"camera shake", K::Motion}, {"no movement", K::Motion}};
+    for (const auto& [c, kind] : commands) {
+        const QVector<EditWish> w = understandWishes(QString::fromUtf8(c));
+        ASSERT_EQ(w.size(), 1) << c;
+        EXPECT_EQ(int(w[0].kind), int(kind)) << c << ": " << w[0].understood.toStdString();
+    }
+    for (const char* e : {"black and white", "vintage", "warm colours", "cool colours", "brighter", "glow", "vignette", "film grain"}) {
+        for (const bool off : {false, true}) {
+            const QString c = (off ? QStringLiteral("remove ") : QString()) + QString::fromUtf8(e);
+            const QVector<EditWish> w = understandWishes(c);
+            ASSERT_EQ(w.size(), 1) << c.toStdString();
+            EXPECT_EQ(w[0].kind, K::Effect) << c.toStdString();
+            EXPECT_EQ(w[0].off, off) << c.toStdString();
+        }
+    }
+    for (const char* p : {"confetti", "snow", "sparkles", "embers", "dust", "rain", "bubbles", "stars"}) {
+        const QVector<EditWish> add = understandWishes(QStringLiteral("add ") + QString::fromUtf8(p));
+        const QVector<EditWish> no = understandWishes(QStringLiteral("no ") + QString::fromUtf8(p));
+        ASSERT_EQ(add.size(), 1) << p;
+        ASSERT_EQ(no.size(), 1) << p;
+        EXPECT_EQ(add[0].kind, K::Particles) << p;
+        EXPECT_FALSE(add[0].text.isEmpty()) << p;
+        EXPECT_EQ(no[0].kind, K::Particles) << p;
+        EXPECT_TRUE(no[0].text.isEmpty()) << p;
+    }
+    // Amounts, numbers and quoted text come through.
+    EXPECT_EQ(understandWishes("much shorter")[0].amount, 2);
+    EXPECT_EQ(understandWishes("make it 45 seconds")[0].seconds, 45);
+    EXPECT_EQ(understandWishes("remove sentence 3")[0].sentence, 3);
+    EXPECT_EQ(understandWishes("put \"SALE and more\" behind me")[0].text, "SALE and more");
+    EXPECT_EQ(understandWishes("logo bottom right")[0].corner, 3);
+    // The answer is read command by command; "cannot do" is kept as such.
+    QStringList cmds;
+    const QVector<EditWish> w = wishesFromAnswer(R"({"do":["much shorter","captions yellow","cannot do: a dancing cat"]})", &cmds);
+    ASSERT_EQ(w.size(), 3);
+    EXPECT_EQ(w[0].kind, K::Shorter);
+    EXPECT_EQ(w[1].kind, K::CaptionColour);
+    EXPECT_EQ(w[2].kind, K::NotYet);
+    EXPECT_EQ(cmds.size(), 3);
+    EXPECT_TRUE(wishesFromAnswer("nonsense").isEmpty());
+    const BrainAsk a = wishesAsk("hazlo más corto", {"Hello.", "Protein first."});
+    EXPECT_TRUE(a.user.contains("2. Protein first."));
+    EXPECT_TRUE(a.user.contains("hazlo más corto"));
+}
+
+// The real model: other words and other languages become the right commands.
+TEST(Brain, TheModelReadsWishes)
+{
+    const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    AiService ai;
+    if (!QFileInfo::exists(model) || !ai.supportsChat())
+        GTEST_SKIP() << "the brain model or the language model engine is not available";
+    const QStringList talk{"Hi everyone, we have a coach here with us.",
+                           "What do you think about this meal planning app?",
+                           "It costs only five dollars a month, which is cheap.",
+                           "The meal plan gives you macros, calories and protein.",
+                           "Thank you so much for being here."};
+    using K = EditWish::Kind;
+    struct Case {
+        const char* prompt;
+        QVector<K> kinds;
+    };
+    const QVector<Case> cases{
+        {"hazlo mucho más corto y pon los subtítulos amarillos", {K::Shorter, K::CaptionColour}},
+        {"get rid of the bit where she talks about money", {K::DropPart}},
+        {"make it feel like an old movie from the 50s", {K::Effect}},
+        {"I want the words to pop more, they're tiny", {K::CaptionsBigger}},
+    };
+    // Ready ahead (as after Auto Edit): then every wish starts at once.
+    QElapsedTimer ready;
+    ready.start();
+    ai.prepareChat(model, wishesAsk({}, {}).system).waitForFinished();
+    std::cout << "[ perf ] brain ready for wishes in " << ready.elapsed() << " ms" << std::endl;
+    for (const Case& c : cases) {
+        const BrainAsk a = wishesAsk(QString::fromUtf8(c.prompt), talk);
+        QElapsedTimer t;
+        t.start();
+        QString error;
+        const QString answer = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+        std::cout << "[ perf ] wish in " << t.elapsed() << " ms: " << c.prompt << " -> " << answer.toStdString() << " "
+                  << error.toStdString() << std::endl;
+        const QVector<EditWish> w = wishesFromAnswer(answer);
+        QVector<K> kinds;
+        for (const EditWish& e : w)
+            kinds << e.kind;
+        EXPECT_EQ(kinds, c.kinds) << c.prompt << " -> " << answer.toStdString();
+        if (c.kinds.first() == K::DropPart && !w.isEmpty())
+            EXPECT_EQ(w[0].sentence, 3) << "the sentence about the price";
+    }
+}
+
+// In the app: a wish the rules can't read (here in Spanish) goes to the
+// brain, which names the part by its sentence; the rules then do it.
+TEST(MainWindow, TheBrainReadsTypedWishes)
+{
+    const QString model = whisperModel();
+    const QString brain = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (model.isEmpty() || !QFileInfo::exists(brain) || !w.ai().supportsChat())
+        GTEST_SKIP() << "AI plugin, Whisper or the brain model not available";
+    const QString beforeSmall = AppSettings::global()->aiModelPath("whisper-small");
+    const QString beforeBrain = AppSettings::global()->aiModelPath("qwen3.5-4b");
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", brain);
+    AutoEditRequest r;
+    r.files = {speechVideo()};
+    r.format = 2;
+    r.showEditing = false;
+    ASSERT_TRUE(w.autoEdit(r));
+    Project* p = w.project();
+    auto captions = [&] {
+        QStringList out;
+        for (const Track& t : p->timeline()->tracks())
+            for (const Clip& c : t.clips)
+                if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                    out << TextStyle::fromJson(c.content).text;
+        return out.join(' ');
+    };
+    ASSERT_TRUE(captions().contains("weather", Qt::CaseInsensitive)) << captions().toStdString();
+    const int steps = p->undoStack()->index();
+    QElapsedTimer t;
+    t.start();
+    const QString answer = w.applyWishes(QString::fromUtf8("quita la parte donde habla del tiempo"));
+    std::cout << "[ perf ] wish (brain): " << t.elapsed() << " ms\n[ info ] " << answer.toStdString() << std::endl;
+    EXPECT_TRUE(answer.contains("editing brain")) << answer.toStdString();
+    EXPECT_FALSE(captions().contains("weather", Qt::CaseInsensitive)) << captions().toStdString();
+    EXPECT_TRUE(captions().contains("sea", Qt::CaseInsensitive)) << "the rest stays";
+    EXPECT_EQ(p->undoStack()->index(), steps + 1) << "one typed request = one undo step";
+    // English the rules know: no brain needed (instant).
+    t.restart();
+    const QString answer2 = w.applyWishes("music quieter");
+    EXPECT_FALSE(answer2.contains("editing brain")) << answer2.toStdString();
+    EXPECT_LT(t.elapsed(), 5000);
+    AppSettings::global()->setAiModelPath("whisper-small", beforeSmall);
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
+    QFile::remove(p->filePath());
+}

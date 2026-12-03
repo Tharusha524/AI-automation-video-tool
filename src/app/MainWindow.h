@@ -7,6 +7,7 @@
 #include "PathEditing.h"
 #include "SmartClips.h"
 #include "TranslationPipeline.h"
+#include "EditWishes.h"
 #include "TalkEdit.h"
 #include "TemplateBuilder.h"
 
@@ -421,6 +422,9 @@ private:
     // The AI's rating of each sentence (0 says nothing .. 10 key point), or
     // empty without the brain model. Remembered: a change asks only once.
     QVector<int> brainRatings(const QVector<TalkSentence>& sentences);
+    // A typed wish the rules don't fully understand, read by the brain
+    // (any words, any language). Empty without the brain.
+    QVector<EditWish> brainWishes(const QString& prompt, QStringList* commands);
     QHash<QByteArray, QVector<int>> m_brainRatings;
     bool autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                       int vertical);

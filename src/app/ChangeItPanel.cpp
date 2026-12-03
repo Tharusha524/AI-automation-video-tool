@@ -21,7 +21,7 @@ ChangeItPanel::ChangeItPanel(QWidget* parent)
     root->addWidget(intro);
     auto* ask = new QHBoxLayout;
     m_prompt = new QLineEdit(this);
-    m_prompt->setPlaceholderText(tr("e.g. make it 30 seconds and the captions yellow"));
+    m_prompt->setPlaceholderText(tr("e.g. make it 30 seconds and the captions yellow (any words, any language)"));
     m_prompt->setClearButtonEnabled(true);
     m_prompt->setToolTip(tr("For example:\n• %1").arg(wishExamples().join(QStringLiteral("\n• "))));
     m_doIt = new QPushButton(tr("Do it"), this);

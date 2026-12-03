@@ -711,6 +711,19 @@ QString AiService::chat(const QString& modelPath, const QString& system, const Q
     return QString::fromUtf8(out.data());
 }
 
+QFuture<void> AiService::prepareChat(const QString& modelPath, const QString& system)
+{
+    if (!supportsChat() || modelPath.isEmpty())
+        return {};
+    const MfAiApi* api = m_api;
+    const int threads = std::max(1, QThread::idealThreadCount() / 2);
+    return QtConcurrent::run([api, modelPath, system, threads] {
+        const QByteArray m = modelPath.toUtf8(), s = system.toUtf8(); // the same text as chat() uses
+        char out[4] = {}, err[256] = {};
+        api->chat(m.constData(), s.constData(), "", nullptr, 0, out, int(sizeof(out)), threads, nullptr, err, int(sizeof(err)));
+    });
+}
+
 QStringList AiService::translationLanguages(const QString& modelDir)
 {
     QStringList out;

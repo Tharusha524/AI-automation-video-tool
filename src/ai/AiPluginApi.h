@@ -93,8 +93,9 @@ typedef struct MfAiApi {
     /* A small language model (llama.cpp, GGUF file) answers one request.
      * system: how to answer; user: the request. grammar: GBNF the answer
      * must follow (e.g. a JSON shape), or NULL. The answer (UTF-8) goes to
-     * out, at most outLen - 1 bytes. maxTokens <= 0 only loads the model
-     * (to have it ready early). NULL when the plugin was built without a
+     * out, at most outLen - 1 bytes. maxTokens <= 0 only gets ready: loads
+     * the model and reads `system` (kept for the next requests with the same
+     * instructions, which then start at once). NULL when the plugin was built without a
      * language model engine. */
     int (*chat)(const char* modelPath, const char* system, const char* user, const char* grammar, int maxTokens,
                 char* out, int outLen, int threads, const volatile int* cancel, char* err, int errLen);

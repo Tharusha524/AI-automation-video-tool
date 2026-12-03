@@ -2133,6 +2133,10 @@ void MainWindow::onAutoEdit()
         autoEdit(r);
     }
     releaseAiModels();
+    // Typed changes come next: the brain gets ready for them meanwhile.
+    if (hasAutoEdit())
+        if (const QString brain = configuredModel(m_settings, QStringLiteral("brain")); !brain.isEmpty())
+            m_warming << ai().prepareChat(brain, wishesAsk({}, {}).system);
 }
 
 void MainWindow::onCreateFromTemplate()
@@ -3528,7 +3532,21 @@ QString MainWindow::changeLook(const AutoEditRequest& r, const QString& text)
 
 QString MainWindow::applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask)
 {
-    const QVector<EditWish> wishes = understandWishes(prompt);
+    QVector<EditWish> wishes = understandWishes(prompt);
+    // The rules are instant and exact for the words they know; anything they
+    // don't understand (other words, another language) goes to the brain.
+    auto known = [](const QVector<EditWish>& ws) {
+        return int(std::count_if(ws.begin(), ws.end(), [](const EditWish& w) { return w.kind != EditWish::Kind::Unknown; }));
+    };
+    bool byBrain = false;
+    QStringList commands;
+    if (hasAutoEdit() && known(wishes) < wishes.size()) {
+        const QVector<EditWish> ai = brainWishes(prompt, &commands);
+        if (!ai.isEmpty() && known(ai) >= known(wishes)) {
+            wishes = ai;
+            byBrain = true;
+        }
+    }
     if (wishes.isEmpty())
         return tr("Type what to change, for example: %1").arg(wishExamples().mid(0, 4).join(QStringLiteral(" · ")));
     if (!hasAutoEdit())
@@ -3870,7 +3888,27 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
     }
     if (unknown)
         lines << tr("Try, for example: %1").arg(wishExamples().mid(0, 5).join(QStringLiteral(" · ")));
+    if (byBrain)
+        lines << tr("(understood by the editing brain: %1)").arg(commands.join(QStringLiteral(" · ")));
     return lines.join(QLatin1Char('\n'));
+}
+
+QVector<EditWish> MainWindow::brainWishes(const QString& prompt, QStringList* commands)
+{
+    const QString model = configuredModel(m_settings, QStringLiteral("brain"));
+    if (model.isEmpty() || !ai().supportsChat())
+        return {};
+    const QStringList sentences = m_lastAutoStyle == QLatin1String("talk") ? talkSentencesOnTimeline() : QStringList();
+    const BrainAsk ask = wishesAsk(prompt, sentences);
+    QString answer, error;
+    QElapsedTimer t;
+    t.start();
+    runBusy(tr("Understanding what you asked…"), 0, [&](std::atomic<int>&, const std::atomic<bool>& cancel) {
+        answer = ai().chat(model, ask.system, ask.user, ask.grammar, ask.maxTokens, &error, &cancel);
+    });
+    const QVector<EditWish> out = wishesFromAnswer(answer, commands);
+    qInfo().noquote() << QStringLiteral("Auto Edit brain: wish read in %1 ms: %2").arg(t.elapsed()).arg(answer.isEmpty() ? error : answer);
+    return out;
 }
 
 QString MainWindow::changeAutoEdit(AutoChange change, const QString& file)
