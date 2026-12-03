@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AutoEditDialog.h"
+
+#include <QPointer>
 #include "ClipAnalysis.h"
 #include "PathEditing.h"
 #include "SmartClips.h"
@@ -109,6 +111,11 @@ public:
     // option on. Returns false if nothing could be made (or cancelled).
     bool autoEdit(const AutoEditRequest& request);
     QString lastAutoEditStyle() const { return m_lastAutoStyle; }
+    // "Change it": changes the last Auto Edit with one click (one undo step).
+    // `file`: the new music for MusicChange. Returns what was done (or why not).
+    QString changeAutoEdit(AutoChange change, const QString& file = {});
+    bool hasAutoEdit() const;
+    class ChangeItPanel* changePanel() const { return m_changePanel; }
     // Auto Edit speech: what is said in each video (Whisper word timings,
     // cached per file); empty for clips without speech.
     QHash<QString, SpeechWords> listenToClips(const QStringList& mediaIds, bool* cancelled);
@@ -263,6 +270,8 @@ private:
     RenderQueue* m_renderQueue = nullptr;
     RenderQueuePanel* m_queuePanel = nullptr;
     QDockWidget* m_queueDock = nullptr;
+    QDockWidget* m_changeDock = nullptr;
+    class ChangeItPanel* m_changePanel = nullptr;
     QLabel* m_renderLabel = nullptr;
     void onExportFinished(int id);
     void cleanupInterruptedExports();
@@ -374,6 +383,16 @@ private:
     QHash<QString, SpeechWords> m_autoSpeech; // media id -> words (last Auto Edit)
     // Talking-video mode: picture clip id -> what is said in it, and the
     // lines for the show's choice card (empty when not a talk).
+    // The last Auto Edit (for "Change it"), and the project it was made in.
+    AutoEditRequest m_lastAutoRequest;
+    QPointer<Project> m_autoProject;
+    QString m_lastAutoStyleName;
+    bool runAutoEdit(const AutoEditRequest& r, bool inPlace, const QString& undoText);
+    // Everything pushed since `start` becomes one undo step (tracks and canvas).
+    void collapseUndo(int start, const ProjectSettings& settingsBefore, const QString& text);
+    void applyAutoTweaks(const AutoEditRequest& r);
+    void readAutoTweaks(AutoEditRequest& r) const;
+    void showChangePanel(const QString& result);
     QHash<QString, QString> m_talkText;
     QStringList m_talkLines;
     // A talk (one person speaking through most of the clips) edited by its

@@ -27,6 +27,7 @@ add_library(mf_ui STATIC
     VideoMatte.h VideoMatte.cpp
     SelfTest.h SelfTest.cpp
     AutoEditDialog.h AutoEditDialog.cpp
+    ChangeItPanel.h ChangeItPanel.cpp
     AutoEditShow.h AutoEditShow.cpp
     EffectsPanel.h EffectsPanel.cpp
     KeyframeEditor.h KeyframeEditor.cpp

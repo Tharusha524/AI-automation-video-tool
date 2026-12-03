@@ -4,6 +4,7 @@
 #include "SaveTemplateDialog.h"
 #include "SmartClips.h"
 #include "AutoEditShow.h"
+#include "ChangeItPanel.h"
 #include "TalkEdit.h"
 #include "VideoDecoder.h"
 #include "VideoMatte.h"
@@ -108,6 +109,36 @@ namespace mf {
 
 namespace {
 Clip subtitleClip(const SubtitleSegment& s, QSize canvas);
+double captionSize(QSize canvas); // normal caption size and position (PosY) on this canvas
+double captionY(QSize canvas);
+bool isCaption(const Clip& c) { return c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)); }
+
+// Auto Edit and each "Change it" change: one undo step, the canvas included.
+class AutoEditCommand : public Command {
+public:
+    AutoEditCommand(Project* p, QString text, ProjectSettings before, QVector<Track> after)
+        : m_project(p), m_text(std::move(text)), m_settingsBefore(std::move(before)), m_settingsAfter(p->settings()),
+          m_before(p->timeline()->tracks()), m_after(std::move(after))
+    {
+    }
+    QString text() const override { return m_text; }
+    void redo() override
+    {
+        m_project->setSettings(m_settingsAfter);
+        m_project->timeline()->setTracks(m_after);
+    }
+    void undo() override
+    {
+        m_project->setSettings(m_settingsBefore);
+        m_project->timeline()->setTracks(m_before);
+    }
+
+private:
+    Project* m_project;
+    QString m_text;
+    ProjectSettings m_settingsBefore, m_settingsAfter;
+    QVector<Track> m_before, m_after;
+};
 } // namespace
 
 // ------------------------------------------------------- video background removal
@@ -491,6 +522,34 @@ void MainWindow::createDocks()
     addDockWidget(Qt::BottomDockWidgetArea, m_queueDock);
     tabifyDockWidget(m_animDock, m_queueDock);
     m_animDock->raise();
+
+    m_changePanel = new ChangeItPanel(this);
+    m_changeDock = new QDockWidget(tr("Change it"), this);
+    m_changeDock->setObjectName(QStringLiteral("dock.changeIt"));
+    m_changeDock->setWidget(m_changePanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_changeDock);
+    tabifyDockWidget(m_inspectorDock, m_changeDock);
+    m_changeDock->hide(); // shown after an Auto Edit
+    connect(m_changePanel, &ChangeItPanel::changeRequested, this, [this](AutoChange c) {
+        QString file;
+        if (c == AutoChange::MusicChange) {
+            file = QFileDialog::getOpenFileName(this, tr("Choose Music"), QString(),
+                                                tr("Audio (*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus)"));
+            if (file.isEmpty())
+                return;
+        }
+        m_changePanel->setBusy(true);
+        const QString result = changeAutoEdit(c, file);
+        m_changePanel->setBusy(false);
+        m_changePanel->setResult(result);
+    });
+    connect(m_changePanel, &ChangeItPanel::undoRequested, this, [this] {
+        if (!m_project || !m_project->undoStack()->canUndo())
+            return m_changePanel->setResult(tr("Nothing to undo."));
+        const QString text = m_project->undoStack()->undoText();
+        m_project->undoStack()->undo();
+        m_changePanel->setResult(tr("Undone: %1").arg(text));
+    });
 
     resizeDocks({m_libraryDock, m_inspectorDock}, {420, 320}, Qt::Horizontal);
 
@@ -1180,6 +1239,8 @@ void MainWindow::setProject(std::unique_ptr<Project> project)
     m_pen = {};
     m_inspectorStack->setCurrentWidget(m_inspector);
     m_viewer->showMedia(nullptr);
+    if (m_changeDock)
+        m_changeDock->hide(); // "Change it" belongs to the project of the last Auto Edit
     m_project = std::move(project);
     m_contextTimer.stop();
     m_engine->seek(0);
@@ -2389,7 +2450,9 @@ StoryPlan MainWindow::planClipStory(const QStringList& ids, const QHash<QString,
     return planStory(ids, analyses, scores, category);
 }
 
-bool MainWindow::autoEdit(const AutoEditRequest& r)
+bool MainWindow::autoEdit(const AutoEditRequest& r) { return runAutoEdit(r, false, tr("Auto Edit")); }
+
+bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QString& undoText)
 {
     if (r.files.isEmpty())
         return false;
@@ -2398,8 +2461,9 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     auto lap = [&phase](const char* what) {
         qInfo().noquote() << QStringLiteral("Auto Edit timing: %1 %2 ms").arg(QString::fromLatin1(what)).arg(phase.restart());
     };
-    // 1. A project to work in (a new one unless the open one is empty).
-    if (!m_project || m_project->timeline()->duration() > 0) {
+    // 1. A project to work in (a new one unless the open one is empty;
+    //    "Change it" works in the project of the last Auto Edit).
+    if (!inPlace && (!m_project || m_project->timeline()->duration() > 0)) {
         ProjectSettings ps;
         ps.name = r.title.isEmpty() ? tr("Auto Edit %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd hh.mm")))
                                     : r.title;
@@ -2444,6 +2508,30 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
         return false;
     }
     lap("import");
+    const int undoStart = m_project->undoStack()->index();
+    const ProjectSettings settingsBefore = m_project->settings();
+    // The end: one undo step, the "Change it" panel, play.
+    auto finish = [&](const TemplateDef& style, const QString& why, const QString& message) {
+        applyAutoTweaks(r);
+        m_contextTimer.stop();
+        rebuildRenderContext();
+        collapseUndo(undoStart, settingsBefore, undoText);
+        m_lastAutoRequest = r;
+        m_autoProject = m_project.get();
+        m_lastAutoStyle = style.id;
+        m_lastAutoStyleName = style.name;
+        m_lastShowSteps = 0;
+        if (!inPlace && r.showEditing && (m_interactive || m_forceAutoShow))
+            showAutoEditing(r, style, why, ids);
+        showChangePanel(inPlace ? QString() : tr("Made: %1 (%2 s).").arg(style.name).arg(time::toSeconds(m_project->timeline()->duration()), 0, 'f', 0));
+        if (!inPlace)
+            statusBar()->showMessage(message, 12000);
+        if (m_interactive) {
+            m_engine->seek(0);
+            m_engine->play();
+        }
+        return true;
+    };
     // 3. What do the clips show? (CLIP, when set up; cached for the next step.)
     bool cancelled = false;
     const QHash<QString, ClipAnalysis> analyses = analyseClips(ids, true, &cancelled);
@@ -2494,12 +2582,11 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     // 3c. A talk (interview, vlog): the edit follows the sentences.
     m_talkText.clear();
     m_talkLines.clear();
-    if (autoEditTalk(r, ids, analyses, vertical)) {
+    if ((r.style.isEmpty() || r.style == QLatin1String("talk")) && autoEditTalk(r, ids, analyses, vertical)) {
         lap("make the video");
         TemplateDef talk;
         talk.id = QStringLiteral("talk");
         talk.name = tr("Talking video");
-        m_lastAutoStyle = talk.id;
         const QString why = tr("people talk through most of it");
         if (r.captions)
             addSpeechCaptions(m_autoSpeech);
@@ -2511,20 +2598,16 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
                         music << c.id;
         if (!music.isEmpty())
             duckMusicUnderVoice(music);
-        m_contextTimer.stop();
-        rebuildRenderContext();
         lap("captions and music level");
-        m_lastShowSteps = 0;
-        if (r.showEditing && (m_interactive || m_forceAutoShow))
-            showAutoEditing(r, talk, why, ids);
-        statusBar()->showMessage(tr("Auto Edit: talking video, %1. Everything can be changed on the timeline; File → Export when ready.")
-                                     .arg(m_talkLines.value(0)),
-                                 12000);
-        if (m_interactive)
-            m_engine->play();
-        return true;
+        return finish(talk, why,
+                      tr("Auto Edit: talking video, %1. Change it with the buttons on the right; File → Export when ready.")
+                          .arg(m_talkLines.value(0)));
     }
-    const AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
+    AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
+    if (!r.style.isEmpty() && r.style != QLatin1String("talk")) {
+        choice.templateId = r.style;
+        choice.why = tr("you asked for another style");
+    }
     TemplateDef tpl;
     for (const TemplateDef& t : loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates"))))
         if (t.id == choice.templateId)
@@ -2571,6 +2654,7 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
             req.keepSound << m->path;
         }
     req.newProject = false;
+    req.sceneSeconds = r.sceneSeconds;
     req.canvas = tpl.canvas;
     req.fps = tpl.fps;
     // The (empty) project takes the style's canvas.
@@ -2579,7 +2663,6 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     ps.height = tpl.canvas.height();
     m_project->setSettings(ps);
     qInfo().noquote() << "Auto Edit:" << tpl.id << "-" << choice.why;
-    m_lastAutoStyle = tpl.id;
     if (!createFromTemplate(req))
         return false;
     lap("make the video");
@@ -2595,19 +2678,11 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
                         music << c.id;
         if (!music.isEmpty())
             duckMusicUnderVoice(music);
-        m_contextTimer.stop();
-        rebuildRenderContext();
     }
     lap("captions and music level");
-    m_lastShowSteps = 0;
-    if (r.showEditing && (m_interactive || m_forceAutoShow))
-        showAutoEditing(r, tpl, choice.why, ids);
-    statusBar()->showMessage(tr("Auto Edit: %1 style (%2). Everything can be changed on the timeline; File → Export when ready.")
-                                 .arg(tpl.name, choice.why),
-                             12000);
-    if (m_interactive)
-        m_engine->play();
-    return true;
+    return finish(tpl, choice.why,
+                  tr("Auto Edit: %1 style (%2). Change it with the buttons on the right; File → Export when ready.")
+                      .arg(tpl.name, choice.why));
 }
 
 bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
@@ -2630,7 +2705,7 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
             otherTime += m->type == MediaType::Video ? m->info.duration : 3 * kFlicksPerSecond;
         }
     }
-    if (talkIds.isEmpty() || talkTime < otherTime)
+    if (talkIds.isEmpty() || (talkTime < otherTime && r.style != QLatin1String("talk")))
         return false;
     // The length: the full talk without filler, or the best sentences.
     QVector<TalkPlan> full;
@@ -2648,6 +2723,8 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
     case 3: target = 0; break;
     default: target = fullLength <= 75 * kFlicksPerSecond ? 0 : 60 * kFlicksPerSecond; break;
     }
+    if (r.targetSeconds > 0)
+        target = time::fromSeconds(r.targetSeconds);
     TalkInput in;
     int sentences = 0, kept = 0, fillers = 0, repeats = 0;
     for (int i = 0; i < talkIds.size(); ++i) {
@@ -2705,6 +2782,297 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
         m_talkLines << dropped.join(QStringLiteral(", "));
     qInfo().noquote() << "Auto Edit: talking video -" << m_talkLines.join(QStringLiteral("; "));
     return true;
+}
+
+void MainWindow::collapseUndo(int start, const ProjectSettings& settingsBefore, const QString& text)
+{
+    UndoStack* u = m_project->undoStack();
+    const QVector<Track> after = m_project->timeline()->tracks();
+    while (u->index() > start && u->canUndo())
+        u->undo();
+    // (The canvas is not undone by the steps above: it is still the new one.)
+    u->push(std::make_unique<AutoEditCommand>(m_project.get(), text, settingsBefore, after));
+}
+
+namespace {
+bool isMusicTrack(const Track& t, const Project& p)
+{
+    if (t.type != TrackType::Audio)
+        return false;
+    for (const Clip& c : t.clips)
+        if (const MediaItem* m = p.findMedia(c.mediaId); m && m->type == MediaType::Audio)
+            return true;
+    return false;
+}
+} // namespace
+
+void MainWindow::applyAutoTweaks(const AutoEditRequest& r)
+{
+    QVector<Track> tracks = m_project->timeline()->tracks();
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    bool changed = false;
+    for (Track& t : tracks) {
+        bool captions = false;
+        for (Clip& c : t.clips) {
+            if (!isCaption(c))
+                continue;
+            captions = true;
+            if (r.captionScale != 1.0) {
+                TextStyle ts = TextStyle::fromJson(c.content);
+                ts.size = captionSize(canvas) * r.captionScale;
+                ts.strokeWidth = ts.size * 0.07;
+                c.content = ts.toJson();
+                c.content[kSubtitleKey] = true;
+                changed = true;
+            }
+            if (r.captionLift != 0) {
+                c.props[prop::PosY].value = captionY(canvas) - r.captionLift * canvas.height();
+                changed = true;
+            }
+        }
+        if (captions && r.captionsHidden != t.hidden) {
+            t.hidden = r.captionsHidden;
+            changed = true;
+        }
+        if (r.musicDb != 0 && isMusicTrack(t, *m_project)) {
+            t.volumeDb = r.musicDb;
+            changed = true;
+        }
+    }
+    if (changed)
+        m_project->timeline()->setTracks(tracks);
+}
+
+void MainWindow::readAutoTweaks(AutoEditRequest& r) const
+{
+    // From the timeline as it is now (after any undo), so a rebuilt video
+    // keeps what was changed by hand or with the buttons.
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    bool music = false, captions = false;
+    for (const Track& t : m_project->timeline()->tracks()) {
+        for (const Clip& c : t.clips) {
+            if (!captions && isCaption(c)) {
+                captions = true;
+                r.captionScale = TextStyle::fromJson(c.content).size / captionSize(canvas);
+                r.captionLift = (captionY(canvas) - c.props.value(prop::PosY).value) / std::max(1, canvas.height());
+                r.captionsHidden = t.hidden;
+            }
+            if (!music && t.type == TrackType::Audio)
+                if (const MediaItem* m = m_project->findMedia(c.mediaId); m && m->type == MediaType::Audio) {
+                    music = true;
+                    r.music = m->path;
+                    r.musicDb = t.volumeDb;
+                }
+        }
+    }
+    if (!music)
+        r.music.clear();
+}
+
+bool MainWindow::hasAutoEdit() const
+{
+    return m_project && m_autoProject == m_project.get() && !m_lastAutoRequest.files.isEmpty();
+}
+
+void MainWindow::showChangePanel(const QString& result)
+{
+    if (!m_changePanel)
+        return;
+    m_changePanel->setTalk(m_lastAutoStyle == QLatin1String("talk"));
+    if (!result.isEmpty())
+        m_changePanel->setResult(result);
+    m_changeDock->show();
+    m_changeDock->raise();
+}
+
+QString MainWindow::changeAutoEdit(AutoChange change, const QString& file)
+{
+    if (!hasAutoEdit())
+        return tr("Make a video with Auto Edit first.");
+    AutoEditRequest r = m_lastAutoRequest;
+    r.showEditing = false;
+    readAutoTweaks(r);
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    QVector<Track> tracks = m_project->timeline()->tracks();
+    const double before = time::toSeconds(m_project->timeline()->duration());
+    const bool talk = m_lastAutoStyle == QLatin1String("talk");
+    Flicks focus = 0; // where to play from afterwards
+
+    // Small changes: done on the timeline as it is (one undo step).
+    auto instant = [&](const QString& text) {
+        m_project->undoStack()->push(std::make_unique<ReplaceTracksCommand>(m_project->timeline(), tr("Change: %1").arg(text), tracks));
+        m_lastAutoRequest = r;
+        m_contextTimer.stop();
+        rebuildRenderContext();
+        if (m_interactive) {
+            m_engine->seek(focus);
+            m_engine->play();
+        }
+        return text;
+    };
+    // Bigger changes: the video is made again with the new wish (the clip
+    // check and the speech are remembered, so it is quick).
+    auto rebuild = [&](const QString& text) -> QString {
+        const QString styleBefore = m_lastAutoStyle;
+        if (!runAutoEdit(r, true, tr("Change: %1").arg(text)))
+            return tr("That did not work; the video is unchanged.");
+        const double after = time::toSeconds(m_project->timeline()->duration());
+        if ((change == AutoChange::Shorter || change == AutoChange::Longer) && std::abs(after - before) < 1.0) {
+            m_project->undoStack()->undo();
+            m_lastAutoStyle = styleBefore;
+            return change == AutoChange::Shorter ? tr("It is already as short as it can be.")
+                                                 : tr("It is already as long as it can be (everything worth keeping is in).");
+        }
+        if (change == AutoChange::Shorter || change == AutoChange::Longer)
+            return tr("%1: %2 s → %3 s").arg(text).arg(before, 0, 'f', 0).arg(after, 0, 'f', 0);
+        if (change == AutoChange::OtherStyle)
+            return tr("Style: %1 (%2 s)").arg(m_lastAutoStyleName).arg(after, 0, 'f', 0);
+        return tr("%1 (%2 s)").arg(text).arg(after, 0, 'f', 0);
+    };
+    auto captionClips = [&] {
+        QVector<Clip*> out;
+        for (Track& t : tracks)
+            for (Clip& c : t.clips)
+                if (isCaption(c))
+                    out << &c;
+        return out;
+    };
+
+    switch (change) {
+    case AutoChange::CaptionsBigger:
+    case AutoChange::CaptionsSmaller: {
+        const QVector<Clip*> caps = captionClips();
+        if (caps.isEmpty())
+            return tr("There are no captions (they come from the speech).");
+        const double f = change == AutoChange::CaptionsBigger ? 1.15 : 1.0 / 1.15;
+        if (r.captionScale * f > 2.2 || r.captionScale * f < 0.5)
+            return change == AutoChange::CaptionsBigger ? tr("The captions are already as big as they go.")
+                                                        : tr("The captions are already as small as they go.");
+        r.captionScale *= f;
+        for (Clip* c : caps) {
+            TextStyle ts = TextStyle::fromJson(c->content);
+            ts.size = captionSize(canvas) * r.captionScale;
+            ts.strokeWidth = ts.size * 0.07;
+            c->content = ts.toJson();
+            c->content[kSubtitleKey] = true;
+        }
+        focus = caps.first()->start;
+        return instant(change == AutoChange::CaptionsBigger ? tr("Bigger captions") : tr("Smaller captions"));
+    }
+    case AutoChange::CaptionsHigher:
+    case AutoChange::CaptionsLower: {
+        const QVector<Clip*> caps = captionClips();
+        if (caps.isEmpty())
+            return tr("There are no captions (they come from the speech).");
+        const double lift = r.captionLift + (change == AutoChange::CaptionsHigher ? 0.04 : -0.04);
+        const double y = captionY(canvas) - lift * canvas.height();
+        if (y < -0.42 * canvas.height() || y > 0.44 * canvas.height())
+            return change == AutoChange::CaptionsHigher ? tr("The captions are already at the top.")
+                                                        : tr("The captions are already at the bottom.");
+        r.captionLift = lift;
+        for (Clip* c : caps)
+            c->props[prop::PosY].value = y;
+        focus = caps.first()->start;
+        return instant(change == AutoChange::CaptionsHigher ? tr("Captions higher") : tr("Captions lower"));
+    }
+    case AutoChange::CaptionsOnOff: {
+        for (Track& t : tracks)
+            if (std::any_of(t.clips.begin(), t.clips.end(), isCaption)) {
+                t.hidden = !t.hidden;
+                r.captionsHidden = t.hidden;
+                return instant(t.hidden ? tr("Captions off") : tr("Captions on"));
+            }
+        if (m_autoSpeech.isEmpty())
+            return tr("Captions need speech: make the video with \"Keep what people say\" (needs the Whisper model).");
+        const int start = m_project->undoStack()->index();
+        const ProjectSettings ps = m_project->settings();
+        if (addSpeechCaptions(m_autoSpeech) == 0)
+            return tr("No speech was found for captions.");
+        r.captions = true;
+        r.captionsHidden = false;
+        applyAutoTweaks(r);
+        collapseUndo(start, ps, tr("Change: Captions on"));
+        m_lastAutoRequest = r;
+        rebuildRenderContext();
+        return tr("Captions on");
+    }
+    case AutoChange::MusicQuieter:
+    case AutoChange::MusicLouder: {
+        Track* music = nullptr;
+        for (Track& t : tracks)
+            if (!music && isMusicTrack(t, *m_project))
+                music = &t;
+        if (!music)
+            return tr("There is no music. Use \"Change…\" to add some.");
+        const double db = music->volumeDb + (change == AutoChange::MusicLouder ? 4.0 : -4.0);
+        if (db > 6.0 || db < -24.0)
+            return change == AutoChange::MusicLouder ? tr("The music is already as loud as it goes.")
+                                                     : tr("The music is already as quiet as it goes.");
+        music->volumeDb = r.musicDb = db;
+        return instant(change == AutoChange::MusicLouder ? tr("Music louder (%1 dB)").arg(db, 0, 'f', 0)
+                                                         : tr("Music quieter (%1 dB)").arg(db, 0, 'f', 0));
+    }
+    case AutoChange::MusicOff: {
+        bool removed = false;
+        for (Track& t : tracks)
+            if (isMusicTrack(t, *m_project)) {
+                t.clips.erase(std::remove_if(t.clips.begin(), t.clips.end(),
+                                             [&](const Clip& c) {
+                                                 const MediaItem* m = m_project->findMedia(c.mediaId);
+                                                 return m && m->type == MediaType::Audio;
+                                             }),
+                              t.clips.end());
+                removed = true;
+            }
+        if (!removed)
+            return tr("There is no music.");
+        r.music.clear();
+        return instant(tr("Music off"));
+    }
+    case AutoChange::MusicChange:
+        if (file.isEmpty())
+            return {};
+        r.music = file;
+        r.style = m_lastAutoStyle;
+        return rebuild(tr("New music: %1").arg(QFileInfo(file).completeBaseName()));
+    case AutoChange::Shorter:
+    case AutoChange::Longer: {
+        const bool shorter = change == AutoChange::Shorter;
+        r.style = m_lastAutoStyle;
+        if (talk) {
+            r.targetSeconds = shorter ? std::max(10.0, before * 0.65) : before * 1.5;
+        } else {
+            double sum = 0;
+            int n = 0;
+            for (const Track& t : tracks)
+                if (t.type == TrackType::Video)
+                    for (const Clip& c : t.clips)
+                        if (c.kind == ClipKind::Media) {
+                            sum += time::toSeconds(c.duration);
+                            ++n;
+                        }
+            const double scene = n > 0 ? sum / n : 3.0;
+            r.sceneSeconds = std::clamp(scene * (shorter ? 0.7 : 1.4), 0.5, 10.0);
+        }
+        return rebuild(shorter ? tr("Shorter") : tr("Longer"));
+    }
+    case AutoChange::OtherStyle: {
+        // The styles that fit these clips, after the current one.
+        QStringList styles;
+        bool canTalk = false;
+        for (const QString& f : r.files)
+            if (const MediaItem* m = m_project->findMediaByPath(f); m && m->type == MediaType::Video)
+                canTalk = canTalk || isTalkingClip(m_autoSpeech.value(m->id), m->info.duration);
+        if (canTalk)
+            styles << QStringLiteral("talk");
+        styles << QStringLiteral("event-slideshow") << QStringLiteral("product-ad") << QStringLiteral("social-ad");
+        const int at = int(styles.indexOf(m_lastAutoStyle));
+        r.style = styles.value((at + 1) % styles.size());
+        r.targetSeconds = r.sceneSeconds = 0;
+        return rebuild(tr("Another style"));
+    }
+    }
+    return {};
 }
 
 QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaIds, bool* cancelled)
@@ -3577,10 +3945,9 @@ Clip subtitleClip(const SubtitleSegment& s, QSize canvas)
 {
     TextStyle ts;
     ts.text = s.text;
-    // Lines of up to ~32 characters fit the width; on vertical videos
-    // (watched on a phone) a little bigger and bolder.
+    // Bolder on vertical videos (watched on a phone).
     const bool vertical = canvas.height() > canvas.width();
-    ts.size = std::max(16.0, vertical ? canvas.width() * 0.06 : std::min(canvas.height() * 0.05, canvas.width() * 0.05));
+    ts.size = captionSize(canvas);
     ts.weight = vertical ? 700 : 600;
     ts.fill = 0xFFFFFFFF;
     ts.stroke = 0xFF000000;
@@ -3596,12 +3963,25 @@ Clip subtitleClip(const SubtitleSegment& s, QSize canvas)
     c.content[kSubtitleKey] = true;
     c.start = s.start;
     c.duration = s.end - s.start;
-    // Lower third, clear of the edge. Vertical videos (Reels, TikTok,
-    // Shorts): at about 70 % of the height, above the app's buttons and text.
     Property y;
-    y.value = canvas.height() * (vertical ? 0.20 : 0.38);
+    y.value = captionY(canvas);
     c.props[prop::PosY] = y;
     return c;
+}
+
+double captionSize(QSize canvas)
+{
+    // Lines of up to ~32 characters fit the width; on vertical videos
+    // (watched on a phone) a little bigger.
+    const bool vertical = canvas.height() > canvas.width();
+    return std::max(16.0, vertical ? canvas.width() * 0.06 : std::min(canvas.height() * 0.05, canvas.width() * 0.05));
+}
+
+double captionY(QSize canvas)
+{
+    // Lower third, clear of the edge. Vertical videos (Reels, TikTok,
+    // Shorts): at about 70 % of the height, above the app's buttons and text.
+    return canvas.height() * (canvas.height() > canvas.width() ? 0.20 : 0.38);
 }
 } // namespace
 

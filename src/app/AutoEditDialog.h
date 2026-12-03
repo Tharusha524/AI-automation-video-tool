@@ -23,6 +23,22 @@ struct AutoEditRequest {
     // Talking videos (one person speaking): 0 automatic, 1 short (~30 s),
     // 2 medium (~60 s), 3 full (everything except filler and repeats).
     int length = 0;
+
+    // Set by "Change it" (the dialog leaves them alone).
+    QString style;             // "" automatic, "talk", or a style (template) id
+    double targetSeconds = 0;  // talking videos: wanted length (0 = from `length`)
+    double sceneSeconds = 0;   // other videos: scene length (0 = the style's)
+    double captionScale = 1.0; // caption size (1 = normal)
+    double captionLift = 0;    // caption position: up by this share of the height
+    bool captionsHidden = false;
+    double musicDb = 0;        // music track level
+};
+
+// "Change it": what can be changed in a finished Auto Edit with one click.
+enum class AutoChange {
+    Shorter, Longer, OtherStyle,
+    CaptionsBigger, CaptionsSmaller, CaptionsHigher, CaptionsLower, CaptionsOnOff,
+    MusicQuieter, MusicLouder, MusicOff, MusicChange
 };
 
 class AutoEditDialog : public QDialog {

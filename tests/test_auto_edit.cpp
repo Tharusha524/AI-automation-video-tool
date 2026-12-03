@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "SpeechCuts.h"
 #include "TalkEdit.h"
+#include "UndoStack.h"
 #include "Subtitles.h"
 #include "TemplateEngine.h"
 #include "TemplateWizard.h"
@@ -466,5 +467,131 @@ TEST(MainWindow, AutoEditTalkFollowsTheSentences)
     EXPECT_TRUE(all.contains("welcome", Qt::CaseInsensitive)) << all.toStdString();
     EXPECT_TRUE(all.contains("watching", Qt::CaseInsensitive)) << all.toStdString();
     EXPECT_LT(p->timeline()->duration(), 12 * S) << "the silent tail is cut";
+    QFile::remove(p->filePath());
+}
+
+// ---------------------------------------------------------------- "Change it" (one click, one undo step)
+namespace {
+QString makeMusic(const QString& dir, double seconds)
+{
+    const QString f = QDir(dir).filePath("music.m4a");
+    QProcess p;
+    p.start(QStringLiteral(MF_TEST_FFMPEG_EXE),
+            {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+             QStringLiteral("sine=frequency=220:duration=%1,volume=0.4").arg(seconds), "-c:a", "aac", f});
+    p.waitForFinished(60000);
+    return f;
+}
+const Track* musicTrack(const Project& p)
+{
+    for (const Track& t : p.timeline()->tracks())
+        if (t.type == TrackType::Audio)
+            for (const Clip& c : t.clips)
+                if (const MediaItem* m = p.findMedia(c.mediaId); m && m->type == MediaType::Audio)
+                    return &t;
+    return nullptr;
+}
+} // namespace
+
+TEST(MainWindow, ChangeItWithOneClick)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    QTemporaryDir dir;
+    AutoEditRequest r;
+    r.files = test::makeBulkSet(dir.path(), 8);
+    r.music = makeMusic(dir.path(), 60);
+    r.format = 1;
+    r.speech = r.captions = false;
+    r.showEditing = false;
+    EXPECT_FALSE(w.hasAutoEdit());
+    ASSERT_TRUE(w.autoEdit(r));
+    ASSERT_TRUE(w.hasAutoEdit());
+    Project* p = w.project();
+    UndoStack* u = p->undoStack();
+    const QVector<Track> made = p->timeline()->tracks();
+    const double length = time::toSeconds(p->timeline()->duration());
+
+    // The whole Auto Edit is one undo step.
+    u->undo();
+    EXPECT_EQ(p->timeline()->duration(), 0);
+    u->redo();
+    EXPECT_EQ(p->timeline()->tracks(), made);
+
+    // Music level: instant, one undo step.
+    const int steps = u->index();
+    std::cout << "[ info ] " << w.changeAutoEdit(AutoChange::MusicQuieter).toStdString() << std::endl;
+    ASSERT_TRUE(musicTrack(*p));
+    EXPECT_EQ(musicTrack(*p)->volumeDb, -4.0);
+    EXPECT_EQ(u->index(), steps + 1);
+    EXPECT_FALSE(w.changeAutoEdit(AutoChange::CaptionsBigger).isEmpty()) << "says why (no captions)";
+    EXPECT_EQ(u->index(), steps + 1) << "nothing to change: no undo step";
+
+    // Shorter: made again with shorter scenes; the music level is kept.
+    const QString shorter = w.changeAutoEdit(AutoChange::Shorter);
+    std::cout << "[ info ] " << shorter.toStdString() << std::endl;
+    EXPECT_LT(time::toSeconds(p->timeline()->duration()), length - 1) << shorter.toStdString();
+    EXPECT_EQ(u->index(), steps + 2);
+    ASSERT_TRUE(musicTrack(*p));
+    EXPECT_EQ(musicTrack(*p)->volumeDb, -4.0) << "the earlier change is kept";
+
+    // Another style: one undo step back to the old one.
+    const QString styleBefore = w.lastAutoEditStyle();
+    const QVector<Track> beforeStyle = p->timeline()->tracks();
+    std::cout << "[ info ] " << w.changeAutoEdit(AutoChange::OtherStyle).toStdString() << std::endl;
+    EXPECT_NE(w.lastAutoEditStyle(), styleBefore);
+    u->undo();
+    EXPECT_EQ(p->timeline()->tracks(), beforeStyle);
+
+    // Music off.
+    w.changeAutoEdit(AutoChange::MusicOff);
+    EXPECT_FALSE(musicTrack(*p));
+    u->undo();
+    EXPECT_TRUE(musicTrack(*p));
+    QFile::remove(p->filePath());
+}
+
+TEST(MainWindow, ChangeItCaptionsOnATalk)
+{
+    const QString model = whisperModel();
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (model.isEmpty() || !w.ai().available())
+        GTEST_SKIP() << "AI plugin or Whisper model not available";
+    const QString before = AppSettings::global()->aiModelPath("whisper-small");
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    AutoEditRequest r;
+    r.files = {speechVideo()};
+    r.format = 2;
+    r.showEditing = false;
+    const bool ok = w.autoEdit(r);
+    ASSERT_TRUE(ok);
+    Project* p = w.project();
+    auto firstCaption = [&]() -> std::pair<const Track*, const Clip*> {
+        for (const Track& t : p->timeline()->tracks())
+            for (const Clip& c : t.clips)
+                if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                    return {&t, &c};
+        return {nullptr, nullptr};
+    };
+    ASSERT_TRUE(firstCaption().second);
+    const double size = TextStyle::fromJson(firstCaption().second->content).size;
+    const double y = firstCaption().second->props.value(prop::PosY).value;
+    w.changeAutoEdit(AutoChange::CaptionsBigger);
+    EXPECT_NEAR(TextStyle::fromJson(firstCaption().second->content).size, size * 1.15, 0.5);
+    w.changeAutoEdit(AutoChange::CaptionsHigher);
+    EXPECT_NEAR(firstCaption().second->props.value(prop::PosY).value, y - 0.04 * 1920, 0.5);
+    w.changeAutoEdit(AutoChange::CaptionsOnOff);
+    EXPECT_TRUE(firstCaption().first->hidden);
+    w.changeAutoEdit(AutoChange::CaptionsOnOff);
+    EXPECT_FALSE(firstCaption().first->hidden);
+    // A rebuilt video keeps the caption changes.
+    const QString result = w.changeAutoEdit(AutoChange::OtherStyle);
+    std::cout << "[ info ] " << result.toStdString() << std::endl;
+    AppSettings::global()->setAiModelPath("whisper-small", before);
+    ASSERT_TRUE(firstCaption().second) << result.toStdString();
+    const QSize canvas(p->settings().width, p->settings().height);
+    const double normal = canvas.height() > canvas.width() ? canvas.width() * 0.06 : std::min(canvas.height(), canvas.width()) * 0.05;
+    EXPECT_NEAR(TextStyle::fromJson(firstCaption().second->content).size, normal * 1.15, 1.0);
     QFile::remove(p->filePath());
 }

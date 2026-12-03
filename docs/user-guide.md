@@ -38,6 +38,15 @@ Listening takes a little time the first time (about half the length of the speec
 
 Everything shown is what was really done. Use **1× / 2× / 4×** to speed it up or **Skip** (Esc) to jump to the result. To turn it off, untick *Show me how it edits* in the Auto Edit window.
 
+**Change it.** When the video is made, the **Change it** panel opens on the right. Change the video by clicking, not by editing:
+
+- **Length**: *Shorter* / *Longer* (a talk keeps fewer or more sentences; other videos get shorter or longer scenes).
+- **Captions**: *Bigger*, *Smaller*, *Higher*, *Lower*, *On / Off*.
+- **Music**: *Quieter*, *Louder*, *Change…* (pick another song; the cuts follow its beat), *Off*.
+- **Style**: *Try another style*.
+
+Each click is one change you can undo (*Undo last change* or Ctrl+Z); the whole Auto Edit is also one undo step. Your changes are kept when the video is made again (for example, bigger captions stay bigger after *Shorter*).
+
 It never makes up text: only your title is shown. The result is a normal timeline, so you can change anything before you export. Choosing the style and the story order uses the AI models (see section 7); without them clips are chosen by picture quality and the event style is used.
 
 ## 2. Make a video from a template in 5 minutes
