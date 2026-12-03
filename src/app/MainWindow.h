@@ -372,6 +372,14 @@ private:
     } m_createReport;
     void showAutoEditing(const AutoEditRequest& r, const TemplateDef& tpl, const QString& why, const QStringList& ids);
     QHash<QString, SpeechWords> m_autoSpeech; // media id -> words (last Auto Edit)
+    // Talking-video mode: picture clip id -> what is said in it, and the
+    // lines for the show's choice card (empty when not a talk).
+    QHash<QString, QString> m_talkText;
+    QStringList m_talkLines;
+    // A talk (one person speaking through most of the clips) edited by its
+    // sentences; false when the clips are not a talk.
+    bool autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                      int vertical);
     double m_autoShowSpeed = 1.0;
     bool m_forceAutoShow = false;
     int m_lastShowSteps = 0;

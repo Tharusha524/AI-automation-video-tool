@@ -86,66 +86,65 @@ QVector<std::pair<Flicks, Flicks>> quietParts(const std::vector<float>& samples,
 
 void alignWordsToPauses(SpeechWords& words, const QVector<std::pair<Flicks, Flicks>>& quiet)
 {
-    // Whisper's text and sentence ends are good, its word times drift (the
-    // last word of a sentence often lands in the pause after it). The pauses
-    // measured in the sound are exact: each sentence boundary moves onto the
-    // real pause nearest to it, and the words of each sentence are fitted
-    // between its pauses (keeping their order and proportions).
     if (words.isEmpty() || quiet.isEmpty())
         return;
-    QVector<std::pair<int, int>> sentences; // [first, last] word index
+    // Pieces: sentences, and phrases ending in a comma.
+    QVector<std::pair<int, int>> pieces; // [first, last] word index
     int first = 0;
     for (int i = 0; i < words.size(); ++i)
-        if (endsSentence(words[i].text) || i + 1 == words.size()) {
-            sentences.push_back({first, i});
+        if (endsPhrase(words[i].text) || i + 1 == words.size()) {
+            pieces.push_back({first, i});
             first = i + 1;
         }
-    const Flicks reach = kFlicksPerSecond;
-    QVector<Flicks> startOf(sentences.size()), endOf(sentences.size());
-    for (int k = 0; k < sentences.size(); ++k) {
-        startOf[k] = words[sentences[k].first].start;
-        endOf[k] = words[sentences[k].second].end;
+    const Flicks reach = kFlicksPerSecond * 45 / 100;
+    QVector<Flicks> startOf(pieces.size()), endOf(pieces.size());
+    for (int k = 0; k < pieces.size(); ++k) {
+        startOf[k] = words[pieces[k].first].start;
+        endOf[k] = words[pieces[k].second].end;
     }
     QVector<bool> used(quiet.size(), false);
-    auto nearestPause = [&](Flicks guess, Flicks after) {
+    // The best pause for a boundary: long (up to 0.3 s counts) and near.
+    auto bestPause = [&](Flicks guess, Flicks after) {
         int best = -1;
-        Flicks bestDist = reach;
+        double bestScore = -1e9;
         for (int q = 0; q < quiet.size(); ++q) {
-            if (used[q] || quiet[q].first < after)
+            if (used[q] || quiet[q].first < after || quiet[q].second < guess - reach || quiet[q].first > guess + reach)
                 continue;
-            const Flicks d = guess < quiet[q].first ? quiet[q].first - guess : guess > quiet[q].second ? guess - quiet[q].second : 0;
-            if (d < bestDist) {
-                bestDist = d;
+            const double len = time::toSeconds(quiet[q].second - quiet[q].first);
+            const double dist = std::abs(time::toSeconds((quiet[q].first + quiet[q].second) / 2 - guess));
+            const double score = std::min(len, 0.3) - 0.5 * dist;
+            if (score > bestScore) {
+                bestScore = score;
                 best = q;
             }
         }
         return best;
     };
-    // Boundaries between sentences.
     Flicks floorTime = 0;
-    for (int k = 0; k + 1 < sentences.size(); ++k) {
+    for (int k = 0; k + 1 < pieces.size(); ++k) {
         const Flicks guess = (endOf[k] + startOf[k + 1]) / 2;
-        const int q = nearestPause(guess, floorTime);
-        if (q < 0)
-            continue;
+        const int q = bestPause(guess, floorTime);
+        if (q < 0 || quiet[q].first <= startOf[k] || quiet[q].second >= endOf[k + 1])
+            continue; // no pause there (or it would swallow a piece): Whisper's times stay
         used[q] = true;
         endOf[k] = quiet[q].first;
         startOf[k + 1] = quiet[q].second;
         floorTime = quiet[q].second;
     }
-    // Before the first and after the last sentence.
+    // Before the first and after the last piece.
     for (int q = 0; q < quiet.size(); ++q) {
         if (used[q])
             continue;
-        if (quiet[q].first <= startOf.first() && quiet[q].second > startOf.first() - reach / 2 &&
-            quiet[q].second < startOf.first() + reach / 2)
+        if (quiet[q].first <= startOf.first() && quiet[q].second > startOf.first() - reach &&
+            quiet[q].second < startOf.first() + reach && quiet[q].second < endOf.first())
             startOf.first() = quiet[q].second;
-        if (quiet[q].second >= endOf.last() && quiet[q].first < endOf.last() + reach && quiet[q].first > endOf.last() - reach)
+        if (quiet[q].second >= endOf.last() && quiet[q].first < endOf.last() + reach && quiet[q].first > endOf.last() - reach &&
+            quiet[q].first > startOf.last())
             endOf.last() = quiet[q].first;
     }
-    // Fit each sentence's words into [startOf, endOf].
-    for (int k = 0; k < sentences.size(); ++k) {
-        const auto [a, b] = sentences[k];
+    // Fit each piece's words into [startOf, endOf].
+    for (int k = 0; k < pieces.size(); ++k) {
+        const auto [a, b] = pieces[k];
         const Flicks from = words[a].start, to = words[b].end;
         if (to <= from || endOf[k] <= startOf[k])
             continue;

@@ -192,6 +192,12 @@ bool VideoDecoder::open(const QString& path, int threads, QString* error)
     return true;
 }
 
+void VideoDecoder::setKeyframesOnly(bool on)
+{
+    if (isOpen())
+        d->codec->skip_frame = on ? AVDISCARD_NONKEY : AVDISCARD_DEFAULT;
+}
+
 QImage VideoDecoder::frameAt(Flicks t, QSize maxSize, Flicks* framePts)
 {
     if (!isOpen())

@@ -35,6 +35,10 @@ public:
     // Frame shown at source time t, scaled to fit maxSize (display aspect kept).
     QImage frameAt(Flicks t, QSize maxSize, Flicks* framePts = nullptr);
 
+    // Decode keyframes only (much faster; frameAt then returns the last
+    // keyframe at or before t). Set right after open().
+    void setKeyframesOnly(bool on);
+
     Rational frameRate() const;
     Flicks duration() const;
     QSize displaySize() const;

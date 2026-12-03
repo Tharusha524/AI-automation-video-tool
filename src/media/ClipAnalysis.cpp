@@ -1,5 +1,7 @@
 #include "ClipAnalysis.h"
 
+#include <QSet>
+
 #include "VideoDecoder.h"
 
 #include <QJsonArray>
@@ -191,21 +193,48 @@ ClipAnalysis analyseClip(const QString& path, bool isVideo, const std::atomic<bo
         return a;
     }
     VideoDecoder dec;
-    if (!dec.open(path, 2))
+    if (!dec.open(path, 4))
         return a;
     a.duration = dec.duration();
     const double secs = time::toSeconds(a.duration);
     if (secs <= 0)
         return a;
     a.sampleRate = secs > 600 ? 1 : secs > 120 ? 2 : 4;
+    // Big or long clips (phone / drone 4K, HEVC): decoding every frame is
+    // slow (a 97 s 3K HEVC clip took 3 minutes). When the keyframes come
+    // often (every second or more often), only they are decoded - about ten
+    // times faster - and they are the samples.
+    const QSize size = dec.displaySize();
+    bool keyframes = false;
+    if (double(size.width()) * size.height() > 2.2e6 || secs > 90) {
+        dec.setKeyframesOnly(true);
+        QSet<Flicks> seen;
+        const Flicks probe = std::min<Flicks>(a.duration, 4 * kFlicksPerSecond);
+        Flicks pts = 0;
+        for (Flicks t = 0; t < probe; t += kFlicksPerSecond / 10) {
+            if (dec.frameAt(t, QSize(32, 32), &pts).isNull())
+                break;
+            seen.insert(pts);
+        }
+        const double perSecond = double(seen.size()) / std::max(0.5, time::toSeconds(probe));
+        if (perSecond >= 0.95) {
+            keyframes = true;
+            a.sampleRate = std::min<double>(a.sampleRate, std::clamp(std::floor(perSecond + 0.05), 1.0, 4.0));
+        } else if (!dec.open(path, 4)) { // keyframes too far apart: every frame after all
+            return a;
+        }
+    }
     const Flicks step = time::fromSeconds(1.0 / a.sampleRate);
+    // Keyframes: ask a little after the sample time, so a keyframe that is a
+    // hair late (0.5005 s for 0.5 s) is still the one used.
+    const Flicks ask = keyframes ? step * 45 / 100 : 0;
     std::vector<Thumb> thumbs;
     QVector<std::pair<int, int>> shifts;
     QVector<double> residuals, hists;
     for (Flicks t = 0; t < a.duration; t += step) {
         if (cancel && cancel->load())
             return {};
-        const QImage f = dec.frameAt(t, QSize(320, 320));
+        const QImage f = dec.frameAt(t + ask, QSize(320, 320));
         if (f.isNull())
             break;
         MomentSample s = scorePicture(f);

@@ -54,6 +54,13 @@ AutoEditDialog::AutoEditDialog(QWidget* parent) : QDialog(parent)
     form->addRow(tr("Music"), musicRow);
     form->addRow(tr("Title"), m_title);
     form->addRow(tr("Format"), m_format);
+    m_length = new QComboBox(this);
+    m_length->addItem(tr("Automatic"));
+    m_length->addItem(tr("Short (about 30 s)"));
+    m_length->addItem(tr("Medium (about 60 s)"));
+    m_length->addItem(tr("Full (everything worth keeping)"));
+    m_length->setToolTip(tr("For talking videos: the best sentences are kept, in their order, until the length fits."));
+    form->addRow(tr("Length of a talk"), m_length);
     m_speech = new QCheckBox(tr("Keep what people say (their voice; never cut in the middle of a word)"), this);
     m_speech->setChecked(true);
     m_captions = new QCheckBox(tr("Add captions from the speech"), this);
@@ -158,6 +165,7 @@ AutoEditRequest AutoEditDialog::request() const
     r.showEditing = m_show->isChecked();
     r.speech = m_speech->isEnabled() && m_speech->isChecked();
     r.captions = r.speech && m_captions->isChecked();
+    r.length = m_length->currentIndex();
     return r;
 }
 

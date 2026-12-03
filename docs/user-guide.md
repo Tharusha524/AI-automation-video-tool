@@ -17,9 +17,17 @@ MotionForge looks at every clip and chooses a style by itself: an *event* style 
 **Speech.** When the Whisper model is set up (section 7), Auto Edit listens to your clips:
 
 - **Keep what people say**: clips where people talk keep their voice, and cuts are made only in the pauses between sentences, never in the middle of a word. If a sentence needs a moment longer, the scene grows a little (to the next beat when there is music). The music is lowered while people speak.
-- **Add captions from the speech**: short caption lines on a *Captions* track, timed to the speech. You can edit the text like any title; *Tools → Export Subtitles (.srt)* saves them as a subtitle file.
+- **Add captions from the speech**: short caption lines on a *Captions* track, timed to the speech. On vertical videos they sit at about 70 % of the height, above the buttons and text that TikTok, Reels and Shorts put at the bottom. You can edit the text like any title; *Tools → Export Subtitles (.srt)* saves them as a subtitle file.
 
-Listening takes a little time the first time (about the length of the speech); after that it is remembered.
+Listening takes a little time the first time (about half the length of the speech); after that it is remembered.
+
+**Talking videos** (an interview, a vlog, someone speaking to the camera). When people talk through most of the clips, Auto Edit edits by the sentences instead of by the music:
+
+- The talk is split into sentences. Filler ("Okay.", "Um.", "Hi, hello.") and repeats ("I'm good. I'm good.") are left out.
+- **Length of a talk** (in the Auto Edit window): **Short** (about 30 s), **Medium** (about 60 s) or **Full** (everything except filler and repeats). *Automatic* keeps the full talk up to about 75 s and makes longer talks about 60 s long. For a shorter video the sentences that say the most are kept, with the opening and the ending.
+- The sentences stay in the order they were spoken, and each cut is placed in the real pause in the sound between two sentences (Whisper's word times are corrected by the pauses it measures).
+- Captions run all the way through; the music (if you add it) is lowered under the voice. Your other clips and photos are shown over the talk for a few seconds each while the voice goes on.
+- In the show you see each sentence being placed, for example *Sentence 3: "So do you think this app is a good app…"*.
 
 **Watch it edit.** While it works, MotionForge shows you each step on screen, like a person editing:
 

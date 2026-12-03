@@ -20,6 +20,9 @@ struct AutoEditRequest {
     bool showEditing = true; // show the editing step by step
     bool speech = true;      // keep what people say: their voice, no cuts inside words (Whisper)
     bool captions = true;    // captions from the speech
+    // Talking videos (one person speaking): 0 automatic, 1 short (~30 s),
+    // 2 medium (~60 s), 3 full (everything except filler and repeats).
+    int length = 0;
 };
 
 class AutoEditDialog : public QDialog {
@@ -42,6 +45,7 @@ private:
     QLineEdit* m_music = nullptr;
     QLineEdit* m_title = nullptr;
     QComboBox* m_format = nullptr;
+    QComboBox* m_length = nullptr;
     QCheckBox* m_show = nullptr;
     QCheckBox* m_speech = nullptr;
     QCheckBox* m_captions = nullptr;

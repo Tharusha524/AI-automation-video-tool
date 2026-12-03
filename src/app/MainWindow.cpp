@@ -4,6 +4,7 @@
 #include "SaveTemplateDialog.h"
 #include "SmartClips.h"
 #include "AutoEditShow.h"
+#include "TalkEdit.h"
 #include "VideoDecoder.h"
 #include "VideoMatte.h"
 
@@ -2490,6 +2491,39 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
             return false;
         lap("speech");
     }
+    // 3c. A talk (interview, vlog): the edit follows the sentences.
+    m_talkText.clear();
+    m_talkLines.clear();
+    if (autoEditTalk(r, ids, analyses, vertical)) {
+        lap("make the video");
+        TemplateDef talk;
+        talk.id = QStringLiteral("talk");
+        talk.name = tr("Talking video");
+        m_lastAutoStyle = talk.id;
+        const QString why = tr("people talk through most of it");
+        if (r.captions)
+            addSpeechCaptions(m_autoSpeech);
+        QStringList music;
+        for (const Track& t : m_project->timeline()->tracks())
+            if (t.type == TrackType::Audio)
+                for (const Clip& c : t.clips)
+                    if (const MediaItem* m = m_project->findMedia(c.mediaId); m && m->type == MediaType::Audio)
+                        music << c.id;
+        if (!music.isEmpty())
+            duckMusicUnderVoice(music);
+        m_contextTimer.stop();
+        rebuildRenderContext();
+        lap("captions and music level");
+        m_lastShowSteps = 0;
+        if (r.showEditing && (m_interactive || m_forceAutoShow))
+            showAutoEditing(r, talk, why, ids);
+        statusBar()->showMessage(tr("Auto Edit: talking video, %1. Everything can be changed on the timeline; File → Export when ready.")
+                                     .arg(m_talkLines.value(0)),
+                                 12000);
+        if (m_interactive)
+            m_engine->play();
+        return true;
+    }
     const AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
     TemplateDef tpl;
     for (const TemplateDef& t : loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates"))))
@@ -2576,6 +2610,103 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     return true;
 }
 
+bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                              int vertical)
+{
+    // Talking clips, and how much of the material they are.
+    QStringList talkIds, others;
+    Flicks talkTime = 0, otherTime = 0;
+    int talkVertical = 0;
+    for (const QString& id : ids) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m)
+            continue;
+        if (m->type == MediaType::Video && m->info.hasAudio && isTalkingClip(m_autoSpeech.value(id), m->info.duration)) {
+            talkIds << id;
+            talkTime += m->info.duration;
+            talkVertical += m->info.height > m->info.width;
+        } else {
+            others << id;
+            otherTime += m->type == MediaType::Video ? m->info.duration : 3 * kFlicksPerSecond;
+        }
+    }
+    if (talkIds.isEmpty() || talkTime < otherTime)
+        return false;
+    // The length: the full talk without filler, or the best sentences.
+    QVector<TalkPlan> full;
+    Flicks fullLength = 0;
+    for (const QString& id : talkIds) {
+        const auto an = analyses.constFind(id);
+        full << planTalk(m_autoSpeech.value(id), m_project->findMedia(id)->info.duration, 0,
+                         an != analyses.constEnd() ? &*an : nullptr);
+        fullLength += full.last().length;
+    }
+    Flicks target = 0;
+    switch (r.length) {
+    case 1: target = 30 * kFlicksPerSecond; break;
+    case 2: target = 60 * kFlicksPerSecond; break;
+    case 3: target = 0; break;
+    default: target = fullLength <= 75 * kFlicksPerSecond ? 0 : 60 * kFlicksPerSecond; break;
+    }
+    TalkInput in;
+    int sentences = 0, kept = 0, fillers = 0, repeats = 0;
+    for (int i = 0; i < talkIds.size(); ++i) {
+        TalkPlan plan = full[i];
+        if (target > 0 && fullLength > target) { // each talk its share
+            const Flicks share = Flicks(double(target) * double(full[i].length) / double(std::max<Flicks>(1, fullLength)));
+            const auto an = analyses.constFind(talkIds[i]);
+            plan = planTalk(m_autoSpeech.value(talkIds[i]), m_project->findMedia(talkIds[i])->info.duration, share,
+                            an != analyses.constEnd() ? &*an : nullptr);
+        }
+        sentences += plan.sentences;
+        kept += plan.kept;
+        fillers += plan.fillers;
+        repeats += plan.repeats;
+        if (!plan.segments.isEmpty())
+            in.talks.push_back({talkIds[i], plan});
+    }
+    if (in.talks.isEmpty())
+        return false;
+    in.cutaways = others;
+    in.analyses = analyses;
+    if (!r.music.isEmpty())
+        if (const MediaItem* m = m_project->findMediaByPath(r.music))
+            in.musicId = m->id;
+    in.title = r.title;
+    const bool vert = r.format == 2 || (r.format == 0 && talkVertical * 2 >= int(talkIds.size()) && (talkVertical > 0 || vertical > 0));
+    in.canvas = vert ? QSize(1080, 1920) : QSize(1920, 1080);
+    ProjectSettings ps = m_project->settings();
+    ps.width = in.canvas.width();
+    ps.height = in.canvas.height();
+    m_project->setSettings(ps);
+    in.fps = ps.frameRate;
+    const TalkResult res = buildTalkTracks(in, *m_project);
+    if (res.duration <= 0)
+        return false;
+    m_project->undoStack()->push(std::make_unique<ReplaceTracksCommand>(m_project->timeline(), tr("Auto Edit"), res.tracks));
+    m_talkText = res.clipText;
+    // For the show (and the report).
+    m_createReport = {};
+    m_createReport.moments = analyses;
+    for (const QString& id : others)
+        if (!std::any_of(res.tracks.begin(), res.tracks.end(), [&](const Track& t) {
+                return std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.mediaId == id; });
+            }))
+            m_createReport.leftOut[id] = tr("no room for it over the talk");
+    m_talkLines << tr("kept %1 of %2 sentences (%3 s)").arg(kept).arg(sentences).arg(time::toSeconds(res.duration), 0, 'f', 0);
+    QStringList dropped;
+    if (fillers > 0)
+        dropped << tr("%n filler bit(s) (\u201COkay.\u201D, \u201CUm.\u201D)", nullptr, fillers);
+    if (repeats > 0)
+        dropped << tr("%n repeat(s)", nullptr, repeats);
+    if (sentences - kept - fillers - repeats > 0)
+        dropped << tr("%n less important sentence(s) for the length", nullptr, sentences - kept - fillers - repeats);
+    if (!dropped.isEmpty())
+        m_talkLines << dropped.join(QStringLiteral(", "));
+    qInfo().noquote() << "Auto Edit: talking video -" << m_talkLines.join(QStringLiteral("; "));
+    return true;
+}
+
 QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaIds, bool* cancelled)
 {
     QHash<QString, SpeechWords> out;
@@ -2604,7 +2735,7 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
         QFile f(j.cacheFile);
         if (f.open(QIODevice::ReadOnly)) {
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-            if (o.value("version").toInt() == 2) {
+            if (o.value("version").toInt() == 3) {
                 j.words = speechFromJson(o.value("words").toArray());
                 j.done = true;
             }
@@ -2663,7 +2794,8 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
                     continue;
                 if (!parts.isEmpty() && batch.size() + audio.size() > kMaxBatch && !hear())
                     break;
-                parts.push_back({i, batch.size(), audio.size(), quietParts(audio)});
+                // Short silences too (80 ms): fast talkers barely pause between sentences.
+                parts.push_back({i, batch.size(), audio.size(), quietParts(audio, kFlicksPerSecond * 8 / 100)});
                 batch.insert(batch.end(), audio.begin(), audio.end());
                 batch.insert(batch.end(), kGap, 0.0f);
             }
@@ -2677,7 +2809,7 @@ QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaId
                 j.done = true;
                 QFile f(j.cacheFile);
                 if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-                    f.write(QJsonDocument(QJsonObject{{"version", 2}, {"words", speechToJson(j.words)}}).toJson(QJsonDocument::Compact));
+                    f.write(QJsonDocument(QJsonObject{{"version", 3}, {"words", speechToJson(j.words)}}).toJson(QJsonDocument::Compact));
             }
             done = 100;
         });
@@ -2779,6 +2911,12 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
         s.title = tr("Choosing how to edit");
         const ProjectSettings ps = m_project->settings();
         s.lines << tr("• Style: %1, because %2").arg(tpl.name, why);
+        if (!m_talkLines.isEmpty()) {
+            s.lines << tr("✓ Split the talk into sentences; %1").arg(m_talkLines.value(0));
+            if (m_talkLines.size() > 1)
+                s.lines << tr("✗ Left out %1").arg(m_talkLines.value(1));
+            s.lines << tr("• Same order as spoken; cuts only between sentences");
+        }
         s.lines << tr("• Format: %1 × %2 %3").arg(ps.width).arg(ps.height).arg(ps.height > ps.width ? tr("(vertical)") : tr("(landscape)"));
         QStringList roles;
         QVector<const Clip*> used;
@@ -2791,10 +2929,12 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
         for (const Clip* c : used)
             if (const QString role = m_createReport.roles.value(c->mediaId); !role.isEmpty() && (roles.isEmpty() || roles.last() != role))
                 roles << role;
-        if (roles.size() > 1)
-            s.lines << tr("• Story: %1").arg(roles.mid(0, 6).join(QStringLiteral(" → ")));
-        else
-            s.lines << tr("• Order: best clips first, no repeats");
+        if (m_talkLines.isEmpty()) {
+            if (roles.size() > 1)
+                s.lines << tr("• Story: %1").arg(roles.mid(0, 6).join(QStringLiteral(" → ")));
+            else
+                s.lines << tr("• Order: best clips first, no repeats");
+        }
         if (!m_createReport.leftOut.isEmpty())
             s.lines << tr("✗ Left out: %n clip(s) (bad or duplicate)", nullptr, int(m_createReport.leftOut.size()));
         int speaking = 0;
@@ -2804,22 +2944,35 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
             s.lines << tr("✓ Speech in %n clip(s): voices kept, cuts only in pauses", nullptr, speaking);
         if (m_createReport.bpm > 0)
             s.lines << tr("♪ Music at %1 BPM: every cut on the beat").arg(m_createReport.bpm, 0, 'f', 0);
-        if (speaking > 0 && m_createReport.bpm > 0)
+        if (speaking > 0 && (m_createReport.bpm > 0 || (!m_talkLines.isEmpty() && !r.music.isEmpty())))
             s.lines << tr("♪ Music lowered while people speak");
-        else if (r.music.isEmpty())
+        else if (r.music.isEmpty() && m_talkLines.isEmpty())
             s.lines << tr("• No music: even scene lengths");
-        s.lines << tr("• Transitions, titles and colour from the style");
+        s.lines << (m_talkLines.isEmpty() ? tr("• Transitions, titles and colour from the style")
+                                          : tr("• Other clips shown over the talk while the voice goes on"));
         s.seconds = 0.9 + 0.5 * s.lines.size();
         steps << s;
     }
     // 3. The edit, on the real timeline: every clip its own step (quicker
     //    when there are many), the timeline scrolls with the cursor.
     const double pace = std::clamp(16.0 / std::max<qsizetype>(1, actions.size()), 0.3, 1.0);
+    int sentence = 0;
     for (const EditAction& a : actions) {
         ShowStep s;
         s.kind = ShowStep::Kind::Edit;
         s.phase = 2;
         s.title = a.caption;
+        if (a.kind == EditAction::Kind::Clip && !m_talkText.isEmpty()) {
+            if (const auto said = m_talkText.constFind(a.clipId); said != m_talkText.constEnd()) {
+                QString text = said->simplified();
+                if (text.size() > 70)
+                    text = text.left(67).trimmed() + QStringLiteral("…");
+                s.title = tr("Sentence %1: \u201C%2\u201D").arg(++sentence).arg(text);
+            } else if (const Clip* c = m_project->timeline()->findClip(a.clipId)) {
+                const MediaItem* m = m_project->findMedia(c->mediaId);
+                s.title = tr("Cut-away: %1 (the voice goes on)").arg(m ? m->displayName() : QString());
+            }
+        }
         const bool drag = a.kind == EditAction::Kind::Clip || a.kind == EditAction::Kind::Music;
         s.seconds = (drag ? 1.5 : 1.15) * pace;
         const QString trackId = a.trackId;
@@ -3424,8 +3577,11 @@ Clip subtitleClip(const SubtitleSegment& s, QSize canvas)
 {
     TextStyle ts;
     ts.text = s.text;
-    ts.size = std::max(16.0, canvas.height() * 0.05);
-    ts.weight = 600;
+    // Lines of up to ~32 characters fit the width; on vertical videos
+    // (watched on a phone) a little bigger and bolder.
+    const bool vertical = canvas.height() > canvas.width();
+    ts.size = std::max(16.0, vertical ? canvas.width() * 0.06 : std::min(canvas.height() * 0.05, canvas.width() * 0.05));
+    ts.weight = vertical ? 700 : 600;
     ts.fill = 0xFFFFFFFF;
     ts.stroke = 0xFF000000;
     ts.strokeWidth = ts.size * 0.07;
@@ -3440,8 +3596,10 @@ Clip subtitleClip(const SubtitleSegment& s, QSize canvas)
     c.content[kSubtitleKey] = true;
     c.start = s.start;
     c.duration = s.end - s.start;
+    // Lower third, clear of the edge. Vertical videos (Reels, TikTok,
+    // Shorts): at about 70 % of the height, above the app's buttons and text.
     Property y;
-    y.value = canvas.height() * 0.38; // lower third, clear of the edge
+    y.value = canvas.height() * (vertical ? 0.20 : 0.38);
     c.props[prop::PosY] = y;
     return c;
 }

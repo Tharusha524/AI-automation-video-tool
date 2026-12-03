@@ -1,12 +1,14 @@
 // Auto Edit: speech-aware cutting, captions, and the step-by-step show with many clips.
 #include "AiService.h"
 #include "AppSettings.h"
+#include "ClipAnalysis.h"
 #include "AutoEditShow.h"
 #include "LayerContent.h"
 #include "MainWindow.h"
 #include "MediaLibraryPanel.h"
 #include "Project.h"
 #include "SpeechCuts.h"
+#include "TalkEdit.h"
 #include "Subtitles.h"
 #include "TemplateEngine.h"
 #include "TemplateWizard.h"
@@ -301,3 +303,168 @@ TEST(SpeechCuts, PausesComeFromTheSound)
     EXPECT_EQ(cutPenalty(w, ms(700)), 0) << "the middle of the real pause";
 }
 
+// ---------------------------------------------------------------- talking videos (pure)
+namespace {
+// Words of the sentences: 0.3 s each, 0.08 s apart, 0.6 s pauses between sentences.
+SpeechWords talkWords(const QStringList& sentences, Flicks at = ms(400))
+{
+    SpeechWords out;
+    for (const QString& s : sentences) {
+        for (const QString& w : s.split(' ', Qt::SkipEmptyParts)) {
+            out.push_back({at, at + ms(300), w});
+            at += ms(380);
+        }
+        at += ms(520);
+    }
+    return out;
+}
+} // namespace
+
+TEST(TalkEdit, FindsFillerAndRepeats)
+{
+    const SpeechWords w = talkWords({"Okay.", "Hello and welcome to my review of this phone.", "I'm good.", "I'm good.",
+                                     "The camera takes beautiful pictures at night.", "Um, yeah.", "Thank you for watching."});
+    const QVector<TalkSentence> s = talkSentences(w);
+    ASSERT_EQ(s.size(), 7);
+    EXPECT_TRUE(s[0].filler);
+    EXPECT_FALSE(s[1].filler);
+    EXPECT_FALSE(s[2].repeat);
+    EXPECT_TRUE(s[3].repeat);
+    EXPECT_TRUE(s[5].filler);
+    EXPECT_GT(s[4].score, s[2].score) << "a sentence that says something beats a short one";
+    EXPECT_TRUE(isTalkingClip(w, w.last().end + S));
+    EXPECT_FALSE(isTalkingClip(w.mid(0, 5), 30 * S));
+}
+
+TEST(TalkEdit, FullTalkLeavesOutOnlyFillerAndRepeats)
+{
+    const SpeechWords w = talkWords({"Okay.", "Hello and welcome to my review of this phone.", "I'm good.", "I'm good.",
+                                     "The camera takes beautiful pictures at night.", "Um.", "Thank you for watching."});
+    const TalkPlan p = planTalk(w, w.last().end + S, 0);
+    EXPECT_EQ(p.sentences, 7);
+    EXPECT_EQ(p.fillers, 2);
+    EXPECT_EQ(p.repeats, 1);
+    EXPECT_EQ(p.kept, 4);
+    QString said;
+    for (const TalkSegment& s : p.segments) {
+        said += s.text + ' ';
+        EXPECT_EQ(cutPenalty(w, s.from), 0) << "starts between sentences";
+        EXPECT_EQ(cutPenalty(w, s.to), 0) << "ends between sentences";
+    }
+    EXPECT_EQ(said.trimmed().toStdString(), "Hello and welcome to my review of this phone. I'm good. The camera takes "
+                                            "beautiful pictures at night. Thank you for watching.");
+}
+
+TEST(TalkEdit, ShortVersionKeepsTheBestInOrder)
+{
+    QStringList sentences{"Hello and welcome to this review of the new phone."};
+    for (int i = 0; i < 20; ++i)
+        sentences << (i % 3 == 0 ? QStringLiteral("So yeah.")
+                                 : QStringLiteral("Number %1 shows battery charging speed and display brightness clearly.").arg(i));
+    sentences << "Thank you very much for watching this video.";
+    const SpeechWords w = talkWords(sentences);
+    const Flicks target = 20 * S;
+    const TalkPlan p = planTalk(w, w.last().end + S, target);
+    EXPECT_LE(p.length, target + target / 10);
+    EXPECT_GE(p.length, target / 2);
+    ASSERT_GE(p.segments.size(), 2);
+    EXPECT_TRUE(p.segments.first().text.startsWith("Hello")) << "the opening is kept";
+    EXPECT_TRUE(p.segments.last().text.endsWith("watching this video.")) << "the ending is kept";
+    for (int i = 1; i < p.segments.size(); ++i)
+        EXPECT_GT(p.segments[i].from, p.segments[i - 1].to) << "original order";
+    for (const TalkSegment& s : p.segments) {
+        EXPECT_FALSE(s.text.contains("So yeah")) << "no filler";
+        EXPECT_EQ(cutPenalty(w, s.from), 0);
+        EXPECT_EQ(cutPenalty(w, s.to), 0);
+    }
+}
+
+TEST(TalkEdit, CutsGoIntoTheRealSilences)
+{
+    // Whisper-like: the words touch each other, the sound has short breaths
+    // a little after each sentence end.
+    SpeechWords w;
+    QuietParts breaths;
+    Flicks at = ms(200);
+    const QStringList sentences{"Okay.", "This new phone has a really bright display outside.", "Um.",
+                                "The battery lasts two full days with normal use.", "Thanks."};
+    for (const QString& sen : sentences) {
+        for (const QString& word : sen.split(' ')) {
+            w.push_back({at, at + ms(300), word});
+            at += ms(300);
+        }
+        breaths.push_back({at + ms(60), at + ms(200)}); // the real pause, later than Whisper says
+    }
+    alignWordsToPauses(w, breaths);
+    const TalkPlan p = planTalk(w, at + S, 0);
+    ASSERT_EQ(p.segments.size(), 2) << "filler between the two sentences is cut out";
+    auto inSilence = [&](Flicks t) {
+        return std::any_of(breaths.begin(), breaths.end(), [&](const auto& q) { return t >= q.first && t <= q.second; });
+    };
+    for (const TalkSegment& s : p.segments) {
+        EXPECT_TRUE(inSilence(s.from)) << time::toSeconds(s.from);
+        EXPECT_TRUE(inSilence(s.to)) << time::toSeconds(s.to);
+    }
+}
+
+// ---------------------------------------------------------------- big clips: keyframes only
+TEST(Moments, BigClipsUseTheKeyframes)
+{
+    QTemporaryDir dir;
+    const QString f = QDir(dir.path()).filePath("big.mp4");
+    QProcess p;
+    p.start(QStringLiteral(MF_TEST_FFMPEG_EXE), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                 "testsrc2=s=2560x1440:r=25:d=6", "-c:v", "libopenh264", "-g", "12",
+                                                 "-b:v", "4000k", f});
+    p.waitForFinished(120000);
+    ASSERT_TRUE(QFileInfo::exists(f));
+    const ClipAnalysis a = analyseClip(f, true);
+    ASSERT_TRUE(a.valid);
+    EXPECT_EQ(a.sampleRate, 2) << "keyframes every 0.48 s: two samples a second";
+    EXPECT_GE(a.samples.size(), 11);
+    EXPECT_LE(a.samples.size(), 13);
+    EXPECT_GT(a.quality, 0.2);
+}
+
+// ---------------------------------------------------------------- talking video, end to end (real Whisper)
+TEST(MainWindow, AutoEditTalkFollowsTheSentences)
+{
+    const QString model = whisperModel();
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (model.isEmpty() || !w.ai().available())
+        GTEST_SKIP() << "AI plugin or Whisper model not available";
+    const QString before = AppSettings::global()->aiModelPath("whisper-small");
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    AutoEditRequest r;
+    r.files = {speechVideo()};
+    r.format = 2;
+    r.length = 3;
+    r.speech = r.captions = true;
+    r.showEditing = false;
+    const bool ok = w.autoEdit(r);
+    AppSettings::global()->setAiModelPath("whisper-small", before);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(w.lastAutoEditStyle().toStdString(), "talk");
+    Project* p = w.project();
+    EXPECT_EQ(p->settings().height, 1920);
+    int pictures = 0, sounds = 0;
+    QStringList captions;
+    for (const Track& tr : p->timeline()->tracks())
+        for (const Clip& c : tr.clips) {
+            if (c.kind == ClipKind::Media)
+                (tr.type == TrackType::Video ? pictures : sounds)++;
+            if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey))) {
+                captions << TextStyle::fromJson(c.content).text;
+                // Vertical: at about 70 % of the height, above the app's buttons.
+                EXPECT_NEAR(c.props.value(prop::PosY).value, 1920 * 0.20, 1.0);
+            }
+        }
+    EXPECT_GE(pictures, 1);
+    EXPECT_EQ(pictures, sounds) << "every sentence keeps its voice";
+    const QString all = captions.join(' ');
+    EXPECT_TRUE(all.contains("welcome", Qt::CaseInsensitive)) << all.toStdString();
+    EXPECT_TRUE(all.contains("watching", Qt::CaseInsensitive)) << all.toStdString();
+    EXPECT_LT(p->timeline()->duration(), 12 * S) << "the silent tail is cut";
+    QFile::remove(p->filePath());
+}
