@@ -52,6 +52,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | modnet | Portrait matting | README says Apache 2.0, but the **original MODNet project was released as non-commercial (CC BY-NC-SA)** | ⚠ Treat as **non-commercial** until verified. Don't bundle it. |
 | depth-anything-v2-small | Depth for 2.5D parallax | Apache 2.0 (only the *small* variant; larger variants are non-commercial) | 🔎 |
 | clip (quantized) | Smart clip selection | MIT | 🔎 |
+| liveportrait (FasterLivePortrait ONNX export) | Animate a face in a picture | MIT (KwaiVGI LivePortrait; LICENSE file next to the models) | ✅ The InsightFace face models it normally uses are **non-commercial**: not downloaded, YuNet (MIT) is used instead. The Animals version (X-Pose) is not used (licence not checked). |
 | vittrack | Object tracking | Apache 2.0 | ✅ License file present |
 | m2m100 | Translation | MIT | 🔎 |
 | voice-si-roshan / sanuki | Sinhala TTS | MPL-2.0 | ✅ From `voice.json` (MPL-2.0 is fine as a separate file) |

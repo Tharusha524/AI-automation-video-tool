@@ -8,6 +8,7 @@
 #include "SmartClips.h"
 #include "TranslationPipeline.h"
 #include "Brain.h"
+#include "PortraitAnimator.h"
 #include "EditWishes.h"
 #include "TalkEdit.h"
 #include "TemplateBuilder.h"
@@ -195,6 +196,12 @@ public:
     // people: modelPath is the fast people model (PP-HumanSeg), else U²-Net.
     bool removeVideoBackground(const QString& clipId, const QString& modelPath, bool people = false);
     bool videoMatteRunning() const { return m_matte != nullptr; }
+    // "Animate this picture" (LivePortrait + YuNet): a photo in the Media
+    // Library becomes a short video of the face moving; a background job
+    // (same slot and Cancel as background removal). The video is added to
+    // the Media Library when ready.
+    bool animatePicture(const QString& mediaId, const PortraitOptions& options);
+    void onAnimatePicture(const QString& mediaId);
     void cancelVideoMatte();
     // Tests: waits for the job (processing events). Returns false on timeout.
     bool waitForVideoMatte(int timeoutMs);
@@ -370,6 +377,7 @@ private:
     struct VideoMatteJob;
     std::unique_ptr<VideoMatteJob> m_matte;
     void finishVideoMatte();
+    void startBackgroundJob(std::unique_ptr<VideoMatteJob> job); // status bar progress + Cancel
     void releaseAiModels();
     void onTrackSound(const QString& trackId);
 public:

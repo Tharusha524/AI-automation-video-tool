@@ -141,6 +141,7 @@ void ModelManagerDialog::refresh()
                          : m.task == QLatin1String("faces")      ? tr("Faces")
                          : m.task == QLatin1String("people")     ? tr("People cut-out")
                          : m.task == QLatin1String("brain")      ? tr("Editing brain")
+                         : m.task == QLatin1String("portrait")   ? tr("Animate a picture")
                                                                 : tr("Background removal"));
         item->setText(2, m.approxMB >= 1000 ? QStringLiteral("%1 GB").arg(m.approxMB / 1024.0, 0, 'f', 1)
                                             : QStringLiteral("%1 MB").arg(m.approxMB));

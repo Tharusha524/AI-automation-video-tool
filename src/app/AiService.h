@@ -8,6 +8,7 @@
 #include "TextTokenizers.h"
 
 #include <QFuture>
+#include <QHash>
 #include <QImage>
 #include <QRectF>
 #include <QLibrary>
@@ -136,6 +137,18 @@ public:
     QString chat(const QString& modelPath, const QString& system, const QString& user, const QString& grammar = {},
                  int maxTokens = 512, QString* error = nullptr, const std::atomic<bool>* cancel = nullptr);
     bool supportsChat(); // plugin version 3, built with llama.cpp
+
+    // Any ONNX model with float inputs (plugin version 4): inputs by name
+    // (an empty name = the model's input at that position), every output
+    // by name. Empty on failure.
+    struct Tensor {
+        QString name;
+        const float* data = nullptr;
+        QVector<long long> shape;
+    };
+    bool supportsTensors();
+    QHash<QString, std::vector<float>> runTensors(const QString& modelPath, const QVector<Tensor>& inputs,
+                                                  QString* error = nullptr);
 
 private:
     std::unique_ptr<SentencePieceBpe> m_tokenizer;

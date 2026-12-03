@@ -171,6 +171,7 @@ The AI tools work fully offline. They need model files, which are **not** includ
 | Translate subtitles | Tools → Translate Subtitles | English ↔ Sinhala, Tamil, Hindi and more. Your corrections are remembered; **Tools → Translation Glossary** keeps names and brand words your way. |
 | Sinhala voice-over | Tools → Sinhala Voice-over | Reads Sinhala text with a male (Roshan) or female (Sanuki) voice. Numbers, prices, dates, phone numbers and English words are read too. |
 | Remove background | Tools → Remove Background | Photos in the Media Library, or a video clip on the timeline (*People (fast)*, *Anything (fast)*, or *Anything (best edges)*). Runs in the background. |
+| Animate a picture | Media Library: right-click a photo → Animate This Picture (AI) | A face in the photo turns its head a little, blinks and, with a voice file, moves its mouth with the voice. Choose the length (2–30 s) and Gentle or Lively movement. It is slow (about 12 s per frame, so about 1–2 minutes per second of video on a laptop) and runs in the background; the result appears in the Media Library as a video that loops smoothly. Needs the LivePortrait and YuNet models. |
 | Smart clip choice | Template window options | See section 2. |
 | Editing brain | Auto Edit (automatic) | A small language model (Qwen3.5 4B, 3 GB) that understands what people say, so Auto Edit keeps what matters. See section 1. |
 

@@ -40,6 +40,7 @@ signals:
     void revealRequested(const QString& id);
     void appendToTimelineRequested(const QStringList& ids);
     void proxyRequested(const QString& id, bool create);
+    void animateRequested(const QString& id); // a photo: "Animate This Picture (AI)…"
 
 private:
     void updateEmptyState();

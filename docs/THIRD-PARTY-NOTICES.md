@@ -67,10 +67,14 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 | M2M-100 418M (translation, ONNX export) | MIT (Meta) | ✅ |
 | CLIP ViT-B/32 (quantized ONNX export) | MIT (OpenAI) | ✅ |
 | YuNet face detector (face_detection_yunet_2023mar.onnx, OpenCV Zoo) | MIT (Shiqi Yu) | ✅ |
+| LivePortrait (appearance, motion, warping, stitching and landmark models; ONNX export from FasterLivePortrait) | MIT (KwaiVGI) | ✅ |
 | PP-HumanSeg (human_segmentation_pphumanseg_2023mar.onnx, OpenCV Zoo, from PaddleHub) | Apache-2.0 (PaddlePaddle Authors) | ✅ |
 | SinhalaVITS voices Roshan / Sanuki (Dialog / University of Moratuwa) | MPL-2.0 | ✅ (unmodified model files; MPL source-file terms apply only if they are changed) |
 | Whisper Sinhala fine-tune | Unknown | ⚠ personal use only (flagged in the app) |
 | MODNet | Original project: CC BY-NC-SA | ❌ not supported by MotionForge |
+| InsightFace models (used by the original LivePortrait to find faces) | Non-commercial | ❌ not used: MotionForge finds the face with YuNet instead |
+
+The LivePortrait warping model is used in a converted form: its TensorRT-only `GridSample3D` operator was replaced by the standard ONNX `GridSample` (opset 20), so it runs on ONNX Runtime's CPU. The weights are unchanged.
 
 ## Used only to build or test (not shipped)
 

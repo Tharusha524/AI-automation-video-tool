@@ -46,6 +46,10 @@ const QVector<AiModelInfo>& aiModels()
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
         {"voice-si-sanuki", "Sinhala voice: Sanuki (female)", "voice", "model.onnx", "voice-si-sanuki", 109,
          "MPL-2.0 (Dialog/UoM SinhalaVITS)", true, "Reads Sinhala text aloud for voice-overs."},
+        {"liveportrait", "LivePortrait (animate a face in a picture)", "portrait", "warping_spade.onnx", "liveportrait", 650,
+         "MIT (KwaiVGI LivePortrait)", true,
+         "Makes a face in a photo move: the head turns a little, the eyes blink, the mouth talks with a voice. "
+         "Faces are found with YuNet. Slow: several seconds per frame."},
         {"qwen3.5-4b", "Qwen3.5 4B (the editing brain)", "brain", "Qwen3.5-4B-Q4_K_M.gguf", "qwen3.5-4b", 2900,
          "Apache 2.0 (Qwen)", true,
          "Understands what people say and what you ask (any words, many languages): keeps the interesting parts, "
@@ -670,6 +674,43 @@ double AiService::smileScore(const QString& clipDir, const QImage& face)
 bool AiService::supportsTranslation() { return available() && m_api->version >= 2 && m_api->generate; }
 bool AiService::supportsSpeech() { return available() && m_api->version >= 2 && m_api->synthesize; }
 bool AiService::supportsChat() { return available() && m_api->version >= 3 && m_api->chat; }
+bool AiService::supportsTensors() { return available() && m_api->version >= 4 && m_api->runModelInputs; }
+
+QHash<QString, std::vector<float>> AiService::runTensors(const QString& modelPath, const QVector<Tensor>& inputs, QString* error)
+{
+    QHash<QString, std::vector<float>> out;
+    if (!supportsTensors()) {
+        if (error)
+            *error = available() ? QObject::tr("The AI plugin is too old. Please update it.") : m_error;
+        return out;
+    }
+    QList<QByteArray> names;
+    std::vector<const char*> namePtrs;
+    std::vector<const float*> data;
+    std::vector<const long long*> dims;
+    std::vector<int> ndims;
+    for (const Tensor& t : inputs) {
+        names << t.name.toUtf8();
+        data.push_back(t.data);
+        dims.push_back(t.shape.constData());
+        ndims.push_back(int(t.shape.size()));
+    }
+    for (int i = 0; i < inputs.size(); ++i)
+        namePtrs.push_back(inputs[i].name.isEmpty() ? nullptr : names[i].constData());
+    char err[512] = {};
+    const QByteArray model = QDir::toNativeSeparators(modelPath).toUtf8();
+    if (m_api->runModelInputs(
+            model.constData(), int(inputs.size()), namePtrs.data(), data.data(), dims.data(), ndims.data(),
+            [](const char* name, const float* d, int n, void* u) {
+                (*static_cast<QHash<QString, std::vector<float>>*>(u))[QString::fromUtf8(name)].assign(d, d + n);
+            },
+            &out, std::max(1, QThread::idealThreadCount() / 2), err, int(sizeof(err))) != 0) {
+        if (error)
+            *error = QString::fromUtf8(err);
+        out.clear();
+    }
+    return out;
+}
 
 QString AiService::chat(const QString& modelPath, const QString& system, const QString& user, const QString& grammar,
                         int maxTokens, QString* error, const std::atomic<bool>* cancel)

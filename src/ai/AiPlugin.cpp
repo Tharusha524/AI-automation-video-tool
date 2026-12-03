@@ -402,7 +402,9 @@ int synthesize(const char* modelPath, const long long* ids, int count, float noi
 
 // --------------------------------------------------------------- generic one-input models
 std::mutex g_runMutex;
-std::vector<std::pair<std::string, std::unique_ptr<Ort::Session>>> g_runSessions; // a few, most recent last
+// A few open models, most recent last (LivePortrait alone uses seven).
+constexpr size_t kRunSessions = 8;
+std::vector<std::pair<std::string, std::unique_ptr<Ort::Session>>> g_runSessions;
 
 int runModel(const char* modelPath, int dtype, const void* data, const long long* dims, int ndims, float* out, int outLen,
              int* outCount, int threads, char* err, int errLen)
@@ -416,7 +418,7 @@ int runModel(const char* modelPath, int dtype, const void* data, const long long
             if (p == modelPath)
                 s = sess.get();
         if (!s) {
-            if (g_runSessions.size() >= 3)
+            if (g_runSessions.size() >= kRunSessions)
                 g_runSessions.erase(g_runSessions.begin());
             g_runSessions.emplace_back(modelPath, openSession(modelPath, threads));
             s = g_runSessions.back().second.get();
@@ -454,10 +456,52 @@ Ort::Session* runSession(const char* modelPath, int threads)
     for (auto& [p, sess] : g_runSessions)
         if (p == modelPath)
             return sess.get();
-    if (g_runSessions.size() >= 3)
+    if (g_runSessions.size() >= kRunSessions)
         g_runSessions.erase(g_runSessions.begin());
     g_runSessions.emplace_back(modelPath, openSession(modelPath, threads));
     return g_runSessions.back().second.get();
+}
+
+int runModelInputs(const char* modelPath, int nInputs, const char* const* names, const float* const* data,
+                   const long long* const* dims, const int* ndims, MfAiTensorFn onOutput, void* user, int threads,
+                   char* err, int errLen)
+{
+    try {
+        std::lock_guard lk(g_runMutex);
+        Ort::Session* s = runSession(modelPath, threads);
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::AllocatorWithDefaultOptions alloc;
+        std::vector<Ort::Value> inputs;
+        std::vector<Ort::AllocatedStringPtr> inNamesOwned;
+        std::vector<const char*> inNames;
+        for (int i = 0; i < nInputs; ++i) {
+            std::vector<int64_t> shape(dims[i], dims[i] + ndims[i]);
+            size_t count = 1;
+            for (int64_t d : shape)
+                count *= size_t(std::max<int64_t>(0, d));
+            inputs.push_back(Ort::Value::CreateTensor<float>(mem, const_cast<float*>(data[i]), count, shape.data(), shape.size()));
+            if (names && names[i]) {
+                inNames.push_back(names[i]);
+            } else {
+                inNamesOwned.push_back(s->GetInputNameAllocated(size_t(i), alloc));
+                inNames.push_back(inNamesOwned.back().get());
+            }
+        }
+        std::vector<Ort::AllocatedStringPtr> outNamesOwned;
+        std::vector<const char*> outNames;
+        for (size_t i = 0; i < s->GetOutputCount(); ++i) {
+            outNamesOwned.push_back(s->GetOutputNameAllocated(i, alloc));
+            outNames.push_back(outNamesOwned.back().get());
+        }
+        auto res = s->Run(Ort::RunOptions{nullptr}, inNames.data(), inputs.data(), inputs.size(), outNames.data(), outNames.size());
+        for (size_t i = 0; i < res.size(); ++i)
+            if (onOutput)
+                onOutput(outNames[i], res[i].GetTensorData<float>(), int(res[i].GetTensorTypeAndShapeInfo().GetElementCount()), user);
+        return 0;
+    } catch (const std::exception& e) {
+        setError(err, errLen, std::string("The model could not run: ") + e.what());
+        return 1;
+    }
 }
 
 int runModelOutputs(const char* modelPath, const float* data, const long long* dims, int ndims, MfAiTensorFn onOutput,
@@ -538,11 +582,11 @@ void release()
 
 const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, synthesize, release, runModel, runModelOutputs,
 #ifdef MF_HAVE_LLAMA
-                       chat
+                       chat,
 #else
-                       nullptr
+                       nullptr,
 #endif
-};
+                       runModelInputs};
 
 } // namespace
 

@@ -25,6 +25,7 @@ add_library(mf_ui STATIC
     PathEditing.h PathEditing.cpp
     SaveTemplateDialog.h SaveTemplateDialog.cpp
     VideoMatte.h VideoMatte.cpp
+    PortraitAnimator.h PortraitAnimator.cpp
     SelfTest.h SelfTest.cpp
     AutoEditDialog.h AutoEditDialog.cpp
     ChangeItPanel.h ChangeItPanel.cpp

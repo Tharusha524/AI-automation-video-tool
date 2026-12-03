@@ -71,7 +71,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QHBoxLayout>
+#include <QLineEdit>
 #include <QRegularExpression>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -152,6 +155,7 @@ private:
 // ------------------------------------------------------- video background removal
 struct MainWindow::VideoMatteJob {
     QString clipId, mediaId, outPath, name;
+    bool portrait = false; // "Animate this picture" (else background removal)
     const Project* project = nullptr; // the project the job belongs to
     Flicks from = 0;
     std::atomic<bool> cancel{false};
@@ -601,6 +605,7 @@ void MainWindow::createDocks()
     connect(m_library, &MediaLibraryPanel::findMissingRequested, this, &MainWindow::onFindMissing);
     connect(m_library, &MediaLibraryPanel::revealRequested, this, &MainWindow::onRevealMedia);
     connect(m_library, &MediaLibraryPanel::appendToTimelineRequested, this, &MainWindow::appendToTimeline);
+    connect(m_library, &MediaLibraryPanel::animateRequested, this, &MainWindow::onAnimatePicture);
     connect(m_library, &MediaLibraryPanel::proxyRequested, this, [this](const QString& id, bool create) {
         const MediaItem* m = m_project ? m_project->findMedia(id) : nullptr;
         if (!m)
@@ -5431,6 +5436,135 @@ QString MainWindow::addVoiceOver(const QString& voiceDir, const QString& text, d
     return c.id;
 }
 
+void MainWindow::startBackgroundJob(std::unique_ptr<VideoMatteJob> job)
+{
+    VideoMatteJob* j = job.get();
+    // Status bar: progress + cancel; editing goes on meanwhile.
+    j->label = new QLabel(this);
+    j->stop = new QToolButton(this);
+    j->stop->setText(tr("Cancel"));
+    statusBar()->addPermanentWidget(j->label);
+    statusBar()->addPermanentWidget(j->stop);
+    connect(j->stop, &QToolButton::clicked, this, &MainWindow::cancelVideoMatte);
+    auto update = [this, j] {
+        j->label->setText((j->portrait ? tr("Animating \"%1\": %2 %") : tr("Removing background of \"%1\": %2 %"))
+                              .arg(j->name)
+                              .arg(j->progress.load()));
+    };
+    update();
+    connect(&j->ticker, &QTimer::timeout, this, update);
+    j->ticker.start(300);
+    connect(&j->watcher, &QFutureWatcher<VideoMatteResult>::finished, this, &MainWindow::finishVideoMatte);
+    j->watcher.setFuture(j->future);
+    m_matte = std::move(job);
+}
+
+bool MainWindow::animatePicture(const QString& mediaId, const PortraitOptions& options)
+{
+    if (!m_project || m_matte || !ai().available())
+        return false;
+    const MediaItem* m = m_project->findMedia(mediaId);
+    const QString portraitModel = configuredModel(m_settings, QStringLiteral("portrait"));
+    const QString facesModel = configuredModel(m_settings, QStringLiteral("faces"));
+    if (!m || m->missing || m->type != MediaType::Image || portraitModel.isEmpty() || facesModel.isEmpty())
+        return false;
+    const QDir outDir(QDir(m_settings.folder(Folder::Projects)).filePath(QStringLiteral("Animated")));
+    QDir().mkpath(outDir.path());
+    QString out;
+    for (int n = 1; out.isEmpty() || QFileInfo::exists(out); ++n)
+        out = outDir.filePath(QStringLiteral("%1 (animated%2).mov")
+                                  .arg(QFileInfo(m->path).completeBaseName(), n > 1 ? QStringLiteral(" %1").arg(n) : QString()));
+    auto job = std::make_unique<VideoMatteJob>();
+    job->portrait = true;
+    job->mediaId = m->id;
+    job->outPath = out;
+    job->name = m->displayName();
+    job->project = m_project.get();
+    VideoMatteJob* j = job.get();
+    const QString path = m->path, dir = QFileInfo(portraitModel).absolutePath();
+    AiService* service = &ai();
+    j->future = QtConcurrent::run([service, dir, facesModel, path, options, out, j] {
+        return animatePortrait(*service, dir, facesModel, path, options, out, [j](int p) { j->progress = p; }, &j->cancel);
+    });
+    startBackgroundJob(std::move(job));
+    qInfo().noquote() << "Animate picture started:" << path << "->" << out;
+    return true;
+}
+
+void MainWindow::onAnimatePicture(const QString& mediaId)
+{
+    const MediaItem* m = m_project ? m_project->findMedia(mediaId) : nullptr;
+    if (!m)
+        return;
+    if (m_matte) {
+        warn(tr("Animate This Picture"), tr("Another AI job is running. Wait for it to finish, or cancel it in the status bar."));
+        return;
+    }
+    if (configuredModel(m_settings, QStringLiteral("portrait")).isEmpty() ||
+        configuredModel(m_settings, QStringLiteral("faces")).isEmpty() || !ai().supportsTensors()) {
+        warn(tr("Animate This Picture"),
+             tr("This needs the LivePortrait and YuNet models (Tools → AI Model Manager) and an up-to-date AI plugin."));
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Animate This Picture"));
+    auto* form = new QFormLayout;
+    auto* length = new QDoubleSpinBox(&dlg);
+    length->setRange(2, 30);
+    length->setValue(6);
+    length->setSuffix(tr(" s"));
+    auto* how = new QComboBox(&dlg);
+    how->addItem(tr("Gentle (small head movement)"));
+    how->addItem(tr("Lively (more movement)"));
+    auto* voice = new QLineEdit(&dlg);
+    voice->setPlaceholderText(tr("None: the mouth stays still"));
+    voice->setReadOnly(true);
+    auto* choose = new QPushButton(tr("Choose…"), &dlg);
+    auto* voiceRow = new QHBoxLayout;
+    voiceRow->addWidget(voice, 1);
+    voiceRow->addWidget(choose);
+    connect(choose, &QPushButton::clicked, &dlg, [&] {
+        const QString f = QFileDialog::getOpenFileName(&dlg, tr("Voice"), QString(),
+                                                       tr("Sound or video (*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov)"));
+        if (!f.isEmpty())
+            voice->setText(QDir::toNativeSeparators(f));
+    });
+    form->addRow(tr("Length"), length);
+    form->addRow(tr("Movement"), how);
+    form->addRow(tr("Talk with a voice"), voiceRow);
+    auto* note = new QLabel(&dlg);
+    note->setWordWrap(true);
+    auto updateNote = [&] {
+        const double secs = voice->text().isEmpty() ? length->value() : 0;
+        note->setText(voice->text().isEmpty()
+                          ? tr("The head moves a little and the eyes blink; it loops smoothly. It works on this PC, offline, "
+                               "and takes about %1 minutes (you can keep working; Cancel is in the status bar).")
+                                .arg(std::max(1, int(std::lround(secs * 12 * 10 / 60.0))))
+                          : tr("The mouth moves with the voice (as long as the voice, up to 30 s). About 2 minutes per second "
+                               "of voice; you can keep working meanwhile."));
+    };
+    connect(length, &QDoubleSpinBox::valueChanged, &dlg, updateNote);
+    connect(voice, &QLineEdit::textChanged, &dlg, updateNote);
+    updateNote();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Animate"));
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* layout = new QVBoxLayout(&dlg);
+    layout->addLayout(form);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    enableDarkTitleBar(&dlg);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    PortraitOptions o;
+    o.seconds = length->value();
+    o.how = how->currentIndex() == 1 ? portrait::Liveliness::Lively : portrait::Liveliness::Gentle;
+    o.voicePath = QDir::fromNativeSeparators(voice->text());
+    if (!animatePicture(mediaId, o))
+        warn(tr("Animate This Picture"), tr("It could not start."));
+}
+
 bool MainWindow::removeVideoBackground(const QString& clipId, const QString& modelPath, bool people)
 {
     if (!m_project || m_matte || !ai().available())
@@ -5466,20 +5600,7 @@ bool MainWindow::removeVideoBackground(const QString& clipId, const QString& mod
         return matteVideo(*service, modelPath, path, from, span, out, maxSize, [j](int p) { j->progress = p; }, &j->cancel,
                           people);
     });
-    // Status bar: progress + cancel; editing goes on meanwhile.
-    j->label = new QLabel(this);
-    j->stop = new QToolButton(this);
-    j->stop->setText(tr("Cancel"));
-    statusBar()->addPermanentWidget(j->label);
-    statusBar()->addPermanentWidget(j->stop);
-    connect(j->stop, &QToolButton::clicked, this, &MainWindow::cancelVideoMatte);
-    auto update = [this, j] { j->label->setText(tr("Removing background of \"%1\": %2 %").arg(j->name).arg(j->progress.load())); };
-    update();
-    connect(&j->ticker, &QTimer::timeout, this, update);
-    j->ticker.start(300);
-    connect(&j->watcher, &QFutureWatcher<VideoMatteResult>::finished, this, &MainWindow::finishVideoMatte);
-    j->watcher.setFuture(j->future);
-    m_matte = std::move(job);
+    startBackgroundJob(std::move(job));
     qInfo().noquote() << "Video background removal started:" << path << "->" << out;
     return true;
 }
@@ -5593,6 +5714,26 @@ void MainWindow::finishVideoMatte()
     j->label->deleteLater();
     j->stop->deleteLater();
     const VideoMatteResult r = j->future.result();
+    if (j->portrait) {
+        if (r.cancelled) {
+            statusBar()->showMessage(tr("Animation cancelled."), 5000);
+            return;
+        }
+        if (!r.ok) {
+            warn(tr("Animate This Picture"), r.error);
+            return;
+        }
+        if (m_project && m_project.get() == j->project) {
+            const ImportOutcome o = MediaImporter::importOne(j->outPath, m_thumbs);
+            if (o.error.isEmpty()) {
+                m_project->undoStack()->push(std::make_unique<AddMediaCommand>(m_project.get(), QVector<MediaItem>{o.item}));
+                statusBar()->showMessage(tr("The animated picture is ready in the Media Library."), 10000);
+                return;
+            }
+        }
+        statusBar()->showMessage(tr("The animated picture is saved in %1").arg(QDir::toNativeSeparators(j->outPath)), 10000);
+        return;
+    }
     if (r.cancelled) {
         statusBar()->showMessage(tr("Background removal cancelled."), 5000);
         return;

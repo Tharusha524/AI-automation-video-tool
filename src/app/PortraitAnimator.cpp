@@ -1,0 +1,326 @@
+#include "PortraitAnimator.h"
+
+#include "FrameWriter.h"
+#include "SceneDetect.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+
+namespace mf {
+
+using namespace portrait;
+
+namespace {
+
+// RGB 0..1, channels first (as the models expect).
+std::vector<float> toTensor(const QImage& img)
+{
+    const QImage rgb = img.convertToFormat(QImage::Format_RGB32);
+    const int w = rgb.width(), h = rgb.height();
+    std::vector<float> t(size_t(3) * w * h);
+    for (int y = 0; y < h; ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(rgb.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            t[i] = qRed(row[x]) / 255.0f;
+            t[size_t(w) * h + i] = qGreen(row[x]) / 255.0f;
+            t[size_t(2) * w * h + i] = qBlue(row[x]) / 255.0f;
+        }
+    }
+    return t;
+}
+
+QImage fromTensor(const std::vector<float>& t, int w, int h)
+{
+    QImage img(w, h, QImage::Format_RGB32);
+    if (t.size() < size_t(3) * w * h)
+        return {};
+    auto c = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255)); };
+    for (int y = 0; y < h; ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            row[x] = qRgb(c(t[i]), c(t[size_t(w) * h + i]), c(t[size_t(2) * w * h + i]));
+        }
+    }
+    return img;
+}
+
+QImage cropped(const QImage& src, const QTransform& toCrop, int dsize)
+{
+    QImage out(dsize, dsize, QImage::Format_RGB32);
+    out.fill(Qt::black);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.setTransform(toCrop);
+    p.drawImage(0, 0, src);
+    return out;
+}
+
+// Two pictures mixed half and half (the in-between frames).
+QImage mix(const QImage& a, const QImage& b)
+{
+    QImage out = a.convertToFormat(QImage::Format_RGB32);
+    const QImage bb = b.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < out.height(); ++y) {
+        QRgb* r = reinterpret_cast<QRgb*>(out.scanLine(y));
+        const QRgb* s = reinterpret_cast<const QRgb*>(bb.constScanLine(y));
+        for (int x = 0; x < out.width(); ++x)
+            r[x] = qRgb((qRed(r[x]) + qRed(s[x]) + 1) / 2, (qGreen(r[x]) + qGreen(s[x]) + 1) / 2,
+                        (qBlue(r[x]) + qBlue(s[x]) + 1) / 2);
+    }
+    return out;
+}
+
+// How loud the voice is per frame (0..1, the loud parts near 1).
+QVector<double> loudnessPerFrame(const std::vector<float>& samples16k, int frames, double fps)
+{
+    QVector<double> rms(frames, 0);
+    const int per = std::max(1, int(16000 / fps));
+    for (int i = 0; i < frames; ++i) {
+        double s = 0;
+        int n = 0;
+        for (int j = i * per; j < std::min<int>(int(samples16k.size()), (i + 1) * per); ++j, ++n)
+            s += double(samples16k[size_t(j)]) * samples16k[size_t(j)];
+        rms[i] = n ? std::sqrt(s / n) : 0;
+    }
+    QVector<double> sorted = rms;
+    std::sort(sorted.begin(), sorted.end());
+    const double loud = std::max(1e-4, sorted.value(int(sorted.size() * 0.9)));
+    for (double& v : rms)
+        v = std::clamp((v / loud - 0.08) / 0.92, 0.0, 1.0); // quiet -> closed
+    return rms;
+}
+
+} // namespace
+
+QStringList portraitModelFiles()
+{
+    return {QStringLiteral("appearance_feature_extractor.onnx"), QStringLiteral("motion_extractor.onnx"),
+            QStringLiteral("warping_spade.onnx"),                 QStringLiteral("stitching.onnx"),
+            QStringLiteral("stitching_eye.onnx"),                 QStringLiteral("stitching_lip.onnx"),
+            QStringLiteral("landmark.onnx"),                      QStringLiteral("mask_template.png")};
+}
+
+VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const QString& facesModel, const QString& imagePath,
+                                 const PortraitOptions& o, const QString& outPath, const std::function<void(int)>& progress,
+                                 const std::atomic<bool>* cancel)
+{
+    VideoMatteResult r;
+    const QDir dir(modelDir);
+    for (const QString& f : portraitModelFiles())
+        if (!QFileInfo::exists(dir.filePath(f))) {
+            r.error = QObject::tr("The LivePortrait model is incomplete: %1 is missing.").arg(f);
+            return r;
+        }
+    if (!ai.supportsTensors()) {
+        r.error = QObject::tr("The AI plugin is too old for this. Please update it.");
+        return r;
+    }
+    auto model = [&](const char* f) { return dir.filePath(QString::fromLatin1(f)); };
+    QString err;
+    // The picture, at most the video size (even sides for the encoder).
+    QImage src(imagePath);
+    if (src.isNull()) {
+        r.error = QObject::tr("The picture could not be opened.");
+        return r;
+    }
+    src = src.convertToFormat(QImage::Format_RGB32);
+    if (std::max(src.width(), src.height()) > o.longSide)
+        src = src.scaled(o.longSide, o.longSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    src = src.copy(0, 0, src.width() & ~1, src.height() & ~1);
+    const QSize size = src.size();
+
+    // 1. The face: YuNet's 5 points, then LivePortrait's 203 landmarks (twice:
+    //    from the 5 points, then from its own answer, for a tighter crop).
+    const QVector<DetectedFace> faces = ai.detectFaces(facesModel, src, 0.6f, &err);
+    if (faces.isEmpty()) {
+        r.error = err.isEmpty() ? QObject::tr("No face was found in the picture. A clear, front-facing face works best.") : err;
+        return r;
+    }
+    const DetectedFace face = *std::max_element(faces.begin(), faces.end(), [](const DetectedFace& a, const DetectedFace& b) {
+        return a.box.width() * a.box.height() < b.box.width() * b.box.height();
+    });
+    QVector<QPointF> pts(face.landmarks, face.landmarks + 5);
+    auto landmarks = [&](const QVector<QPointF>& from, double scale) -> QVector<QPointF> {
+        const QTransform t = cropFromLandmarks(from, scale, 0, -0.1).toCrop(224);
+        const std::vector<float> in = toTensor(cropped(src, t, 224));
+        const auto out = ai.runTensors(model("landmark.onnx"), {{QString(), in.data(), {1, 3, 224, 224}}}, &err);
+        for (const std::vector<float>& v : out)
+            if (v.size() == 406) {
+                QVector<QPointF> lmk;
+                const QTransform back = t.inverted();
+                for (int i = 0; i < 203; ++i)
+                    lmk << back.map(QPointF(v[size_t(i) * 2] * 224, v[size_t(i) * 2 + 1] * 224));
+                return lmk;
+            }
+        return {};
+    };
+    QVector<QPointF> lmk = landmarks(pts, 3.6);
+    if (!lmk.isEmpty())
+        lmk = landmarks(lmk, 1.5);
+    if (lmk.isEmpty()) {
+        r.error = err.isEmpty() ? QObject::tr("The face could not be measured.") : err;
+        return r;
+    }
+    if (progress)
+        progress(2);
+
+    // 2. The face as the models see it (512 crop, 256 input).
+    const QTransform toCrop = cropFromLandmarks(lmk, 2.3, 0, -0.125).toCrop(512);
+    const QTransform fromCrop = toCrop.inverted();
+    const std::vector<float> in256 = toTensor(cropped(src, toCrop, 512).scaled(256, 256, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    const QVector<long long> imgShape{1, 3, 256, 256};
+    auto fsOut = ai.runTensors(model("appearance_feature_extractor.onnx"), {{QString(), in256.data(), imgShape}}, &err);
+    auto mOut = ai.runTensors(model("motion_extractor.onnx"), {{QString(), in256.data(), imgShape}}, &err);
+    const std::vector<float> fs = fsOut.value(QStringLiteral("output"));
+    auto sized = [&](const char* name, size_t n) { return mOut.value(QString::fromLatin1(name)).size() == n; };
+    if (fs.size() != size_t(32) * 16 * 64 * 64 || !sized("kp", 63) || !sized("exp", 63) || !sized("t", 3) ||
+        !sized("scale", 1) || !sized("pitch", 66) || !sized("yaw", 66) || !sized("roll", 66)) {
+        r.error = err.isEmpty() ? QObject::tr("The LivePortrait model did not answer as expected.") : err;
+        return r;
+    }
+    Keypoints k;
+    k.pitch = headDegrees(mOut.value(QStringLiteral("pitch")).data());
+    k.yaw = headDegrees(mOut.value(QStringLiteral("yaw")).data());
+    k.roll = headDegrees(mOut.value(QStringLiteral("roll")).data());
+    std::copy_n(mOut.value(QStringLiteral("t")).data(), 3, k.t.begin());
+    std::copy_n(mOut.value(QStringLiteral("exp")).data(), 63, k.exp.begin());
+    std::copy_n(mOut.value(QStringLiteral("kp")).data(), 63, k.kp.begin());
+    k.scale = mOut.value(QStringLiteral("scale")).front();
+    const std::array<float, 63> xs = transform(k, k.pitch, k.yaw, k.roll);
+    const std::array<double, 2> eyes = eyeOpen(lmk);
+    const double mouth = mouthOpen(lmk);
+
+    // Where the animated face goes back into the picture (soft edges).
+    QImage maskImg(size, QImage::Format_RGB32);
+    maskImg.fill(Qt::black);
+    {
+        QPainter p(&maskImg);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(fromCrop);
+        p.drawImage(QRect(0, 0, 512, 512), QImage(dir.filePath(QStringLiteral("mask_template.png"))));
+    }
+    std::vector<float> mask(size_t(size.width()) * size.height());
+    for (int y = 0; y < size.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(maskImg.constScanLine(y));
+        for (int x = 0; x < size.width(); ++x)
+            mask[size_t(y) * size.width() + x] = qRed(row[x]) / 255.0f;
+    }
+
+    // 3. The motion.
+    double seconds = std::clamp(o.seconds, 1.0, 30.0);
+    std::vector<float> voice;
+    if (!o.voicePath.isEmpty()) {
+        voice = extractSpeechAudio(o.voicePath, 0, Flicks(30) * kFlicksPerSecond, cancel);
+        if (!voice.empty())
+            seconds = std::clamp(voice.size() / 16000.0, 1.0, 30.0);
+    }
+    const int frames = std::max(2, int(std::lround(seconds * o.fps)));
+    const QVector<Pose> poses =
+        motion(frames, o.fps, o.how, (eyes[0] + eyes[1]) / 2, voice.empty() ? QVector<double>{} : loudnessPerFrame(voice, frames, o.fps));
+
+    FrameWriter writer;
+    if (!writer.open(outPath, size, Rational{int(std::lround(o.fps * 2)), 1}, false, &err)) {
+        r.error = err;
+        return r;
+    }
+    auto runSmall = [&](const char* f, std::vector<float> in) {
+        const auto out = ai.runTensors(model(f), {{QString(), in.data(), {1, (long long)in.size()}}}, &err);
+        return out.value(QStringLiteral("output"));
+    };
+    QImage first, previous;
+    for (int i = 0; i < frames; ++i) {
+        if (cancel && cancel->load()) {
+            r.cancelled = true;
+            return r; // the writer removes the unfinished file
+        }
+        const Pose& pose = poses[i];
+        std::array<float, 63> xd = transform(k, k.pitch + pose.pitch, k.yaw + pose.yaw, k.roll + pose.roll);
+        auto addDelta = [&](const std::vector<float>& d) {
+            for (size_t j = 0; j < 63 && j < d.size(); ++j)
+                xd[j] += d[j];
+        };
+        if (pose.eye >= 0) {
+            std::vector<float> in(xs.begin(), xs.end());
+            in.insert(in.end(), {float(eyes[0]), float(eyes[1]), float(pose.eye)});
+            addDelta(runSmall("stitching_eye.onnx", in));
+        }
+        if (pose.mouth >= 0) {
+            std::vector<float> in(xs.begin(), xs.end());
+            in.insert(in.end(), {float(mouth), float(pose.mouth)});
+            addDelta(runSmall("stitching_lip.onnx", in));
+        }
+        {   // Stitching: the face fits back into the picture.
+            std::vector<float> in(xs.begin(), xs.end());
+            in.insert(in.end(), xd.begin(), xd.end());
+            const std::vector<float> d = runSmall("stitching.onnx", in);
+            if (d.size() < 65) {
+                r.error = err;
+                return r;
+            }
+            addDelta(d);
+            for (int n = 0; n < 21; ++n)
+                xd[size_t(n) * 3] += d[63], xd[size_t(n) * 3 + 1] += d[64];
+        }
+        const QVector<long long> kpShape{1, 21, 3};
+        const auto w = ai.runTensors(model("warping_spade.onnx"),
+                                     {{QStringLiteral("feature_3d"), fs.data(), {1, 32, 16, 64, 64}},
+                                      {QStringLiteral("kp_driving"), xd.data(), kpShape},
+                                      {QStringLiteral("kp_source"), xs.data(), kpShape}},
+                                     &err);
+        const QImage face512 = fromTensor(w.value(QStringLiteral("out")), 512, 512);
+        if (face512.isNull()) {
+            r.error = err.isEmpty() ? QObject::tr("The LivePortrait model did not answer as expected.") : err;
+            return r;
+        }
+        // Back into the picture.
+        QImage placed(size, QImage::Format_RGB32);
+        placed.fill(Qt::black);
+        {
+            QPainter p(&placed);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.setTransform(fromCrop);
+            p.drawImage(0, 0, face512);
+        }
+        QImage frame = src.copy();
+        for (int y = 0; y < size.height(); ++y) {
+            QRgb* f = reinterpret_cast<QRgb*>(frame.scanLine(y));
+            const QRgb* a = reinterpret_cast<const QRgb*>(placed.constScanLine(y));
+            const float* m = mask.data() + size_t(y) * size.width();
+            for (int x = 0; x < size.width(); ++x)
+                if (m[x] > 0) {
+                    const float u = m[x];
+                    f[x] = qRgb(int(qRed(a[x]) * u + qRed(f[x]) * (1 - u) + 0.5f), int(qGreen(a[x]) * u + qGreen(f[x]) * (1 - u) + 0.5f),
+                                int(qBlue(a[x]) * u + qBlue(f[x]) * (1 - u) + 0.5f));
+                }
+        }
+        if (i == 0)
+            first = frame;
+        else if (!writer.write(mix(previous, frame), &err)) { // the in-between frame
+            r.error = err;
+            return r;
+        }
+        if (!writer.write(frame, &err)) {
+            r.error = err;
+            return r;
+        }
+        previous = frame;
+        ++r.frames;
+        if (progress)
+            progress(2 + int(97.0 * (i + 1) / frames));
+    }
+    // The loop closes: last -> first.
+    if (!writer.write(mix(previous, first), &err) || !writer.finish(&err)) {
+        r.error = err;
+        return r;
+    }
+    r.ok = true;
+    return r;
+}
+
+} // namespace mf

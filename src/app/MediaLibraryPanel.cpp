@@ -188,6 +188,8 @@ void MediaLibraryPanel::showContextMenu(const QPoint& pos)
         const bool missing = idx.data(MediaListModel::MissingRole).toBool();
         menu.addAction(tr("Append to Timeline"), this, [this] { emit appendToTimelineRequested(selectedIds()); })
             ->setEnabled(!missing);
+        if (idx.data(MediaListModel::TypeRole).toInt() == int(MediaType::Image))
+            menu.addAction(tr("Animate This Picture (AI)…"), this, [this, id] { emit animateRequested(id); })->setEnabled(!missing);
         if (idx.data(MediaListModel::TypeRole).toInt() == int(MediaType::Video)) {
             menu.addAction(tr("Create Proxy (540p)"), this, [this, id] { emit proxyRequested(id, true); })->setEnabled(!missing);
             menu.addAction(tr("Delete Proxy"), this, [this, id] { emit proxyRequested(id, false); });
