@@ -98,4 +98,16 @@ struct StoryChoice {
 // too many forgotten -> not valid (the rules decide instead).
 StoryChoice parseStory(const QString& answer, int count);
 
+// ---- Style, look and story in one question (one wait instead of two).
+struct EditPlan {
+    bool valid = false; // the look is usable (the story may still not be)
+    LookChoice look;
+    StoryChoice story;  // why = the look's why
+};
+BrainAsk planAsk(const QVector<ClipWords>& clips, const QStringList& styles, bool music, const QString& title = {});
+EditPlan parsePlan(const QString& answer, const QStringList& styles, int count);
+// A story planned for `plannedIds`, for the clips used now (some may have
+// been left out as bad or duplicates; new ones go in before the end).
+StoryChoice storyFor(const StoryChoice& planned, const QStringList& plannedIds, const QStringList& now);
+
 } // namespace mf

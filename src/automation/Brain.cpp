@@ -309,29 +309,30 @@ const QStringList& storyRoleWords()
 
 } // namespace
 
-BrainAsk storyAsk(const QVector<ClipWords>& clips, const QString& kind, const QString& title)
+namespace {
+
+QString storyGuide(const QString& kind)
 {
-    BrainAsk a;
-    const int n = std::min<int>(int(clips.size()), kStoryMaxClips);
-    QString story;
     if (kind == QLatin1String("product"))
-        story = QStringLiteral("An advert: open with an eye-catching shot, then the product, its details, people using or "
-                               "enjoying it, and end on the product or the shop.");
-    else if (kind == QLatin1String("social"))
-        story = QStringLiteral("A short vertical video: the most eye-catching clip first (the first second decides if "
-                               "people keep watching), then what happens, reactions, and a strong last shot.");
-    else
-        story = QStringLiteral("A highlight video of an event, a trip or a day: open by showing where we are (a wide view "
-                               "of the place), then the people, what happens, reactions (smiles, laughing), details, and "
-                               "end on a strong, warm shot (a group, a goodbye, a sunset). Keep the time order of an "
-                               "event when it matters (a cake is cut after the candles).");
-    a.system = QStringLiteral(
-        "You are a professional video editor. From a description of the clips (what an image model saw, so it can be "
-        "a little wrong) and what people say in them, you put the clips in the order that tells the best story.\n"
-        "Roles: opening (sets the scene), people (who it is about), action (what happens), reaction (smiles, "
-        "laughing, people reacting), detail (a close-up, food, things), ending (a strong last shot), skip (adds "
-        "nothing: nearly the same as another clip, or dim or blurry with nothing happening).\n"
-        "Write why first: one short sentence in English (at most 15 words) about the story you tell.");
+        return QStringLiteral("An advert: open with an eye-catching shot, then the product, its details, people using or "
+                              "enjoying it, and end on the product or the shop.");
+    if (kind == QLatin1String("social"))
+        return QStringLiteral("A short vertical video: the most eye-catching clip first (the first second decides if "
+                              "people keep watching), then what happens, reactions, and a strong last shot.");
+    return QStringLiteral("A highlight video of an event, a trip or a day: open by showing where we are (a wide view "
+                          "of the place), then the people, what happens, reactions (smiles, laughing), details, and "
+                          "end on a strong, warm shot (a group, a goodbye, a sunset). Keep the time order of an "
+                          "event when it matters (a cake is cut after the candles).");
+}
+
+const char* kRolesText =
+    "Roles: opening (sets the scene), people (who it is about), action (what happens), reaction (smiles, "
+    "laughing, people reacting), detail (a close-up, food, things), ending (a strong last shot), skip (adds "
+    "nothing: nearly the same as another clip, or dim or blurry with nothing happening).\n";
+
+// "Clip 1 (video, 8 s): a beach, the sea; 2 face(s), smiling; calm; says: "..."" per clip.
+QString storyClipList(const QVector<ClipWords>& clips, int n)
+{
     QString list;
     for (int i = 0; i < n; ++i) {
         const ClipWords& c = clips[i];
@@ -358,34 +359,165 @@ BrainAsk storyAsk(const QVector<ClipWords>& clips, const QString& kind, const QS
                     .arg(c.video ? QStringLiteral(", %1 s").arg(c.seconds, 0, 'f', 0) : QString())
                     .arg(bits.isEmpty() ? QStringLiteral("not known") : bits.join(QStringLiteral("; ")));
     }
+    return list;
+}
+
+QString storyRules(int n)
+{
     const int skips = storyMaxSkips(n);
-    a.user = QStringLiteral("%1\n%2 clips, in the order they were filmed or given:\n%3%4"
-                            "Put all %2 clips in story order, each clip once, with its role. %5"
-                            "Then key: the 1 to 3 clips that matter most (they are shown longer).")
-                 .arg(story)
-                 .arg(n)
-                 .arg(list)
-                 .arg(title.trimmed().isEmpty() ? QString() : QStringLiteral("Title: %1\n").arg(title.simplified()))
-                 .arg(skips > 0 ? QStringLiteral("Mark at most %1 clip(s) skip, only when they add nothing. ").arg(skips)
-                                : QStringLiteral("Use every clip (no skip). "));
-    // Exactly one item per clip; clip numbers 1..n only.
+    return QStringLiteral("Put all %1 clips in story order, each clip once, with its role. %2"
+                          "Then key: the 1 to 3 clips that matter most (they are shown longer).")
+        .arg(n)
+        .arg(skips > 0 ? QStringLiteral("Mark at most %1 clip(s) skip, only when they add nothing. ").arg(skips)
+                       : QStringLiteral("Use every clip (no skip). "));
+}
+
+// The story part of an answer: exactly one item per clip, numbers 1..n.
+// Returns the root fragment; `rules` gets the extra grammar rules.
+QString storyGrammar(int n, QString* rules)
+{
     QStringList nums;
     for (int i = n; i >= 1; --i)
         nums << QStringLiteral("\"%1\"").arg(i);
     QString items = QStringLiteral("item");
     for (int i = 1; i < n; ++i)
         items += QStringLiteral(" \",\" item");
-    const QString roles = skips > 0 ? QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\" | \"skip\"")
-                                    : QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\"");
-    a.grammar = QStringLiteral(R"GBNF(root ::= "{\"why\":\"" why "\",\"story\":[" %1 "],\"key\":[" num ("," num){0,2} "]}"
-item ::= "[" num ",\"" role "\"]"
-num ::= %2
-role ::= %3
-why ::= [^"\\\n]{5,140}
-)GBNF")
-                    .arg(items, nums.join(QStringLiteral(" | ")), roles);
+    const QString roles = storyMaxSkips(n) > 0
+                              ? QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\" | \"skip\"")
+                              : QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\"");
+    *rules = QStringLiteral("item ::= \"[\" num \",\\\"\" role \"\\\"]\"\nnum ::= %1\nrole ::= %2\n")
+                 .arg(nums.join(QStringLiteral(" | ")), roles);
+    return QStringLiteral("\"\\\"story\\\":[\" %1 \"],\\\"key\\\":[\" num (\",\" num){0,2} \"]\"").arg(items);
+}
+
+} // namespace
+
+BrainAsk storyAsk(const QVector<ClipWords>& clips, const QString& kind, const QString& title)
+{
+    BrainAsk a;
+    const int n = std::min<int>(int(clips.size()), kStoryMaxClips);
+    a.system = QStringLiteral(
+                   "You are a professional video editor. From a description of the clips (what an image model saw, so it "
+                   "can be a little wrong) and what people say in them, you put the clips in the order that tells the "
+                   "best story.\n") +
+               QLatin1String(kRolesText) +
+               QStringLiteral("Write why first: one short sentence in English (at most 15 words) about the story you tell.");
+    a.user = QStringLiteral("%1\n%2 clips, in the order they were filmed or given:\n%3%4%5")
+                 .arg(storyGuide(kind))
+                 .arg(n)
+                 .arg(storyClipList(clips, n))
+                 .arg(title.trimmed().isEmpty() ? QString() : QStringLiteral("Title: %1\n").arg(title.simplified()))
+                 .arg(storyRules(n));
+    QString rules;
+    const QString story = storyGrammar(n, &rules);
+    a.grammar = QStringLiteral("root ::= \"{\\\"why\\\":\\\"\" why \"\\\",\" %1 \"}\"\n%2why ::= [^\"\\\\\\n]{5,140}\n")
+                    .arg(story, rules);
     a.maxTokens = 64 + n * 9 + 12;
     return a;
+}
+
+BrainAsk planAsk(const QVector<ClipWords>& clips, const QStringList& styles, bool music, const QString& title)
+{
+    BrainAsk a;
+    const int n = std::min<int>(int(clips.size()), kStoryMaxClips);
+    a.system = QStringLiteral(
+                   "You are a professional video editor with good, simple taste. From a description of the clips (what "
+                   "an image model saw, so it can be a little wrong) and what people say in them, you choose the style "
+                   "and the look of the edit, and you put the clips in the order that tells the best story.\n"
+                   "Styles: event-slideshow = people, places, events, trips, sport, memories. product-ad = products, "
+                   "food, fashion, a shop or a business. social-ad = a short vertical video for TikTok / Reels.\n"
+                   "colour: none (natural colours; often best, and usually best for products), warm (sunny, happy, food, "
+                   "family), cool (city, tech, night, sport), vintage (memories, old places, nostalgia), bw (serious, "
+                   "artistic), bright (when the clips are dim).\n"
+                   "extra: usually none; glow (dreamy: a wedding, a sunset), vignette (focus on a person or a product), "
+                   "grain (a film or vintage feel).\n"
+                   "particles: none unless it clearly fits: confetti (a birthday, a party), sparks (a wedding, a "
+                   "celebration, a night out), snow (winter), stars (night), bubbles (children), embers (fire, a "
+                   "concert), rain, dust.\n"
+                   "motion: zoom (a slow zoom: good for photos and calm clips) or none (moving clips, sport).\n") +
+               QLatin1String(kRolesText) +
+               QStringLiteral("The story for each style. event-slideshow: %1 product-ad: %2 social-ad: %3\n"
+                              "Write why first: one short sentence in English (at most 15 words) about what the video "
+                              "is, its mood and its story.")
+                   .arg(storyGuide(QStringLiteral("event")), storyGuide(QStringLiteral("product")),
+                        storyGuide(QStringLiteral("social")));
+    int videos = 0, vertical = 0;
+    for (int i = 0; i < n; ++i) {
+        videos += clips[i].video;
+        vertical += clips[i].vertical;
+    }
+    a.user = QStringLiteral("%1 clips (%2 videos, %3 photos), %4, %5.\n%6"
+                            "The clips, in the order they were filmed or given:\n%7"
+                            "Styles you can choose: %8.\n%9")
+                 .arg(n)
+                 .arg(videos)
+                 .arg(n - videos)
+                 .arg(vertical * 2 > n ? QStringLiteral("mostly vertical") : QStringLiteral("mostly landscape"))
+                 .arg(music ? QStringLiteral("with music") : QStringLiteral("no music"))
+                 .arg(title.trimmed().isEmpty() ? QString() : QStringLiteral("Title: %1\n").arg(title.simplified()))
+                 .arg(storyClipList(clips, n))
+                 .arg(styles.join(QStringLiteral(", ")))
+                 .arg(storyRules(n));
+    QStringList alts;
+    for (const QString& st : styles)
+        alts << QStringLiteral("\"%1\"").arg(st);
+    QString rules;
+    const QString story = storyGrammar(n, &rules);
+    a.grammar = QStringLiteral(R"GBNF(root ::= "{\"why\":\"" why "\",\"style\":\"" style "\",\"colour\":\"" colour "\",\"extra\":\"" extra "\",\"particles\":\"" part "\",\"motion\":\"" motion "\"," %1 "}"
+why ::= [^"\\\n]{5,140}
+style ::= %2
+colour ::= "none" | "warm" | "cool" | "vintage" | "bw" | "bright"
+extra ::= "none" | "glow" | "vignette" | "grain"
+part ::= "none" | "confetti" | "sparks" | "snow" | "stars" | "bubbles" | "embers" | "rain" | "dust"
+motion ::= "none" | "zoom"
+)GBNF")
+                    .arg(story, alts.join(QStringLiteral(" | "))) +
+                rules;
+    a.maxTokens = 110 + n * 9 + 12;
+    return a;
+}
+
+EditPlan parsePlan(const QString& answer, const QStringList& styles, int count)
+{
+    EditPlan p;
+    p.look = parseLook(answer, styles);
+    p.story = parseStory(answer, count);
+    p.story.why = p.look.why;
+    p.valid = p.look.valid;
+    return p;
+}
+
+StoryChoice storyFor(const StoryChoice& planned, const QStringList& plannedIds, const QStringList& now)
+{
+    StoryChoice c;
+    if (!planned.valid || now.isEmpty())
+        return c;
+    QVector<bool> used(now.size(), false);
+    for (const StoryChoice::Item& it : planned.items) {
+        const int i = now.indexOf(plannedIds.value(it.clip));
+        if (i >= 0 && !used[i]) {
+            used[i] = true;
+            c.items.push_back({i, it.role, it.key});
+        }
+    }
+    for (int s : planned.skipped) {
+        const int i = now.indexOf(plannedIds.value(s));
+        if (i >= 0 && !used[i]) {
+            used[i] = true;
+            c.skipped << i;
+        }
+    }
+    // Clips the plan did not know go in before the end.
+    for (int i = 0; i < now.size(); ++i)
+        if (!used[i])
+            c.items.insert(std::max<qsizetype>(0, c.items.size() - 1), {i, StoryRole::Detail, false});
+    while (c.skipped.size() > storyMaxSkips(int(now.size())))
+        c.items.insert(std::max<qsizetype>(0, c.items.size() - 1), {c.skipped.takeLast(), StoryRole::Detail, false});
+    if (c.items.isEmpty())
+        return c;
+    c.why = planned.why;
+    c.valid = true;
+    return c;
 }
 
 StoryChoice parseStory(const QString& answer, int count)

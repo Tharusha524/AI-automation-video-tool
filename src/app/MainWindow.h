@@ -444,6 +444,13 @@ private:
     // The story of the clips by the brain (not valid: the rules decide).
     StoryChoice brainStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                            const QString& templateIdOrCategory, const QString& title);
+    // Style, look and story in one question (Auto Edit with 3-24 clips).
+    EditPlan brainPlan(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, const AutoEditRequest& r,
+                       const QStringList& styles);
+    struct PlannedStory {
+        QStringList ids;
+        StoryChoice story;
+    } m_plannedStory; // from brainPlan, used when the video is made
     LookChoice brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, const AutoEditRequest& r,
                          const QStringList& styles);
     // CLIP words for what a clip shows (sceneWords), computed once.

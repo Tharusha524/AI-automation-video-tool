@@ -679,6 +679,12 @@ bool AiService::supportsSpeech() { return available() && m_api->version >= 2 && 
 bool AiService::supportsChat() { return available() && m_api->version >= 3 && m_api->chat; }
 bool AiService::supportsTensors() { return available() && m_api->version >= 4 && m_api->runModelInputs; }
 
+void AiService::setChatStateDir(const QString& dir)
+{
+    if (available() && m_api->version >= 5 && m_api->setChatStateDir)
+        m_api->setChatStateDir(dir.isEmpty() ? nullptr : QDir::toNativeSeparators(dir).toUtf8().constData());
+}
+
 QHash<QString, std::vector<float>> AiService::runTensors(const QString& modelPath, const QVector<Tensor>& inputs, QString* error)
 {
     QHash<QString, std::vector<float>> out;

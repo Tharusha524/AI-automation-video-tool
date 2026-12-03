@@ -1375,6 +1375,95 @@ TEST(Brain, AsksForTheStory)
     EXPECT_FALSE(parseStory("", 5).valid);
 }
 
+TEST(Brain, PlansStyleLookAndStoryInOneAnswer)
+{
+    QVector<ClipWords> clips(4);
+    clips[0].shows = QStringList{"a beach"};
+    const QStringList styles{"event-slideshow", "product-ad"};
+    const BrainAsk a = planAsk(clips, styles, true, "Summer");
+    EXPECT_TRUE(a.user.contains("Clip 4")) << a.user.toStdString();
+    EXPECT_TRUE(a.user.contains("event-slideshow, product-ad"));
+    EXPECT_TRUE(a.user.contains("Title: Summer"));
+    EXPECT_TRUE(a.grammar.contains("\"product-ad\"")) << a.grammar.toStdString();
+    EXPECT_EQ(a.grammar.count("item"), 4 + 1);
+    const EditPlan p = parsePlan(R"({"why":"A sunny day at the sea.","style":"event-slideshow","colour":"warm","extra":"none","particles":"none","motion":"zoom","story":[[2,"opening"],[1,"people"],[3,"skip"],[4,"ending"]],"key":[1]})",
+                                 styles, 4);
+    ASSERT_TRUE(p.valid);
+    EXPECT_EQ(p.look.style, "event-slideshow");
+    EXPECT_EQ(p.look.colour, "warm");
+    ASSERT_TRUE(p.story.valid);
+    EXPECT_EQ(p.story.items.size(), 3);
+    EXPECT_EQ(p.story.why, "A sunny day at the sea.");
+    EXPECT_FALSE(parsePlan(R"({"why":"x","style":"talk"})", styles, 4).valid) << "a style that was not offered";
+
+    // The planned story, for the clips used in the end.
+    const QStringList planned{"a", "b", "c", "d"};
+    StoryChoice s = storyFor(p.story, planned, {"a", "b", "c", "d"});
+    ASSERT_TRUE(s.valid);
+    EXPECT_EQ(s.items[0].clip, 1);
+    EXPECT_EQ(s.skipped, QVector<int>{2});
+    // "b" left out as a duplicate before the story, "e" is new: before the end.
+    s = storyFor(p.story, planned, {"a", "c", "d", "e"});
+    ASSERT_TRUE(s.valid);
+    QStringList order;
+    for (const StoryChoice::Item& it : s.items)
+        order << QStringList{"a", "c", "d", "e"}[it.clip];
+    EXPECT_EQ(order, (QStringList{"a", "e", "d"}));
+    EXPECT_EQ(s.skipped, QVector<int>{1}) << "c is still left out";
+    EXPECT_FALSE(storyFor(StoryChoice{}, planned, planned).valid);
+}
+
+TEST(Brain, TheModelPlansTheEdit)
+{
+    const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    AiService ai;
+    if (!QFileInfo::exists(model) || !ai.supportsChat())
+        GTEST_SKIP() << "the brain model or the language model engine is not available";
+    QVector<ClipWords> clips(6);
+    clips[0].shows = QStringList{"a birthday cake", "a child"}, clips[0].people = 1, clips[0].motion = 0.1;
+    clips[1].shows = QStringList{"friends having fun", "people at a party"}, clips[1].people = 4, clips[1].smiles = true,
+    clips[1].motion = 0.6;
+    clips[2].shows = QStringList{"a room inside a house", "people at a party"}, clips[2].people = 0, clips[2].motion = 0.1;
+    clips[3].shows = QStringList{"a family", "people at a party"}, clips[3].people = 6, clips[3].smiles = true,
+    clips[3].motion = 0.1, clips[3].said = QStringLiteral("Thank you all for coming, goodbye!");
+    clips[4].shows = QStringList{"a child", "a birthday cake"}, clips[4].people = 1, clips[4].motion = 0.5,
+    clips[4].said = QStringLiteral("Make a wish! Blow out the candles!");
+    clips[5].shows = QStringList{"friends having fun", "people at a party"}, clips[5].people = 4, clips[5].smiles = true,
+    clips[5].motion = 0.6;
+    for (ClipWords& c : clips)
+        c.seconds = 8, c.quality = 0.7;
+    const QStringList styles{"event-slideshow", "product-ad"};
+    const BrainAsk a = planAsk(clips, styles, true, "Mia's 6th birthday");
+    QTemporaryDir states;
+    ai.setChatStateDir(states.path()); // the read instructions are kept on disk
+    QElapsedTimer t;
+    t.start();
+    QString error;
+    const QString answer = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+    std::cout << "[ perf ] style, look and story in " << t.elapsed() << " ms: " << answer.toStdString() << " "
+              << error.toStdString() << std::endl;
+    EXPECT_EQ(QDir(states.path()).entryList({"*.state"}, QDir::Files).size(), 1) << "the instructions are kept";
+    for (const QFileInfo& f : QDir(states.path()).entryInfoList({"*.state"}, QDir::Files))
+        std::cout << "[ info ] kept instructions: " << f.size() / (1024 * 1024) << " MB" << std::endl;
+    // As after a restart: the model loads again, the instructions come from disk.
+    ai.releaseModels();
+    t.restart();
+    const QString again = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+    std::cout << "[ perf ] again, after a restart (model load included): " << t.elapsed() << " ms" << std::endl;
+    EXPECT_EQ(again, answer) << "the kept instructions give the same answer";
+    const EditPlan p = parsePlan(answer, styles, 6);
+    ASSERT_TRUE(p.valid);
+    EXPECT_EQ(p.look.style, "event-slideshow");
+    ASSERT_TRUE(p.story.valid);
+    EXPECT_EQ(p.story.items.size() + p.story.skipped.size(), 6);
+    QVector<int> order;
+    for (const StoryChoice::Item& it : p.story.items)
+        order << it.clip;
+    EXPECT_NE(order.first(), 3) << "the goodbye does not open the video";
+    if (order.contains(3) && order.contains(4))
+        EXPECT_LT(order.indexOf(4), order.indexOf(3)) << "the candles come before the goodbye";
+}
+
 TEST(Brain, TheModelTellsTheStory)
 {
     const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
@@ -1495,6 +1584,10 @@ TEST(MainWindow, TheBrainTellsTheStory)
         std::cout << "[ log  ] " << l.toStdString() << std::endl;
     ASSERT_TRUE(ok);
     EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.startsWith("Story by the brain:"); }));
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("brain: plan in"); }))
+        << "style, look and story in one question";
+    EXPECT_FALSE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("brain: story in"); }))
+        << "no second question";
     int used = 0;
     for (const Track& t : w.project()->timeline()->tracks())
         if (t.type == TrackType::Video)

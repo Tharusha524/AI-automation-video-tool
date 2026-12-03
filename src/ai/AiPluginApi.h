@@ -17,7 +17,7 @@ extern "C" {
 /* Version 2 adds generate() (translation) and synthesize() (text to speech).
  * Version 3 adds chat() (a small language model: the editing "brain").
  * The struct only grows at the end: check version before using newer fields. */
-#define MF_AI_API_VERSION 4
+#define MF_AI_API_VERSION 5
 
 #if defined(_WIN32) && defined(MF_AI_BUILDING)
 #define MF_AI_EXPORT __declspec(dllexport)
@@ -107,6 +107,11 @@ typedef struct MfAiApi {
     int (*runModelInputs)(const char* modelPath, int nInputs, const char* const* names, const float* const* data,
                           const long long* const* dims, const int* ndims, MfAiTensorFn onOutput, void* user, int threads,
                           char* err, int errLen);
+
+    /* ---- version 5 ---- */
+    /* A folder (UTF-8) where chat() keeps the instructions it has read, so
+     * they load in about a second the next time; NULL or "" = not kept. */
+    void (*setChatStateDir)(const char* dir);
 } MfAiApi;
 
 typedef const MfAiApi* (*MfAiApiFn)(void);

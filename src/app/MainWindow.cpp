@@ -2487,6 +2487,8 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
     if (request.files.isEmpty())
         return false;
     AutoEditRequest r = request; // the brain may choose the look
+    if (!inPlace)
+        m_plannedStory = {}; // "Change it" keeps the story planned for these clips
     // A new edit (not a change to one): the brain chooses the style and the
     // look, when it is set up.
     const bool brainLooks = !inPlace && request.style.isEmpty() && request.effects.isEmpty() && request.particles.isEmpty() &&
@@ -2660,7 +2662,18 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
         const QStringList styles = choice.templateId == QLatin1String("social-ad")
                                        ? QStringList{QStringLiteral("social-ad")}
                                        : QStringList{QStringLiteral("event-slideshow"), QStringLiteral("product-ad")};
-        if (const LookChoice look = brainLook(ids, analyses, r, styles); look.valid) {
+        // With enough clips the brain plans the story in the same answer
+        // (one wait instead of two); otherwise only the look.
+        LookChoice look;
+        if (ids.size() >= 3 && ids.size() <= kStoryMaxClips) {
+            const EditPlan plan = brainPlan(ids, analyses, r, styles);
+            look = plan.look;
+            if (plan.story.valid)
+                m_plannedStory = {ids, plan.story};
+        }
+        if (!look.valid)
+            look = brainLook(ids, analyses, r, styles);
+        if (look.valid) {
             choice.templateId = look.style;
             choice.why = tr("the AI: %1 Look: %2").arg(look.why, look.summary().isEmpty() ? tr("natural") : look.summary());
             r.effects = look.effects();
@@ -4036,6 +4049,22 @@ LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, Cl
                      styles);
 }
 
+EditPlan MainWindow::brainPlan(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                               const AutoEditRequest& r, const QStringList& styles)
+{
+    if (configuredModel(m_settings, QStringLiteral("brain")).isEmpty() || !ai().supportsChat() || styles.isEmpty())
+        return {};
+    bool anyWords = false;
+    const QVector<ClipWords> clips = clipWords(ids, analyses, &anyWords);
+    if (clips.size() != ids.size() || !anyWords)
+        return {}; // nothing to judge by: the rules decide
+    const int n = int(clips.size());
+    const BrainAsk ask = planAsk(clips, styles, !r.music.isEmpty(), r.title);
+    return parsePlan(askBrain(ask, QStringLiteral("plan"), tr("Choosing the style, the look and the story…"),
+                              [&](const QString& a) { return parsePlan(a, styles, n).valid; }),
+                     styles, n);
+}
+
 StoryChoice MainWindow::brainStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                                    const QString& templateIdOrCategory, const QString& title)
 {
@@ -4794,9 +4823,13 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
                 if (!req.storyOrder)
                     continue;
                 StoryPlan plan;
-                const StoryChoice byBrain = req.brainStory ? brainStory(it.value(), moments, req.tpl.id + QLatin1Char(' ') +
-                                                                                         req.tpl.category, req.storyTitle)
-                                                           : StoryChoice{};
+                // The story planned with the look (Auto Edit), or asked now.
+                StoryChoice byBrain;
+                if (req.brainStory) {
+                    byBrain = storyFor(m_plannedStory.story, m_plannedStory.ids, it.value());
+                    if (!byBrain.valid)
+                        byBrain = brainStory(it.value(), moments, req.tpl.id + QLatin1Char(' ') + req.tpl.category, req.storyTitle);
+                }
                 if (byBrain.valid) {
                     // The brain's story: its order, key clips longer, clips
                     // that add nothing left out.
@@ -5124,8 +5157,11 @@ int MainWindow::duckMusicUnderVoice(const QStringList& musicClipIds, double duck
 // ============================================================ tools & AI
 AiService& MainWindow::ai()
 {
-    if (!m_ai)
+    if (!m_ai) {
         m_ai = std::make_unique<AiService>();
+        // The brain's read instructions are kept (about 70 MB each, the 4 newest).
+        m_ai->setChatStateDir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("brain-states")));
+    }
     return *m_ai;
 }
 

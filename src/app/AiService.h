@@ -147,6 +147,9 @@ public:
         QVector<long long> shape;
     };
     bool supportsTensors();
+    // Where the brain keeps the instructions it has read (plugin version 5),
+    // so they load in about a second next time. Empty: not kept.
+    void setChatStateDir(const QString& dir);
     QHash<QString, std::vector<float>> runTensors(const QString& modelPath, const QVector<Tensor>& inputs,
                                                   QString* error = nullptr);
 

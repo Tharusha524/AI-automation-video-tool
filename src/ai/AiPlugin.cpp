@@ -27,6 +27,7 @@
 int llmChat(const char* modelPath, const char* system, const char* user, const char* grammar, int maxTokens, char* out,
             int outLen, int threads, const volatile int* cancel, char* err, int errLen);
 void llmRelease();
+void llmSetStateDir(const char* dir);
 #endif
 
 namespace {
@@ -586,7 +587,13 @@ const MfAiApi g_api = {MF_AI_API_VERSION, info, transcribe, matte, generate, syn
 #else
                        nullptr,
 #endif
-                       runModelInputs};
+                       runModelInputs,
+#ifdef MF_HAVE_LLAMA
+                       llmSetStateDir,
+#else
+                       nullptr,
+#endif
+};
 
 } // namespace
 
