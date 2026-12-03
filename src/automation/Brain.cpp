@@ -244,7 +244,7 @@ BrainAsk lookAsk(const QString& description, const QStringList& styles)
         "particles: none unless it clearly fits: confetti (a birthday, a party), sparks (a wedding, a celebration, a "
         "night out), snow (winter), stars (night), bubbles (children), embers (fire, a concert), rain, dust.\n"
         "motion: zoom (a slow zoom: good for photos and calm clips) or none (moving clips, sport, people talking).\n"
-        "Write why first: one short sentence in English about what the video is and the mood.");
+        "Write why first: one short sentence in English (at most 15 words) about what the video is and the mood.");
     a.user = QStringLiteral("%1\nStyles you can choose: %2.").arg(description.trimmed(), styles.join(QStringLiteral(", ")));
     QStringList alts;
     for (const QString& s : styles)
@@ -280,6 +280,173 @@ LookChoice parseLook(const QString& answer, const QStringList& styles)
     c.extra = field("extra", {"glow", "vignette", "grain"});
     c.particles = field("particles", {"confetti", "sparks", "snow", "stars", "bubbles", "embers", "rain", "dust"});
     c.motion = field("motion", {"zoom"});
+    c.valid = true;
+    return c;
+}
+
+// ---- The story
+
+QString storyKind(const QString& templateIdOrCategory)
+{
+    const QString c = templateIdOrCategory.toLower();
+    if (c.contains(QLatin1String("social")))
+        return QStringLiteral("social");
+    if (c.contains(QLatin1String("product")) || c.contains(QLatin1String("advert")) || c.contains(QLatin1String("fashion")))
+        return QStringLiteral("product");
+    return QStringLiteral("event");
+}
+
+int storyMaxSkips(int clips) { return clips <= 3 ? 0 : clips / 3; }
+
+namespace {
+
+const QStringList& storyRoleWords()
+{
+    // In StoryRole order.
+    static const QStringList w{"opening", "people", "action", "reaction", "detail", "ending"};
+    return w;
+}
+
+} // namespace
+
+BrainAsk storyAsk(const QVector<ClipWords>& clips, const QString& kind, const QString& title)
+{
+    BrainAsk a;
+    const int n = std::min<int>(int(clips.size()), kStoryMaxClips);
+    QString story;
+    if (kind == QLatin1String("product"))
+        story = QStringLiteral("An advert: open with an eye-catching shot, then the product, its details, people using or "
+                               "enjoying it, and end on the product or the shop.");
+    else if (kind == QLatin1String("social"))
+        story = QStringLiteral("A short vertical video: the most eye-catching clip first (the first second decides if "
+                               "people keep watching), then what happens, reactions, and a strong last shot.");
+    else
+        story = QStringLiteral("A highlight video of an event, a trip or a day: open by showing where we are (a wide view "
+                               "of the place), then the people, what happens, reactions (smiles, laughing), details, and "
+                               "end on a strong, warm shot (a group, a goodbye, a sunset). Keep the time order of an "
+                               "event when it matters (a cake is cut after the candles).");
+    a.system = QStringLiteral(
+        "You are a professional video editor. From a description of the clips (what an image model saw, so it can be "
+        "a little wrong) and what people say in them, you put the clips in the order that tells the best story.\n"
+        "Roles: opening (sets the scene), people (who it is about), action (what happens), reaction (smiles, "
+        "laughing, people reacting), detail (a close-up, food, things), ending (a strong last shot), skip (adds "
+        "nothing: nearly the same as another clip, or dim or blurry with nothing happening).\n"
+        "Write why first: one short sentence in English (at most 15 words) about the story you tell.");
+    QString list;
+    for (int i = 0; i < n; ++i) {
+        const ClipWords& c = clips[i];
+        QStringList bits;
+        if (!c.shows.isEmpty())
+            bits << c.shows.join(QStringLiteral(", "));
+        if (c.people > 0)
+            bits << (c.smiles ? QStringLiteral("%1 face(s), smiling") : QStringLiteral("%1 face(s)")).arg(c.people);
+        else if (c.people == 0)
+            bits << QStringLiteral("no faces");
+        if (c.video && c.motion >= 0)
+            bits << (c.motion > 0.45 ? QStringLiteral("lots of movement")
+                                     : c.motion > 0.2 ? QStringLiteral("some movement") : QStringLiteral("calm"));
+        if (c.quality < 0.35)
+            bits << QStringLiteral("dim or blurry");
+        QString said = c.said.simplified();
+        if (said.size() > 120)
+            said = said.left(120) + QStringLiteral("…");
+        if (!said.isEmpty())
+            bits << QStringLiteral("says: \"%1\"").arg(said.replace(QLatin1Char('"'), QLatin1Char('\'')));
+        list += QStringLiteral("Clip %1 (%2%3): %4\n")
+                    .arg(i + 1)
+                    .arg(c.video ? QStringLiteral("video") : QStringLiteral("photo"))
+                    .arg(c.video ? QStringLiteral(", %1 s").arg(c.seconds, 0, 'f', 0) : QString())
+                    .arg(bits.isEmpty() ? QStringLiteral("not known") : bits.join(QStringLiteral("; ")));
+    }
+    const int skips = storyMaxSkips(n);
+    a.user = QStringLiteral("%1\n%2 clips, in the order they were filmed or given:\n%3%4"
+                            "Put all %2 clips in story order, each clip once, with its role. %5"
+                            "Then key: the 1 to 3 clips that matter most (they are shown longer).")
+                 .arg(story)
+                 .arg(n)
+                 .arg(list)
+                 .arg(title.trimmed().isEmpty() ? QString() : QStringLiteral("Title: %1\n").arg(title.simplified()))
+                 .arg(skips > 0 ? QStringLiteral("Mark at most %1 clip(s) skip, only when they add nothing. ").arg(skips)
+                                : QStringLiteral("Use every clip (no skip). "));
+    // Exactly one item per clip; clip numbers 1..n only.
+    QStringList nums;
+    for (int i = n; i >= 1; --i)
+        nums << QStringLiteral("\"%1\"").arg(i);
+    QString items = QStringLiteral("item");
+    for (int i = 1; i < n; ++i)
+        items += QStringLiteral(" \",\" item");
+    const QString roles = skips > 0 ? QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\" | \"skip\"")
+                                    : QStringLiteral("\"opening\" | \"people\" | \"action\" | \"reaction\" | \"detail\" | \"ending\"");
+    a.grammar = QStringLiteral(R"GBNF(root ::= "{\"why\":\"" why "\",\"story\":[" %1 "],\"key\":[" num ("," num){0,2} "]}"
+item ::= "[" num ",\"" role "\"]"
+num ::= %2
+role ::= %3
+why ::= [^"\\\n]{5,140}
+)GBNF")
+                    .arg(items, nums.join(QStringLiteral(" | ")), roles);
+    a.maxTokens = 64 + n * 9 + 12;
+    return a;
+}
+
+StoryChoice parseStory(const QString& answer, int count)
+{
+    StoryChoice c;
+    const QJsonObject o = QJsonDocument::fromJson(answer.trimmed().toUtf8()).object();
+    const QJsonArray story = o.value(QLatin1String("story")).toArray();
+    if (count <= 0 || story.isEmpty())
+        return c;
+    QVector<bool> seen(count, false);
+    QVector<StoryChoice::Item> items;
+    QVector<int> skipped;
+    for (const QJsonValue& v : story) {
+        const QJsonArray pair = v.toArray();
+        const int clip = pair.at(0).toInt() - 1;
+        if (pair.size() != 2 || clip < 0 || clip >= count || seen[clip])
+            continue;
+        seen[clip] = true;
+        const QString role = pair.at(1).toString();
+        if (role == QLatin1String("skip")) {
+            skipped << clip;
+            continue;
+        }
+        const int r = storyRoleWords().indexOf(role);
+        items.push_back({clip, r < 0 ? StoryRole::Action : StoryRole(r), false});
+    }
+    // Forgotten clips go in before the last one (a few at most).
+    QVector<int> missing;
+    for (int i = 0; i < count; ++i)
+        if (!seen[i])
+            missing << i;
+    if (missing.size() * 4 > count || items.isEmpty())
+        return c;
+    for (int m : missing)
+        items.insert(std::max<qsizetype>(0, items.size() - 1), {m, StoryRole::Detail, false});
+    // Too many left out: the last ones skipped are kept after all.
+    while (skipped.size() > storyMaxSkips(count))
+        items.insert(std::max<qsizetype>(0, items.size() - 1), {skipped.takeLast(), StoryRole::Detail, false});
+    // The opening comes first and the ending last, as the roles say.
+    auto moveTo = [&](StoryRole role, bool first) {
+        for (qsizetype i = first ? 0 : items.size() - 1; i >= 0 && i < items.size(); i += first ? 1 : -1)
+            if (items[i].role == role) {
+                const StoryChoice::Item it = items.takeAt(i);
+                first ? items.prepend(it) : items.append(it);
+                return;
+            }
+    };
+    moveTo(StoryRole::Establishing, true);
+    moveTo(StoryRole::Ending, false);
+    int keys = 0;
+    for (const QJsonValue& v : o.value(QLatin1String("key")).toArray())
+        for (StoryChoice::Item& it : items)
+            if (it.clip == v.toInt() - 1 && !it.key && keys < 3) {
+                it.key = true;
+                ++keys;
+            }
+    c.why = o.value(QLatin1String("why")).toString().trimmed();
+    while (!c.why.isEmpty() && !c.why.front().isLetterOrNumber())
+        c.why.remove(0, 1);
+    c.items = items;
+    c.skipped = skipped;
     c.valid = true;
     return c;
 }

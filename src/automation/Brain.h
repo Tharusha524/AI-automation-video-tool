@@ -7,6 +7,7 @@
 // the rules elsewhere do *how* (exact cuts in the pauses, timing, layout).
 
 #include "EditWishes.h"
+#include "SmartClips.h"
 
 #include <QString>
 #include <QStringList>
@@ -63,8 +64,38 @@ struct ClipWords {
     QStringList shows;  // from sceneWords()
     int people = 0;     // most faces seen at once (-1 = not known)
     double quality = 0; // 0..1
+    double motion = -1; // how much moves, 0..1 (-1 = not known)
+    bool smiles = false;
+    QString said;       // what is said in it (may be empty)
 };
 // Plain words for the brain: the clips, what is said, music and title.
 QString describeClips(const QVector<ClipWords>& clips, const QString& speech, bool music, const QString& title);
+
+// ---- The story: which clips, in what order, which matter most.
+// The brain sees every clip (what it shows, faces, smiles, movement, what is
+// said) in the order given (usually the order filmed) and puts them in the
+// order that tells the story best, marks the 1-3 key clips (they get more
+// time) and may leave out clips that add nothing. kind: "event", "product"
+// or "social" (what a good story looks like differs).
+constexpr int kStoryMaxClips = 24;
+BrainAsk storyAsk(const QVector<ClipWords>& clips, const QString& kind, const QString& title = {});
+// "event" / "product" / "social" from a template id or category.
+QString storyKind(const QString& templateIdOrCategory);
+// Clips the brain may leave out at most (a story still needs its clips).
+int storyMaxSkips(int clips);
+struct StoryChoice {
+    bool valid = false;
+    QString why;           // one short sentence, for the report
+    struct Item {
+        int clip = 0;      // index into the clips given
+        StoryRole role = StoryRole::Action;
+        bool key = false;
+    };
+    QVector<Item> items;   // the clips to use, in story order
+    QVector<int> skipped;  // left out (indexes)
+};
+// Every clip is used once: a clip the answer forgot goes in before the end;
+// too many forgotten -> not valid (the rules decide instead).
+StoryChoice parseStory(const QString& answer, int count);
 
 } // namespace mf

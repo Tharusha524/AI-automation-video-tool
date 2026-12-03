@@ -1325,6 +1325,95 @@ TEST(Brain, TheModelChoosesTheStyle)
     EXPECT_EQ(s.style, "product-ad");
 }
 
+TEST(Brain, AsksForTheStory)
+{
+    QVector<ClipWords> clips(5);
+    clips[0].shows = QStringList{"a birthday cake"};
+    clips[1].said = QStringLiteral("Say \"cheese\"!");
+    const BrainAsk a = storyAsk(clips, storyKind("event-slideshow"));
+    EXPECT_TRUE(a.user.contains("Clip 5")) << a.user.toStdString();
+    EXPECT_TRUE(a.user.contains("a birthday cake"));
+    EXPECT_TRUE(a.user.contains("says: \"Say 'cheese'!\"")) << "quotes in what is said cannot break the list";
+    EXPECT_TRUE(a.user.contains("at most 1 clip(s) skip"));
+    EXPECT_EQ(a.grammar.count("item"), 5 + 1) << "exactly one item per clip (and the rule)";
+    EXPECT_TRUE(a.grammar.contains("\"skip\""));
+    EXPECT_FALSE(storyAsk(QVector<ClipWords>(3), "event").grammar.contains("\"skip\"")) << "3 clips: all are needed";
+    EXPECT_EQ(storyKind("product-ad"), "product");
+    EXPECT_EQ(storyKind("social-ad Social"), "social");
+    EXPECT_EQ(storyKind("event-slideshow Events"), "event");
+
+    // A good answer: the brain's order, roles, key clips, one left out.
+    StoryChoice c = parseStory(R"({"why":": A day at the beach.","story":[[3,"opening"],[1,"people"],[5,"skip"],[2,"action"],[4,"ending"]],"key":[2,4]})", 5);
+    ASSERT_TRUE(c.valid);
+    EXPECT_EQ(c.why, "A day at the beach.");
+    ASSERT_EQ(c.items.size(), 4);
+    EXPECT_EQ(c.items[0].clip, 2);
+    EXPECT_EQ(c.items[0].role, StoryRole::Establishing);
+    EXPECT_EQ(c.items[3].role, StoryRole::Ending);
+    EXPECT_TRUE(c.items[2].key && c.items[3].key);
+    EXPECT_FALSE(c.items[0].key);
+    EXPECT_EQ(c.skipped, QVector<int>{4});
+    // A repeated clip is used once; the forgotten one goes in before the end.
+    c = parseStory(R"({"why":"x","story":[[1,"opening"],[2,"action"],[2,"action"],[4,"action"],[5,"ending"]],"key":[9]})", 5);
+    ASSERT_TRUE(c.valid);
+    ASSERT_EQ(c.items.size(), 5);
+    EXPECT_EQ(c.items[3].clip, 2);
+    EXPECT_EQ(c.items[4].clip, 4);
+    // Too many left out: the last of them is kept after all.
+    c = parseStory(R"({"why":"x","story":[[1,"opening"],[2,"skip"],[3,"skip"],[4,"action"],[5,"ending"]],"key":[1]})", 5);
+    ASSERT_TRUE(c.valid);
+    EXPECT_EQ(c.skipped, QVector<int>{1});
+    EXPECT_EQ(c.items.size(), 4);
+    // The opening goes first and the ending last, as their roles say.
+    c = parseStory(R"({"why":"x","story":[[1,"detail"],[2,"opening"],[3,"ending"],[4,"action"]],"key":[1]})", 4);
+    ASSERT_TRUE(c.valid);
+    EXPECT_EQ(c.items.first().clip, 1);
+    EXPECT_EQ(c.items.last().clip, 2);
+    EXPECT_EQ(c.items[1].clip, 0);
+    // Most clips forgotten, or no answer: the rules decide.
+    EXPECT_FALSE(parseStory(R"({"why":"x","story":[[1,"opening"],[2,"ending"]],"key":[1]})", 5).valid);
+    EXPECT_FALSE(parseStory("", 5).valid);
+}
+
+TEST(Brain, TheModelTellsTheStory)
+{
+    const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    AiService ai;
+    if (!QFileInfo::exists(model) || !ai.supportsChat())
+        GTEST_SKIP() << "the brain model or the language model engine is not available";
+    // A birthday, given in a muddled order.
+    QVector<ClipWords> clips(6);
+    clips[0].shows = QStringList{"a birthday cake", "a child"}, clips[0].people = 1, clips[0].motion = 0.1;
+    clips[1].shows = QStringList{"friends having fun", "people at a party"}, clips[1].people = 4, clips[1].smiles = true,
+    clips[1].motion = 0.6;
+    clips[2].shows = QStringList{"a room inside a house", "people at a party"}, clips[2].people = 0, clips[2].motion = 0.1;
+    clips[3].shows = QStringList{"a family", "people at a party"}, clips[3].people = 6, clips[3].smiles = true,
+    clips[3].motion = 0.1, clips[3].said = QStringLiteral("Thank you all for coming, goodbye!");
+    clips[4].shows = QStringList{"a child", "a birthday cake"}, clips[4].people = 1, clips[4].motion = 0.5,
+    clips[4].said = QStringLiteral("Make a wish! Blow out the candles!");
+    clips[5].shows = QStringList{"friends having fun", "people at a party"}, clips[5].people = 4, clips[5].smiles = true,
+    clips[5].motion = 0.6;
+    for (ClipWords& c : clips)
+        c.seconds = 8, c.quality = 0.7;
+    const BrainAsk a = storyAsk(clips, "event", "Mia's 6th birthday");
+    QElapsedTimer t;
+    t.start();
+    QString error;
+    const QString answer = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+    std::cout << "[ perf ] story in " << t.elapsed() << " ms: " << answer.toStdString() << " " << error.toStdString() << std::endl;
+    const StoryChoice c = parseStory(answer, 6);
+    ASSERT_TRUE(c.valid);
+    EXPECT_EQ(c.items.size() + c.skipped.size(), 6);
+    EXPECT_LE(c.skipped.size(), 2);
+    QVector<int> order;
+    for (const StoryChoice::Item& it : c.items)
+        order << it.clip;
+    EXPECT_NE(order.first(), 3) << "the goodbye does not open the video";
+    EXPECT_NE(order.last(), 2) << "the empty room does not end it";
+    if (order.contains(3) && order.contains(4))
+        EXPECT_LT(order.indexOf(4), order.indexOf(3)) << "the candles come before the goodbye";
+}
+
 // A real video edited by style (speech off): the brain chooses it and its look.
 TEST(MainWindow, TheBrainChoosesTheLook)
 {
@@ -1362,6 +1451,56 @@ TEST(MainWindow, TheBrainChoosesTheLook)
     ASSERT_TRUE(ok);
     EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("look chosen"); }));
     EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("the AI:"); }));
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
+    AppSettings::global()->setAiModelPath("clip", beforeClip);
+    QFile::remove(w.project()->filePath());
+}
+
+// Photos edited by Auto Edit: the brain plans their story.
+TEST(MainWindow, TheBrainTellsTheStory)
+{
+    const QString samples = QStringLiteral("D:/devtools/opencv-4.14.0/opencv/sources/samples/data/");
+    const QString brain = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    const QString clip = QStringLiteral("D:/devtools/models/clip/vision_model_quantized.onnx");
+    QStringList files;
+    for (const char* f : {"building.jpg", "fruits.jpg", "lena.jpg", "home.jpg", "messi5.jpg"})
+        files << samples + QLatin1String(f);
+    if (!QFileInfo::exists(brain) || !QFileInfo::exists(clip) || !QFileInfo::exists(files.last()))
+        GTEST_SKIP() << "the brain and CLIP models (and OpenCV's sample photos) are needed";
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().supportsChat())
+        GTEST_SKIP() << "no language model engine";
+    const QString beforeBrain = AppSettings::global()->aiModelPath("qwen3.5-4b");
+    const QString beforeClip = AppSettings::global()->aiModelPath("clip");
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", brain);
+    AppSettings::global()->setAiModelPath("clip", clip);
+    static QStringList logged;
+    logged.clear();
+    static QtMessageHandler previous = nullptr;
+    previous = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext& c, const QString& m) {
+        if (m.startsWith("Auto Edit") || m.startsWith("Story"))
+            logged << m;
+        if (previous)
+            previous(t, c, m);
+    });
+    AutoEditRequest r;
+    r.files = files;
+    r.speech = false;
+    r.format = 1;
+    r.showEditing = false;
+    const bool ok = w.autoEdit(r);
+    qInstallMessageHandler(previous);
+    for (const QString& l : logged)
+        std::cout << "[ log  ] " << l.toStdString() << std::endl;
+    ASSERT_TRUE(ok);
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.startsWith("Story by the brain:"); }));
+    int used = 0;
+    for (const Track& t : w.project()->timeline()->tracks())
+        if (t.type == TrackType::Video)
+            for (const Clip& c : t.clips)
+                used += c.kind == ClipKind::Media;
+    EXPECT_GE(used, 4) << "at most one photo left out";
     AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
     AppSettings::global()->setAiModelPath("clip", beforeClip);
     QFile::remove(w.project()->filePath());

@@ -27,6 +27,8 @@ Listening takes a little time the first time (about half the length of the speec
 
 **The style and the look, by the brain.** With the brain (and the CLIP model for what the clips show), Auto Edit also lets it choose the style (event / product; vertical videos always get the vertical style) and the look: a colour look (natural, warm, cool, vintage, black and white, brighter), sometimes one extra (glow, dark edges, film grain), particles only when they clearly fit (confetti for a birthday, sparkles for a wedding, snow for winter…) and a slow zoom for calm clips and photos. The report says what it chose and why, for example *the AI: A joyful birthday celebration… Look: warm colours, glow, confetti, slow zoom*. Everything can be changed afterwards (*no effects*, *no confetti*, *another style*…). Talking videos get only a look (often natural colours).
 
+**The story, by the brain.** With the brain and the CLIP model, Auto Edit also lets the brain plan the story of 3 to 24 clips. It sees what each clip shows, the faces and smiles, how much moves and what is said, then puts the clips in the order that tells the story best. For an event that means where we are, the people, what happens, reactions, details and a warm ending; for an advert, an eye-catching start, the product, its details and people enjoying it. The 1 to 3 key clips are shown longer, and clips that add nothing, such as a near-copy of another clip, are left out (at most a third of them). The report says the story in one sentence, for example *Story by the AI: We open with the party room, show the cake, and end with a warm goodbye.* This takes about 40 seconds and is remembered for the same clips. Without the brain, the rules put the clips in story order.
+
 **Talking videos** (an interview, a vlog, someone speaking to the camera). When people talk through most of the clips, Auto Edit edits by the sentences instead of by the music:
 
 - The talk is split into sentences. Filler ("Okay.", "Um.", "Hi, hello.") and repeats ("I'm good. I'm good.") are left out. With the editing brain, sentences that say nothing (garbled or cut off) are left out too, and the report says how many.
@@ -173,7 +175,7 @@ The AI tools work fully offline. They need model files, which are **not** includ
 | Remove background | Tools → Remove Background | Photos in the Media Library, or a video clip on the timeline (*People (fast)*, *Anything (fast)*, or *Anything (best edges)*). Runs in the background. |
 | Animate a picture | Media Library: right-click a photo → Animate This Picture (AI) | A face in the photo turns its head a little, blinks and, with a voice file, moves its mouth with the voice. Choose the length (2–30 s) and Gentle or Lively movement. It is slow (about 12 s per frame, so about 1–2 minutes per second of video on a laptop) and runs in the background; the result appears in the Media Library as a video that loops smoothly. Needs the LivePortrait and YuNet models. |
 | Smart clip choice | Template window options | See section 2. |
-| Editing brain | Auto Edit (automatic) | A small language model (Qwen3.5 4B, 3 GB) that understands what people say, so Auto Edit keeps what matters. See section 1. |
+| Editing brain | Auto Edit (automatic) | A small language model (Qwen3.5 4B, 3 GB) that understands what people say and plans the story of the clips, so Auto Edit keeps what matters. See section 1. |
 
 **Good to know:** AI results are very good but not perfect — check translations and voice-overs before publishing. Smile detection only ranks pictures; it cannot read real feelings.
 

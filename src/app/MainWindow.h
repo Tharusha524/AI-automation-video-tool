@@ -393,6 +393,7 @@ private:
         QHash<QString, ClipAnalysis> moments;
         QHash<QString, QString> leftOut; // media id -> reason
         QHash<QString, QString> roles;   // media id -> story role
+        QString storyWhy;                // the brain's story, in one sentence ("" = by the rules)
         double bpm = 0;
         QStringList notes;
     } m_createReport;
@@ -435,6 +436,14 @@ private:
     // (any words, any language). Empty without the brain.
     QVector<EditWish> brainWishes(const QString& prompt, QStringList* commands);
     // The style and the look of a new edit, by the brain (invalid without it).
+    // The clips in words for the brain (what they show, faces, movement, what is said).
+    QVector<ClipWords> clipWords(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, bool* anyWords = nullptr);
+    // Asks the brain (cached on disk by question); "" when there is no usable answer.
+    QString askBrain(const BrainAsk& ask, const QString& tag, const QString& busyText,
+                     const std::function<bool(const QString&)>& usable);
+    // The story of the clips by the brain (not valid: the rules decide).
+    StoryChoice brainStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                           const QString& templateIdOrCategory, const QString& title);
     LookChoice brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, const AutoEditRequest& r,
                          const QStringList& styles);
     // CLIP words for what a clip shows (sceneWords), computed once.

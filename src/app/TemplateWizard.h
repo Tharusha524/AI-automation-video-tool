@@ -52,6 +52,8 @@ struct TemplateRequest {
     QString lookFor;                        // "a person smiling, people celebrating" (CLIP); empty = quality only
     bool storyOrder = false;                // opening, people, action, reactions, details, ending (CLIP)
     bool preferPeople = false;              // moments / clips with (smiling) faces first (face model)
+    bool brainStory = false;                // the editing brain plans the story (order, key clips, left out)
+    QString storyTitle;                     // for the brain: what the video is called
     bool askStory = true;                   // show the story order before making the video (interactive)
     bool autoMode = false;                  // Auto Edit: no notes window, no auto-play (the caller shows the result)
     QHash<QString, SpeechWords> speech;     // file -> spoken words (never cut inside a word)

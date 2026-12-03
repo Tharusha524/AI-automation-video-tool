@@ -2707,6 +2707,9 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
     req.preferPeople = !configuredModel(m_settings, QStringLiteral("faces")).isEmpty();
     req.askStory = false;
     req.autoMode = true;
+    // The editing brain tells the story, when it is set up.
+    req.brainStory = req.storyOrder && !configuredModel(m_settings, QStringLiteral("brain")).isEmpty() && ai().supportsChat();
+    req.storyTitle = r.title;
     for (auto it = m_autoSpeech.cbegin(); it != m_autoSpeech.cend(); ++it)
         if (const MediaItem* m = m_project->findMedia(it.key()); m && it.value().size() >= 2) {
             req.speech[m->path] = it.value();
@@ -3924,12 +3927,8 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
     return lines.join(QLatin1Char('\n'));
 }
 
-LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
-                                 const AutoEditRequest& r, const QStringList& styles)
+QVector<ClipWords> MainWindow::clipWords(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, bool* anyWords)
 {
-    const QString model = configuredModel(m_settings, QStringLiteral("brain"));
-    if (model.isEmpty() || !ai().supportsChat() || styles.isEmpty())
-        return {};
     // What each clip shows, in words (CLIP, when set up).
     const QString clipModel = configuredModel(m_settings, QStringLiteral("understand"));
     const QString dir = clipModel.isEmpty() ? QString() : QFileInfo(clipModel).absolutePath();
@@ -3946,8 +3945,8 @@ LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, Cl
         m_sceneDir = m_sceneEmbeddings.isEmpty() ? QString() : dir;
     }
     QVector<ClipWords> clips;
-    QString said;
-    bool anyWords = false;
+    if (anyWords)
+        *anyWords = false;
     for (const QString& id : ids) {
         const MediaItem* m = m_project->findMedia(id);
         if (!m)
@@ -3959,8 +3958,16 @@ LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, Cl
         c.vertical = m->info.height > m->info.width;
         c.quality = a.valid ? a.quality : 0.5;
         c.people = a.facesDone ? 0 : -1;
-        for (const FrameFaces& f : a.faces)
+        for (const FrameFaces& f : a.faces) {
             c.people = std::max(c.people, f.count);
+            c.smiles = c.smiles || (f.count > 0 && f.smile > 0.5f);
+        }
+        if (a.valid && !a.samples.isEmpty()) {
+            double act = 0;
+            for (const MomentSample& sm : a.samples)
+                act += sm.activity;
+            c.motion = act / a.samples.size();
+        }
         if (!a.embedding.isEmpty() && !m_sceneEmbeddings.isEmpty()) {
             QVector<std::pair<double, int>> best;
             for (int i = 0; i < m_sceneEmbeddings.size(); ++i)
@@ -3968,38 +3975,81 @@ LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, Cl
             std::sort(best.begin(), best.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
             for (int i = 0; i < std::min<int>(2, int(best.size())); ++i)
                 c.shows << sceneWords()[best[i].second];
-            anyWords = true;
+            if (anyWords)
+                *anyWords = true;
         }
-        clips << c;
         for (const SpokenWord& w : m_autoSpeech.value(id))
-            said += w.text + QLatin1Char(' ');
+            c.said += w.text + QLatin1Char(' ');
+        c.said = c.said.simplified();
+        clips << c;
     }
-    if (!anyWords && said.trimmed().isEmpty())
-        return {}; // nothing to judge by: the rules choose
-    const BrainAsk ask = lookAsk(describeClips(clips, said, !r.music.isEmpty(), r.title), styles);
-    // The same clips are judged once (on disk too).
+    return clips;
+}
+
+QString MainWindow::askBrain(const BrainAsk& ask, const QString& tag, const QString& busyText,
+                             const std::function<bool(const QString&)>& usable)
+{
+    const QString model = configuredModel(m_settings, QStringLiteral("brain"));
+    if (model.isEmpty() || !ai().supportsChat())
+        return {};
+    // The same question is answered once (on disk too).
     const QByteArray key = QCryptographicHash::hash((QFileInfo(model).fileName() + ask.system + ask.user).toUtf8(),
                                                     QCryptographicHash::Sha1);
     const QDir cache(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("brain")));
     QDir().mkpath(cache.path());
-    const QString file = cache.filePath(QStringLiteral("look-") + QString::fromLatin1(key.toHex()) + QStringLiteral(".json"));
+    const QString file = cache.filePath(tag + QLatin1Char('-') + QString::fromLatin1(key.toHex()) + QStringLiteral(".json"));
     QString answer, error;
     if (QFile f(file); f.open(QIODevice::ReadOnly))
         answer = QString::fromUtf8(f.readAll());
-    LookChoice look = parseLook(answer, styles);
-    if (!look.valid) {
-        QElapsedTimer t;
-        t.start();
-        runBusy(tr("Choosing the style and the look…"), 0, [&](std::atomic<int>&, const std::atomic<bool>& cancel) {
-            answer = ai().chat(model, ask.system, ask.user, ask.grammar, ask.maxTokens, &error, &cancel);
-        });
-        look = parseLook(answer, styles);
-        qInfo().noquote() << QStringLiteral("Auto Edit brain: look chosen in %1 ms: %2").arg(t.elapsed()).arg(answer.isEmpty() ? error : answer);
-        if (look.valid)
-            if (QFile f(file); f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-                f.write(answer.toUtf8());
-    }
-    return look;
+    if (usable(answer))
+        return answer;
+    QElapsedTimer t;
+    t.start();
+    runBusy(busyText, 0, [&](std::atomic<int>&, const std::atomic<bool>& cancel) {
+        answer = ai().chat(model, ask.system, ask.user, ask.grammar, ask.maxTokens, &error, &cancel);
+    });
+    qInfo().noquote() << QStringLiteral("Auto Edit brain: %1 in %2 ms: %3").arg(tag).arg(t.elapsed()).arg(answer.isEmpty() ? error : answer);
+    if (!usable(answer))
+        return {};
+    if (QFile f(file); f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        f.write(answer.toUtf8());
+    return answer;
+}
+
+LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                                 const AutoEditRequest& r, const QStringList& styles)
+{
+    if (configuredModel(m_settings, QStringLiteral("brain")).isEmpty() || !ai().supportsChat() || styles.isEmpty())
+        return {};
+    bool anyWords = false;
+    const QVector<ClipWords> clips = clipWords(ids, analyses, &anyWords);
+    QString said;
+    for (const ClipWords& c : clips)
+        if (!c.said.isEmpty())
+            said += c.said + QLatin1Char(' ');
+    if (!anyWords && said.trimmed().isEmpty())
+        return {}; // nothing to judge by: the rules choose
+    const BrainAsk ask = lookAsk(describeClips(clips, said, !r.music.isEmpty(), r.title), styles);
+    return parseLook(askBrain(ask, QStringLiteral("look"), tr("Choosing the style and the look…"),
+                              [&](const QString& a) { return parseLook(a, styles).valid; }),
+                     styles);
+}
+
+StoryChoice MainWindow::brainStory(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                                   const QString& templateIdOrCategory, const QString& title)
+{
+    if (ids.size() < 3 || ids.size() > kStoryMaxClips || configuredModel(m_settings, QStringLiteral("brain")).isEmpty() ||
+        !ai().supportsChat())
+        return {};
+    bool anyWords = false;
+    const QVector<ClipWords> clips = clipWords(ids, analyses, &anyWords);
+    if (clips.size() != ids.size() || !anyWords)
+        return {}; // nothing to judge by: the rules decide
+    const int n = int(clips.size());
+    const BrainAsk ask = storyAsk(clips, storyKind(templateIdOrCategory), title);
+    return parseStory(askBrain(ask, QStringLiteral("story"), tr("Planning the story of %n clip(s)…", nullptr, n),
+                               [n](const QString& a) { return parseStory(a, n).valid; }),
+                      n);
 }
 
 QVector<EditWish> MainWindow::brainWishes(const QString& prompt, QStringList* commands)
@@ -4448,13 +4498,16 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
             if (const QString role = m_createReport.roles.value(c->mediaId); !role.isEmpty() && (roles.isEmpty() || roles.last() != role))
                 roles << role;
         if (m_talkLines.isEmpty()) {
+            if (!m_createReport.storyWhy.isEmpty())
+                s.lines << tr("• Story by the AI: %1").arg(m_createReport.storyWhy);
             if (roles.size() > 1)
                 s.lines << tr("• Story: %1").arg(roles.mid(0, 6).join(QStringLiteral(" → ")));
             else
                 s.lines << tr("• Order: best clips first, no repeats");
         }
         if (!m_createReport.leftOut.isEmpty())
-            s.lines << tr("✗ Left out: %n clip(s) (bad or duplicate)", nullptr, int(m_createReport.leftOut.size()));
+            s.lines << (m_createReport.storyWhy.isEmpty() ? tr("✗ Left out: %n clip(s) (bad or duplicate)", nullptr, int(m_createReport.leftOut.size()))
+                                                       : tr("✗ Left out: %n clip(s) (bad, duplicate or not needed for the story)", nullptr, int(m_createReport.leftOut.size())));
         int speaking = 0;
         for (const QString& id : ids)
             speaking += m_autoSpeech.value(id).size() >= 2;
@@ -4739,7 +4792,28 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
                     m_createReport.leftOut[so.skipped[i]] = so.reasons.value(i);
                 if (!req.storyOrder)
                     continue;
-                const StoryPlan plan = planClipStory(it.value(), moments, req.tpl.category);
+                StoryPlan plan;
+                const StoryChoice byBrain = req.brainStory ? brainStory(it.value(), moments, req.tpl.id + QLatin1Char(' ') +
+                                                                                         req.tpl.category, req.storyTitle)
+                                                           : StoryChoice{};
+                if (byBrain.valid) {
+                    // The brain's story: its order, key clips longer, clips
+                    // that add nothing left out.
+                    const QStringList given = it.value();
+                    for (const StoryChoice::Item& item : byBrain.items)
+                        plan.clips.push_back({given[item.clip], item.role,
+                                              item.key ? 1.4 : item.role == StoryRole::Detail ? 0.85 : 1.0});
+                    for (int i : byBrain.skipped)
+                        if (const MediaItem* m = project.findMedia(given[i])) {
+                            const QString why = tr("the story is better without it (AI)");
+                            smartNotes << tr("Left out \"%1\": %2").arg(m->displayName(), why);
+                            m_createReport.leftOut[given[i]] = why;
+                        }
+                    m_createReport.storyWhy = byBrain.why;
+                    qInfo().noquote() << "Story by the brain:" << byBrain.why;
+                } else {
+                    plan = planClipStory(it.value(), moments, req.tpl.category);
+                }
                 QStringList order = plan.ids();
                 if (m_interactive && req.askStory && order.size() > 1) {
                     QVector<std::pair<QString, QString>> rows;
