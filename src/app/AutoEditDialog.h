@@ -35,6 +35,19 @@ struct AutoEditRequest {
     quint32 captionColour = 0; // 0 = white
     QStringList dropParts;     // talking videos: parts the user asked to leave out
     QString startWith;         // talking videos: the part to start with
+
+    // The look ("Change it" step 3). People-based parts (text behind,
+    // a new background) need the people model.
+    QString behindText;        // big text behind the people ("" = none)
+    double behindSeconds = 0;  // how long (0 = the whole video)
+    int background = 0;        // 0 original, 1 blurred, 2 a colour, 3 a picture / video
+    quint32 backgroundColour = 0;
+    QString backgroundFile;
+    QString logoFile;          // "" = none
+    int logoCorner = 1;        // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    QString particles;         // particle preset id ("" = none)
+    QStringList effects;       // "bw", "vintage", "warm", "cool", "glow", "vignette", "grain", "bright"
+    QString motion;            // "zoom" (slow zoom in), "shake", "" = none
 };
 
 // "Change it": what can be changed in a finished Auto Edit with one click.

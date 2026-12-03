@@ -6,6 +6,9 @@
 #include "AutoEditShow.h"
 #include "ChangeItPanel.h"
 #include "EditWishes.h"
+#include "MotionPresets.h"
+#include "Particles.h"
+#include "VideoMatte.h"
 #include "TalkEdit.h"
 #include "VideoDecoder.h"
 #include "VideoMatte.h"
@@ -74,6 +77,9 @@
 #include <QCryptographicHash>
 #include <QScopeGuard>
 #include <QInputDialog>
+#include <QFontMetricsF>
+#include <QFont>
+#include <QPainter>
 #include <QLabel>
 #include <QListView>
 #include <QMenuBar>
@@ -547,9 +553,8 @@ void MainWindow::createDocks()
     connect(m_changePanel, &ChangeItPanel::promptRequested, this, [this](const QString& text) {
         m_changePanel->setBusy(true);
         m_changePanel->setResult(tr("Working on: %1…").arg(text));
-        const QString result = applyWishes(text, [this] {
-            return QFileDialog::getOpenFileName(this, tr("Choose Music"), QString(),
-                                                tr("Audio (*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus)"));
+        const QString result = applyWishes(text, [this](const QString& kind) {
+            return askForLook(kind);
         });
         m_changePanel->setBusy(false);
         m_changePanel->setResult(result);
@@ -2524,6 +2529,7 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
     // The end: one undo step, the "Change it" panel, play.
     auto finish = [&](const TemplateDef& style, const QString& why, const QString& message) {
         applyAutoTweaks(r);
+        m_extrasNote = applyAutoExtras(r);
         m_contextTimer.stop();
         rebuildRenderContext();
         collapseUndo(undoStart, settingsBefore, undoText);
@@ -2871,6 +2877,453 @@ void MainWindow::applyAutoTweaks(const AutoEditRequest& r)
         m_project->timeline()->setTracks(tracks);
 }
 
+namespace {
+// Names of the tracks the look adds (found again by name when changing it).
+const QString kTrackBackground = QStringLiteral("Background");
+const QString kTrackBehind = QStringLiteral("Text behind");
+const QString kTrackPeople = QStringLiteral("People");
+const QString kTrackMask = QStringLiteral("People mask");
+const QString kTrackEffects = QStringLiteral("Effects");
+const QString kTrackParticles = QStringLiteral("Particles");
+const QString kTrackLogo = QStringLiteral("Logo");
+bool isLookTrack(const Track& t)
+{
+    return t.name == kTrackBackground || t.name == kTrackBehind || t.name == kTrackPeople || t.name == kTrackMask ||
+           t.name == kTrackEffects || t.name == kTrackParticles || t.name == kTrackLogo;
+}
+
+void addLookEffect(Clip& c, LayerLook& look, const QString& type, const QHash<QString, double>& params)
+{
+    const EffectDef* def = findEffect(type);
+    if (!def)
+        return;
+    EffectRef e;
+    e.uid = Timeline::newId().left(8);
+    e.type = type;
+    for (const SettingDef& sd : def->settings)
+        e.settings[sd.key] = sd.def;
+    look.effects.push_back(e);
+    for (const ParamDef& pd : def->params)
+        c.props[effectPropertyName(e.uid, pd.key)].value = params.value(pd.key, pd.def);
+}
+
+double coverScaleFor(const MediaItem* m, QSize canvas)
+{
+    const QSizeF native = m && m->info.width > 0 ? QSizeF(m->info.width, m->info.height) : QSizeF(canvas);
+    const QSizeF fit = native.scaled(QSizeF(canvas), Qt::KeepAspectRatio);
+    return 100.0 * std::max(canvas.width() / fit.width(), canvas.height() / fit.height());
+}
+} // namespace
+
+// How far up the words behind the people go (PosY), from where the people
+// are in the first clips: the heads should cover a part of the words, not all.
+double MainWindow::behindTextY(const QVector<std::pair<Clip, QString>>& clips, QSize canvas, QSizeF box, bool vertical) const
+{
+    const double fallback = -canvas.height() * (vertical ? 0.24 : 0.12);
+    const int scale = 8; // a small map is enough
+    const QSize mapSize(std::max(1, canvas.width() / scale), std::max(1, canvas.height() / scale));
+    std::vector<float> sum(size_t(mapSize.width()) * mapSize.height(), 0.f);
+    int frames = 0;
+    for (const auto& [c, maskPath] : clips) {
+        const MediaItem* m = m_project->findMedia(c.mediaId);
+        if (!m || maskPath.isEmpty())
+            continue;
+        QVector<QImage> masks;
+        if (maskPath.endsWith(QLatin1String(".mov"), Qt::CaseInsensitive)) {
+            VideoDecoder dec;
+            if (!dec.open(maskPath, 1))
+                continue;
+            for (int i = 0; i < 3; ++i)
+                masks << dec.frameAt(c.sourceIn + c.duration * (2 * i + 1) / 6, QSize(320, 320));
+        } else {
+            masks << QImage(maskPath);
+        }
+        const Flicks mid = c.duration / 2;
+        const QSizeF native = m->info.width > 0 ? QSizeF(m->info.width, m->info.height) : QSizeF(canvas);
+        const QSizeF fit = native.scaled(QSizeF(canvas), Qt::KeepAspectRatio);
+        const double sx = propertyValue(c.props, prop::ScaleX, c.sourceIn + mid) / 100.0;
+        const double sy = propertyValue(c.props, prop::ScaleY, c.sourceIn + mid) / 100.0;
+        const QPointF centre(canvas.width() / 2.0 + propertyValue(c.props, prop::PosX, c.sourceIn + mid),
+                             canvas.height() / 2.0 + propertyValue(c.props, prop::PosY, c.sourceIn + mid));
+        const QRectF rect(centre.x() - fit.width() * sx / 2, centre.y() - fit.height() * sy / 2, fit.width() * sx, fit.height() * sy);
+        for (const QImage& mask : masks) {
+            if (mask.isNull())
+                continue;
+            QImage one(mapSize, QImage::Format_ARGB32_Premultiplied);
+            one.fill(Qt::black);
+            QPainter p(&one);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.drawImage(QRectF(rect.x() / scale, rect.y() / scale, rect.width() / scale, rect.height() / scale), mask);
+            p.end();
+            for (int y = 0; y < mapSize.height(); ++y) {
+                const QRgb* line = reinterpret_cast<const QRgb*>(one.constScanLine(y));
+                for (int x = 0; x < mapSize.width(); ++x)
+                    sum[size_t(y) * mapSize.width() + x] += qGray(line[x]) / 255.f;
+            }
+            ++frames;
+        }
+    }
+    if (frames == 0)
+        return fallback;
+    // Mean "person" in a box (0..1).
+    auto covered = [&](double posY) {
+        const QRectF r((canvas.width() - box.width()) / 2 / scale, (canvas.height() / 2.0 + posY - box.height() / 2) / scale,
+                       box.width() / scale, box.height() / scale);
+        const QRect ri = r.toAlignedRect().intersected(QRect(QPoint(0, 0), mapSize));
+        if (ri.isEmpty())
+            return 1.0;
+        double total = 0;
+        for (int y = ri.top(); y <= ri.bottom(); ++y)
+            for (int x = ri.left(); x <= ri.right(); ++x)
+                total += sum[size_t(y) * mapSize.width() + x];
+        return total / (double(ri.width()) * ri.height() * frames);
+    };
+    double best = fallback, bestScore = 1e9;
+    const double h = canvas.height(), lo = -h / 2 + box.height() / 2 + h * 0.04, hi = h * 0.15;
+    for (double y = lo; y <= hi; y += h * 0.01) {
+        // Some of the person over the words (about a third), high in the picture.
+        const double score = std::abs(covered(y) - 0.3) + 0.5 * std::abs(y / h + (vertical ? 0.22 : 0.12));
+        if (score < bestScore) {
+            bestScore = score;
+            best = y;
+        }
+    }
+    return best;
+}
+
+QString MainWindow::ensurePeopleMask(const QString& mediaId, QString* maskId)
+{
+    const MediaItem* m = m_project->findMedia(mediaId);
+    if (!m)
+        return tr("The clip is missing.");
+    const QString model = configuredModel(m_settings, QStringLiteral("people"));
+    if (model.isEmpty())
+        return tr("needs the people model (Tools → AI Model Manager)");
+    const QFileInfo fi(m->path);
+    const bool video = m->type == MediaType::Video;
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch())
+                            .arg(QFileInfo(model).fileName());
+    const QDir dir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("people-masks")));
+    QDir().mkpath(dir.path());
+    const QString out = dir.filePath(QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex()) +
+                                     (video ? QStringLiteral(".mov") : QStringLiteral(".png")));
+    if (const MediaItem* done = m_project->findMediaByPath(QDir::fromNativeSeparators(out))) {
+        *maskId = done->id;
+        return {};
+    }
+    if (!QFileInfo::exists(out)) {
+        QString error;
+        AiService* service = &ai();
+        const QString path = m->path;
+        const bool ok = runBusy(tr("Finding the people in “%1” (only the first time)…").arg(m->displayName()), 100,
+                                [&](std::atomic<int>& progress, const std::atomic<bool>& cancel) {
+            if (video) {
+                const VideoMatteResult res = peopleMaskVideo(*service, model, path, out, 640, [&](int p) { progress = p; }, &cancel);
+                if (!res.ok && !res.cancelled)
+                    error = res.error;
+            } else {
+                QImage img(path);
+                if (img.width() > 1280 || img.height() > 1280)
+                    img = img.scaled(1280, 1280, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                const QImage alpha = service->segmentPeople(model, img, &error);
+                if (!alpha.isNull())
+                    alpha.convertToFormat(QImage::Format_RGB32).save(out);
+            }
+            progress = 100;
+        });
+        if (!ok)
+            return tr("cancelled");
+        if (!error.isEmpty() || !QFileInfo::exists(out))
+            return error.isEmpty() ? tr("the people could not be found") : error;
+    }
+    const ImportOutcome o = MediaImporter::importOne(out, m_thumbs);
+    if (!o.error.isEmpty() || o.item.id.isEmpty())
+        return o.error.isEmpty() ? tr("the people mask could not be opened") : o.error;
+    // Straight into the media pool, not as an undo step: Auto Edit folds its
+    // steps into one, and the clips need their media after an undo too.
+    m_project->insertMedia(m_project->mediaCount(), o.item);
+    *maskId = o.item.id;
+    return {};
+}
+
+QString MainWindow::applyAutoExtras(const AutoEditRequest& r, bool withMotion)
+{
+    const bool people = !r.behindText.trimmed().isEmpty() || r.background != 0;
+    if (!people && r.effects.isEmpty() && r.particles.isEmpty() && r.logoFile.isEmpty() && r.motion.isEmpty())
+        return {};
+    QVector<Track> tracks = m_project->timeline()->tracks();
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    const Flicks total = m_project->timeline()->duration();
+    if (total <= 0)
+        return {};
+    auto isPicture = [&](const Clip& c) {
+        const MediaItem* m = c.kind == ClipKind::Media ? m_project->findMedia(c.mediaId) : nullptr;
+        return m && (m->type == MediaType::Video || m->type == MediaType::Image);
+    };
+    // The main picture: the video track with the most clips of the user's media.
+    int main = -1, best = 0;
+    for (int i = 0; i < tracks.size(); ++i) {
+        if (tracks[i].type != TrackType::Video || isLookTrack(tracks[i]))
+            continue;
+        const int n = int(std::count_if(tracks[i].clips.begin(), tracks[i].clips.end(), isPicture));
+        if (n > best) {
+            best = n;
+            main = i;
+        }
+    }
+    if (main < 0)
+        return {};
+    QStringList notes;
+    // Movement on the main picture (the people layer copies it, so they stay together).
+    if (withMotion && !r.motion.isEmpty())
+        for (Clip& c : tracks[main].clips)
+            if (isPicture(c))
+                applyMotionPresetRelative(c, r.motion == QLatin1String("shake") ? QStringLiteral("shake") : QStringLiteral("kenburns-in"),
+                                          QSizeF(canvas), r.motion == QLatin1String("shake") ? 0.6 : 0.5);
+    int insertAt = main + 1;
+    if (people) {
+        QHash<QString, QString> masks; // media id -> mask media id
+        for (const Clip& c : tracks[main].clips)
+            if (isPicture(c) && !masks.contains(c.mediaId)) {
+                QString maskId;
+                const QString err = ensurePeopleMask(c.mediaId, &maskId);
+                if (!err.isEmpty()) {
+                    notes << tr("Text behind / background: %1").arg(err);
+                    masks.clear();
+                    break;
+                }
+                masks.insert(c.mediaId, maskId);
+            }
+        if (!masks.isEmpty()) {
+            Track bg, behind, front, mask;
+            for (Track* t : {&bg, &behind, &front, &mask}) {
+                t->id = Timeline::newId();
+                t->type = TrackType::Video;
+            }
+            bg.name = kTrackBackground;
+            behind.name = kTrackBehind;
+            front.name = kTrackPeople;
+            mask.name = kTrackMask;
+            // A new background.
+            if (r.background == 1) { // the picture itself, blurred
+                for (const Clip& c : tracks[main].clips) {
+                    if (!isPicture(c))
+                        continue;
+                    Clip b = c;
+                    b.id = Timeline::newId();
+                    b.linkId.clear();
+                    for (const QString& n : {prop::ScaleX, prop::ScaleY}) {
+                        if (!b.props.contains(n))
+                            b.props[n].value = prop::defaultValue(n);
+                        b.props[n].value *= 1.08;
+                        for (Keyframe& k : b.props[n].keys)
+                            k.value *= 1.08;
+                    }
+                    LayerLook l = LayerLook::fromJson(b.look);
+                    addLookEffect(b, l, QStringLiteral("blur"), {{QStringLiteral("radius"), 45.0}});
+                    b.look = l.toJson();
+                    bg.clips << b;
+                }
+            } else if (r.background == 2) {
+                SolidStyle st;
+                st.color = r.backgroundColour ? r.backgroundColour : 0xFF101820;
+                Clip b;
+                b.id = Timeline::newId();
+                b.kind = ClipKind::Solid;
+                b.content = st.toJson();
+                b.start = 0;
+                b.duration = total;
+                bg.clips << b;
+            } else if (r.background == 3) {
+                const MediaItem* bm = m_project->findMediaByPath(r.backgroundFile);
+                if (!bm) {
+                    const ImportOutcome o = MediaImporter::importOne(r.backgroundFile, m_thumbs);
+                    if (o.error.isEmpty() && !o.item.id.isEmpty()) {
+                        m_project->insertMedia(m_project->mediaCount(), o.item);
+                        bm = m_project->findMedia(o.item.id);
+                    }
+                }
+                if (!bm) {
+                    notes << tr("The background file could not be opened.");
+                } else {
+                    // A video plays again from the start when it ends.
+                    const Flicks each = bm->type == MediaType::Video && bm->info.duration > kFlicksPerSecond ? bm->info.duration : total;
+                    for (Flicks t = 0; t < total; t += each) {
+                        Clip b;
+                        b.id = Timeline::newId();
+                        b.mediaId = bm->id;
+                        b.start = t;
+                        b.duration = std::min(each, total - t);
+                        b.props[prop::ScaleX].value = b.props[prop::ScaleY].value = coverScaleFor(bm, canvas);
+                        bg.clips << b;
+                    }
+                }
+            }
+            // Big text behind the people.
+            if (!r.behindText.trimmed().isEmpty()) {
+                const QString text = r.behindText.trimmed();
+                TextStyle ts;
+                ts.text = text;
+                ts.weight = 900;
+                ts.fill = 0xFFFFFFFF;
+                const bool vertical = canvas.height() > canvas.width();
+                // As big as fits: the widest line measured in the real font (heavy capitals are wide).
+                QFont font(ts.family);
+                font.setPixelSize(100);
+                font.setWeight(QFont::Black);
+                const QFontMetricsF fm(font);
+                double widest = 1;
+                for (const QString& line : text.split(QLatin1Char('\n')))
+                    widest = std::max(widest, fm.horizontalAdvance(line));
+                const double perPixel = widest / 100.0; // line width per pixel of font size
+                ts.size = std::min(canvas.width() * 0.9 / perPixel, std::min(canvas.width(), canvas.height()) * (vertical ? 0.26 : 0.3));
+                ts.in.type = TextAnimation::Type::Pop;
+                ts.in.unit = TextAnimation::Unit::Word;
+                ts.in.duration = 0.5;
+                ts.out.type = TextAnimation::Type::Fade;
+                ts.out.unit = TextAnimation::Unit::Line;
+                ts.out.duration = 0.4;
+                Clip t;
+                t.id = Timeline::newId();
+                t.kind = ClipKind::Text;
+                t.content = ts.toJson();
+                t.start = 0;
+                t.duration = r.behindSeconds > 0 ? std::min(total, time::fromSeconds(r.behindSeconds)) : total;
+                // Where the words show best: partly behind the person (the head over them), not hidden.
+                const double lines = text.count(QLatin1Char('\n')) + 1;
+                const QSizeF box(std::min(canvas.width() * 0.92, perPixel * ts.size), ts.size * 1.1 * lines);
+                QVector<std::pair<Clip, QString>> under;
+                for (const Clip& c : tracks[main].clips)
+                    if (isPicture(c) && masks.contains(c.mediaId) && c.start < t.start + t.duration && under.size() < 6)
+                        under.push_back({c, m_project->findMedia(masks.value(c.mediaId)) ? m_project->findMedia(masks.value(c.mediaId))->path : QString()});
+                t.props[prop::PosY].value = behindTextY(under, canvas, box, vertical);
+                behind.clips << t;
+            }
+            // The people again, on top, cut out by their mask.
+            for (const Clip& c : tracks[main].clips) {
+                if (!isPicture(c) || !masks.contains(c.mediaId))
+                    continue;
+                Clip f = c;
+                f.id = Timeline::newId();
+                f.linkId.clear();
+                LayerLook fl = LayerLook::fromJson(c.look);
+                fl.matte = MatteMode::Luma; // (the effects stay, so the person looks the same as before)
+                f.look = fl.toJson();
+                front.clips << f;
+                Clip k = c;
+                k.id = Timeline::newId();
+                k.linkId.clear();
+                k.mediaId = masks.value(c.mediaId);
+                LayerLook kl;
+                kl.in = fl.in;
+                kl.out = fl.out;
+                k.look = kl.toJson();
+                mask.clips << k;
+            }
+            QVector<Track> add;
+            if (!bg.clips.isEmpty())
+                add << bg;
+            if (!behind.clips.isEmpty())
+                add << behind;
+            add << front << mask;
+            for (int i = 0; i < add.size(); ++i)
+                tracks.insert(insertAt + i, add[i]);
+            insertAt += int(add.size());
+        }
+    }
+    // Above all the pictures (cut-aways too), below titles and captions.
+    for (int i = 0; i < tracks.size(); ++i)
+        if (tracks[i].type == TrackType::Video && std::any_of(tracks[i].clips.begin(), tracks[i].clips.end(), isPicture))
+            insertAt = std::max(insertAt, i + 1);
+    if (!r.effects.isEmpty()) {
+        Clip a;
+        a.id = Timeline::newId();
+        a.kind = ClipKind::Adjustment;
+        a.start = 0;
+        a.duration = total;
+        LayerLook l;
+        for (const QString& e : r.effects) {
+            if (e == QLatin1String("bw"))
+                addLookEffect(a, l, QStringLiteral("colour"), {{QStringLiteral("saturation"), 0.0}, {QStringLiteral("contrast"), 12.0}});
+            else if (e == QLatin1String("vintage")) {
+                addLookEffect(a, l, QStringLiteral("colour"), {{QStringLiteral("saturation"), 70.0}, {QStringLiteral("temperature"), 25.0}, {QStringLiteral("contrast"), -8.0}});
+                addLookEffect(a, l, QStringLiteral("grain"), {{QStringLiteral("amount"), 14.0}});
+                addLookEffect(a, l, QStringLiteral("vignette"), {{QStringLiteral("amount"), 45.0}});
+            } else if (e == QLatin1String("warm"))
+                addLookEffect(a, l, QStringLiteral("colour"), {{QStringLiteral("temperature"), 30.0}, {QStringLiteral("saturation"), 110.0}});
+            else if (e == QLatin1String("cool"))
+                addLookEffect(a, l, QStringLiteral("colour"), {{QStringLiteral("temperature"), -30.0}});
+            else if (e == QLatin1String("bright"))
+                addLookEffect(a, l, QStringLiteral("colour"), {{QStringLiteral("exposure"), 0.35}, {QStringLiteral("contrast"), 6.0}});
+            else if (e == QLatin1String("glow"))
+                addLookEffect(a, l, QStringLiteral("glow"), {{QStringLiteral("threshold"), 55.0}, {QStringLiteral("intensity"), 80.0}});
+            else if (e == QLatin1String("vignette"))
+                addLookEffect(a, l, QStringLiteral("vignette"), {});
+            else if (e == QLatin1String("grain"))
+                addLookEffect(a, l, QStringLiteral("grain"), {{QStringLiteral("amount"), 16.0}});
+        }
+        a.look = l.toJson();
+        Track t;
+        t.id = Timeline::newId();
+        t.name = kTrackEffects;
+        t.clips << a;
+        tracks.insert(insertAt++, t);
+    }
+    if (!r.particles.isEmpty()) {
+        bool ok = false;
+        const ParticleStyle ps = particlePreset(r.particles, canvas.width(), canvas.height(), &ok);
+        if (ok) {
+            Clip p;
+            p.id = Timeline::newId();
+            p.kind = ClipKind::Particles;
+            p.content = ps.toJson();
+            p.start = 0;
+            p.duration = total;
+            Track t;
+            t.id = Timeline::newId();
+            t.name = kTrackParticles;
+            t.clips << p;
+            tracks.insert(insertAt++, t);
+        }
+    }
+    if (!r.logoFile.isEmpty()) {
+        const MediaItem* lm = m_project->findMediaByPath(r.logoFile);
+        if (!lm) {
+            const ImportOutcome o = MediaImporter::importOne(r.logoFile, m_thumbs);
+            if (o.error.isEmpty() && !o.item.id.isEmpty()) {
+                m_project->insertMedia(m_project->mediaCount(), o.item);
+                lm = m_project->findMedia(o.item.id);
+            }
+        }
+        if (!lm) {
+            notes << tr("The logo file could not be opened.");
+        } else {
+            const QSizeF native = lm->info.width > 0 ? QSizeF(lm->info.width, lm->info.height) : QSizeF(200, 200);
+            const QSizeF fit = native.scaled(QSizeF(canvas), Qt::KeepAspectRatio);
+            const double want = std::min(canvas.width(), canvas.height()) * 0.2; // the logo's width
+            const double scale = want / fit.width();
+            const double w = fit.width() * scale, h = fit.height() * scale, margin = std::min(canvas.width(), canvas.height()) * 0.05;
+            Clip l;
+            l.id = Timeline::newId();
+            l.mediaId = lm->id;
+            l.start = 0;
+            l.duration = total;
+            l.props[prop::ScaleX].value = l.props[prop::ScaleY].value = 100.0 * scale;
+            const bool right = r.logoCorner == 1 || r.logoCorner == 3, bottom = r.logoCorner >= 2;
+            l.props[prop::PosX].value = (right ? 1 : -1) * (canvas.width() / 2.0 - margin - w / 2);
+            l.props[prop::PosY].value = (bottom ? 1 : -1) * (canvas.height() / 2.0 - margin - h / 2);
+            Track t;
+            t.id = Timeline::newId();
+            t.name = kTrackLogo;
+            t.clips << l;
+            tracks.push_back(t); // on top of everything
+            // (video tracks are drawn in order; audio tracks are not pictures)
+        }
+    }
+    m_project->timeline()->setTracks(tracks);
+    return notes.join(QLatin1Char('\n'));
+}
+
 void MainWindow::readAutoTweaks(AutoEditRequest& r) const
 {
     // From the timeline as it is now (after any undo), so a rebuilt video
@@ -2897,6 +3350,31 @@ void MainWindow::readAutoTweaks(AutoEditRequest& r) const
     }
     if (!music)
         r.music.clear();
+    // The look: what is still on the timeline (after an undo, gone parts stay gone).
+    auto track = [&](const QString& name) -> const Track* {
+        for (const Track& t : m_project->timeline()->tracks())
+            if (t.name == name && !t.clips.isEmpty())
+                return &t;
+        return nullptr;
+    };
+    if (const Track* t = track(QStringLiteral("Text behind"))) {
+        r.behindText = TextStyle::fromJson(t->clips.first().content).text;
+        const Flicks shown = t->clips.first().duration;
+        r.behindSeconds = shown < m_project->timeline()->duration() - kFlicksPerSecond / 10 ? time::toSeconds(shown) : 0;
+    } else {
+        r.behindText.clear();
+    }
+    const bool peopleLayer = track(QStringLiteral("People")) != nullptr;
+    if (!track(QStringLiteral("Background")) || !peopleLayer)
+        r.background = 0;
+    if (!track(QStringLiteral("Effects")))
+        r.effects.clear();
+    if (const Track* t = track(QStringLiteral("Particles")))
+        r.particles = ParticleStyle::fromJson(t->clips.first().content).preset;
+    else
+        r.particles.clear();
+    if (!track(QStringLiteral("Logo")))
+        r.logoFile.clear();
 }
 
 bool MainWindow::hasAutoEdit() const
@@ -2931,11 +3409,12 @@ QString MainWindow::rebuildAutoEdit(const AutoEditRequest& r, const QString& tex
         return lengthCheck < 0 ? tr("It is already as short as it can be.")
                                : tr("It is already as long as it can be (everything worth keeping is in).");
     }
+    const QString note = m_extrasNote.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(m_extrasNote);
     if (lengthCheck != 0)
-        return tr("%1: %2 s → %3 s").arg(text).arg(before, 0, 'f', 0).arg(after, 0, 'f', 0);
+        return tr("%1: %2 s → %3 s").arg(text).arg(before, 0, 'f', 0).arg(after, 0, 'f', 0) + note;
     if (styleResult)
-        return tr("Style: %1 (%2 s)").arg(m_lastAutoStyleName).arg(after, 0, 'f', 0);
-    return tr("%1 (%2 s)").arg(text).arg(after, 0, 'f', 0);
+        return tr("Style: %1 (%2 s)").arg(m_lastAutoStyleName).arg(after, 0, 'f', 0) + note;
+    return tr("%1 (%2 s)").arg(text).arg(after, 0, 'f', 0) + note;
 }
 
 QStringList MainWindow::talkSentencesOnTimeline() const
@@ -2953,7 +3432,46 @@ QStringList MainWindow::talkSentencesOnTimeline() const
     return out;
 }
 
-QString MainWindow::applyWishes(const QString& prompt, const std::function<QString()>& pickMusic)
+QString MainWindow::askForLook(const QString& kind)
+{
+    if (kind == QLatin1String("music"))
+        return QFileDialog::getOpenFileName(this, tr("Choose Music"), QString(),
+                                            tr("Audio (*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus)"));
+    if (kind == QLatin1String("background"))
+        return QFileDialog::getOpenFileName(this, tr("Choose a Background (picture or video)"), QString(),
+                                            tr("Pictures and videos (*.png *.jpg *.jpeg *.webp *.bmp *.mp4 *.mov *.mkv *.webm *.avi)"));
+    if (kind == QLatin1String("logo"))
+        return QFileDialog::getOpenFileName(this, tr("Choose the Logo"), QString(),
+                                            tr("Pictures (*.png *.jpg *.jpeg *.webp *.svg *.bmp)"));
+    if (kind == QLatin1String("text"))
+        return QInputDialog::getText(this, tr("Text Behind the People"), tr("The words:")).trimmed();
+    return {};
+}
+
+QString MainWindow::changeLook(const AutoEditRequest& r, const QString& text)
+{
+    if (r.motion != m_lastAutoRequest.motion) { // the movement is part of the edit itself
+        AutoEditRequest again = r;
+        again.style = m_lastAutoStyle;
+        return rebuildAutoEdit(again, text, 0, false);
+    }
+    // Take the look away and put the new one on (the edit stays as it is).
+    const QVector<Track> before = m_project->timeline()->tracks();
+    QVector<Track> plain;
+    for (const Track& t : before)
+        if (!isLookTrack(t))
+            plain << t;
+    m_project->timeline()->setTracks(plain);
+    const QString note = applyAutoExtras(r, false);
+    const QVector<Track> after = m_project->timeline()->tracks();
+    m_project->timeline()->setTracks(before);
+    m_project->undoStack()->push(std::make_unique<ReplaceTracksCommand>(m_project->timeline(), tr("Change: %1").arg(text), after));
+    m_lastAutoRequest = r;
+    m_extrasNote = note;
+    return note.isEmpty() ? tr("done") : note;
+}
+
+QString MainWindow::applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask)
 {
     const QVector<EditWish> wishes = understandWishes(prompt);
     if (wishes.isEmpty())
@@ -3007,7 +3525,7 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
         case K::MusicOff: result = changeAutoEdit(AutoChange::MusicOff); break;
         case K::OtherStyle: result = changeAutoEdit(AutoChange::OtherStyle); break;
         case K::MusicChange: {
-            const QString file = pickMusic ? pickMusic() : QString();
+            const QString file = ask ? ask(QStringLiteral("music")) : QString();
             if (file.isEmpty()) {
                 result = tr("choose the song with Music → Change…");
                 done = false;
@@ -3159,6 +3677,113 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
             r.style = m_lastAutoStyle;
             r.title = w.kind == K::Title ? w.text : QString();
             result = rebuildAutoEdit(r, w.understood, 0, false);
+            break;
+        }
+        case K::TextBehind:
+        case K::NoTextBehind: {
+            AutoEditRequest r = request();
+            if (w.kind == K::TextBehind) {
+                QString words = w.text;
+                if (words.isEmpty())
+                    words = ask ? ask(QStringLiteral("text")) : QString();
+                if (words.isEmpty()) {
+                    result = tr("which words? Put them in quotes: \"MEAL PLAN\" behind me");
+                    done = false;
+                    break;
+                }
+                r.behindText = words;
+                r.behindSeconds = w.seconds;
+            } else if (r.behindText.isEmpty()) {
+                result = tr("there is no text behind the people");
+                done = false;
+                break;
+            } else {
+                r.behindText.clear();
+            }
+            result = changeLook(r, w.understood);
+            done = !result.contains(QLatin1String("model")) && !result.contains(QLatin1String("could not"));
+            break;
+        }
+        case K::Background: {
+            AutoEditRequest r = request();
+            r.background = w.background;
+            if (w.background == 2)
+                r.backgroundColour = w.colour;
+            if (w.background == 3) {
+                QString file = w.text;
+                if (!QFileInfo::exists(file))
+                    file = ask ? ask(QStringLiteral("background")) : QString();
+                if (file.isEmpty()) {
+                    result = tr("choose the picture or video for it");
+                    done = false;
+                    break;
+                }
+                r.backgroundFile = QDir::fromNativeSeparators(file);
+            }
+            result = changeLook(r, w.understood);
+            done = !result.contains(QLatin1String("model")) && !result.contains(QLatin1String("could not"));
+            break;
+        }
+        case K::Logo:
+        case K::NoLogo: {
+            AutoEditRequest r = request();
+            if (w.kind == K::NoLogo) {
+                if (r.logoFile.isEmpty()) {
+                    result = tr("there is no logo");
+                    done = false;
+                    break;
+                }
+                r.logoFile.clear();
+            } else {
+                QString file = QFileInfo::exists(w.text) ? w.text : r.logoFile;
+                if (file.isEmpty())
+                    file = ask ? ask(QStringLiteral("logo")) : QString();
+                if (file.isEmpty()) {
+                    result = tr("choose the logo picture");
+                    done = false;
+                    break;
+                }
+                r.logoFile = QDir::fromNativeSeparators(file);
+                r.logoCorner = w.corner;
+            }
+            result = changeLook(r, w.understood);
+            break;
+        }
+        case K::Particles: {
+            AutoEditRequest r = request();
+            r.particles = w.text;
+            result = changeLook(r, w.understood);
+            break;
+        }
+        case K::Effect:
+        case K::NoEffects: {
+            AutoEditRequest r = request();
+            static const QStringList colourLooks{QStringLiteral("bw"), QStringLiteral("vintage"), QStringLiteral("warm"),
+                                                 QStringLiteral("cool"), QStringLiteral("bright")};
+            if (w.kind == K::NoEffects) {
+                r.effects.clear();
+            } else if (w.off) {
+                r.effects.removeAll(w.text);
+            } else if (!r.effects.contains(w.text)) {
+                if (colourLooks.contains(w.text)) // one colour look at a time
+                    r.effects.erase(std::remove_if(r.effects.begin(), r.effects.end(),
+                                                   [&](const QString& e) { return colourLooks.contains(e); }),
+                                    r.effects.end());
+                r.effects << w.text;
+            }
+            result = changeLook(r, w.understood);
+            break;
+        }
+        case K::Motion: {
+            AutoEditRequest r = request();
+            r.style = m_lastAutoStyle;
+            r.motion = w.text;
+            if (r.motion == m_lastAutoRequest.motion) {
+                result = r.motion.isEmpty() ? tr("it is already still") : tr("it already moves like that");
+                done = false;
+                break;
+            }
+            result = changeLook(r, w.understood);
             break;
         }
         case K::NotYet:

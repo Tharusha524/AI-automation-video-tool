@@ -118,7 +118,9 @@ public:
     // "Tell me what to change": typed wishes, done one after another as one
     // undo step. `pickMusic` chooses a song when asked for new music (may be
     // empty). Returns what was understood and done, one line each.
-    QString applyWishes(const QString& prompt, const std::function<QString()>& pickMusic = {});
+    // ask(kind) is called when a wish needs something from the user: "music",
+    // "background", "logo" (a file) or "text" (the words); "" = not given.
+    QString applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask = {});
     class ChangeItPanel* changePanel() const { return m_changePanel; }
     // Auto Edit speech: what is said in each video (Whisper word timings,
     // cached per file); empty for clips without speech.
@@ -398,6 +400,18 @@ private:
     void readAutoTweaks(AutoEditRequest& r) const;
     void showChangePanel(const QString& result);
     QString rebuildAutoEdit(const AutoEditRequest& r, const QString& text, int lengthCheck, bool styleResult);
+    // The look (step 3): background, text behind the people, effects,
+    // particles, logo, movement. Returns notes (e.g. a missing model).
+    QString applyAutoExtras(const AutoEditRequest& r, bool withMotion = true);
+    // Changes only the look (no new edit unless the movement changes). One undo step.
+    QString changeLook(const AutoEditRequest& r, const QString& text);
+    // Asks for what a wish needs: a file ("music", "background", "logo") or the words ("text").
+    QString askForLook(const QString& kind);
+    // The people of a clip as a mask video / image (made once, cached).
+    // Returns an error, or "" with the mask's media id.
+    QString ensurePeopleMask(const QString& mediaId, QString* maskId);
+    double behindTextY(const QVector<std::pair<Clip, QString>>& clips, QSize canvas, QSizeF box, bool vertical) const;
+    QString m_extrasNote;
     QStringList talkSentencesOnTimeline() const;
     QHash<QString, QString> m_talkText;
     QStringList m_talkLines;

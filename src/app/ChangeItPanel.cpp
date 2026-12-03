@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -69,6 +70,72 @@ ChangeItPanel::ChangeItPanel(QWidget* parent)
                          {tr("Change…"), AutoChange::MusicChange},
                          {tr("Off"), AutoChange::MusicOff}});
     addRow(tr("Style"), {{tr("Try another style"), AutoChange::OtherStyle}});
+
+    // The look: each choice is said in words, as if typed (one way of working).
+    auto say = [this](QPushButton* b, const QString& words) {
+        connect(b, &QPushButton::clicked, this, [this, words] { emit promptRequested(words); });
+    };
+    auto menuButton = [&](const QString& text, const QVector<std::pair<QString, QString>>& items) {
+        auto* b = new QPushButton(text, this);
+        auto* menu = new QMenu(b);
+        for (const auto& [label, words] : items) {
+            if (label.isEmpty()) {
+                menu->addSeparator();
+                continue;
+            }
+            const QString w = words;
+            connect(menu->addAction(label), &QAction::triggered, this, [this, w] { emit promptRequested(w); });
+        }
+        b->setMenu(menu);
+        m_buttons << b;
+        return b;
+    };
+    auto* behind = new QPushButton(tr("Text behind…"), this);
+    behind->setToolTip(tr("Big words behind the people (needs the people model)."));
+    say(behind, QStringLiteral("text behind me"));
+    m_buttons << behind;
+    auto* background = menuButton(tr("Background"), {{tr("Blur it"), QStringLiteral("blur the background")},
+                                                     {tr("Plain colour"), QStringLiteral("plain background")},
+                                                     {tr("Picture or video…"), QStringLiteral("new background")},
+                                                     {QString(), QString()},
+                                                     {tr("The original"), QStringLiteral("original background")}});
+    background->setToolTip(tr("Changes what is behind the people (needs the people model)."));
+    auto* logo = new QPushButton(tr("Logo…"), this);
+    say(logo, QStringLiteral("add my logo"));
+    m_buttons << logo;
+    auto* effect = menuButton(tr("Effect"), {{tr("Black and white"), QStringLiteral("black and white")},
+                                             {tr("Vintage"), QStringLiteral("vintage look")},
+                                             {tr("Warm"), QStringLiteral("warm colours")},
+                                             {tr("Cool"), QStringLiteral("cool colours")},
+                                             {tr("Brighter"), QStringLiteral("brighter")},
+                                             {tr("Glow"), QStringLiteral("glow")},
+                                             {tr("Dark edges"), QStringLiteral("dark edges")},
+                                             {tr("Film grain"), QStringLiteral("film grain")},
+                                             {QString(), QString()},
+                                             {tr("No effects"), QStringLiteral("no effects")}});
+    auto* particles = menuButton(tr("Particles"), {{tr("Confetti"), QStringLiteral("add confetti")},
+                                                   {tr("Snow"), QStringLiteral("add snow")},
+                                                   {tr("Sparkles"), QStringLiteral("add sparkles")},
+                                                   {tr("Embers"), QStringLiteral("add embers")},
+                                                   {tr("Dust"), QStringLiteral("add dust")},
+                                                   {tr("Rain"), QStringLiteral("add rain")},
+                                                   {tr("Bubbles"), QStringLiteral("add bubbles")},
+                                                   {tr("Stars"), QStringLiteral("add stars")},
+                                                   {QString(), QString()},
+                                                   {tr("None"), QStringLiteral("no particles")}});
+    auto* motion = menuButton(tr("Movement"), {{tr("Slow zoom"), QStringLiteral("slow zoom")},
+                                               {tr("Camera shake"), QStringLiteral("camera shake")},
+                                               {QString(), QString()},
+                                               {tr("Still"), QStringLiteral("no movement")}});
+    grid->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Look")), this), row, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    grid->addWidget(behind, row, 1);
+    grid->addWidget(background, row, 2);
+    grid->addWidget(logo, row, 3);
+    ++row;
+    grid->addWidget(effect, row, 1);
+    grid->addWidget(particles, row, 2);
+    grid->addWidget(motion, row, 3);
+    ++row;
     root->addLayout(grid);
 
     auto* undo = new QPushButton(tr("Undo last change"), this);

@@ -2,6 +2,8 @@
 #include "AiService.h"
 #include "AppSettings.h"
 #include "ClipAnalysis.h"
+#include "Compositor.h"
+#include "RenderContext.h"
 #include "AutoEditShow.h"
 #include "LayerContent.h"
 #include "MainWindow.h"
@@ -20,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QPainter>
 #include <QProcess>
 #include <QTemporaryDir>
 
@@ -624,8 +627,9 @@ TEST(EditWishes, UnderstandsEverydayWords)
     EXPECT_EQ(kinds("make it vertical for TikTok"), QVector<K>{K::Format});
     EXPECT_EQ(kinds("make it for youtube"), QVector<K>{K::Format});
     EXPECT_EQ(kinds("undo"), QVector<K>{K::Undo});
-    EXPECT_EQ(kinds("put text behind them"), QVector<K>{K::NotYet});
-    EXPECT_EQ(kinds("change the background to a beach"), QVector<K>{K::NotYet});
+    EXPECT_EQ(kinds("put text behind them"), QVector<K>{K::TextBehind});
+    EXPECT_EQ(kinds("change the background to a beach"), QVector<K>{K::Background});
+    EXPECT_EQ(kinds("add some stickers"), QVector<K>{K::NotYet});
     EXPECT_EQ(kinds("make it purple elephants dance"), QVector<K>{K::Unknown});
 
     const QVector<EditWish> len = understandWishes("make it 30 seconds");
@@ -733,5 +737,250 @@ TEST(MainWindow, TypedChangesOnATalk)
     EXPECT_EQ(p->undoStack()->index(), now);
     EXPECT_TRUE(w.applyWishes("undo").contains("Undone"));
     AppSettings::global()->setAiModelPath("whisper-small", before);
+    QFile::remove(p->filePath());
+}
+
+TEST(EditWishes, UnderstandsTheLook)
+{
+    using K = EditWish::Kind;
+    const EditWish behind = understandWishes("put \"MEAL PLAN\" behind me").value(0);
+    EXPECT_EQ(behind.kind, K::TextBehind);
+    EXPECT_EQ(behind.text.toStdString(), "MEAL PLAN");
+    EXPECT_EQ(understandWishes("add MEAL PLAN behind them").value(0).text.toStdString(), "MEAL PLAN") << "capitals count as the words";
+    EXPECT_EQ(understandWishes("text behind me saying Day One").value(0).text.toStdString(), "Day One");
+    const EditWish shortly = understandWishes("put \"GO\" behind him for 5 seconds").value(0);
+    EXPECT_EQ(shortly.seconds, 5);
+    EXPECT_EQ(understandWishes("remove the text behind them").value(0).kind, K::NoTextBehind);
+
+    // The user's own words, earlier: "remove this bg and text add to behind them".
+    const QVector<EditWish> own = understandWishes("remove this bg and text add to behind them");
+    ASSERT_EQ(own.size(), 2);
+    EXPECT_EQ(own[0].kind, K::Background);
+    EXPECT_EQ(own[0].background, 2);
+    EXPECT_EQ(own[1].kind, K::TextBehind);
+    EXPECT_TRUE(own[1].text.isEmpty()) << "asks for the words";
+
+    EXPECT_EQ(understandWishes("blur the background").value(0).background, 1);
+    const EditWish green = understandWishes("make the background green").value(0);
+    EXPECT_EQ(green.background, 2);
+    EXPECT_EQ(green.colour, 0xFF34C759u);
+    EXPECT_EQ(understandWishes("background #102030").value(0).colour, 0xFF102030u);
+    EXPECT_EQ(understandWishes("use my own picture as the background").value(0).background, 3);
+    EXPECT_EQ(understandWishes("put the original background back").value(0).background, 0);
+    EXPECT_EQ(understandWishes("background music quieter").value(0).kind, K::MusicQuieter) << "not the picture";
+    EXPECT_NE(understandWishes("remove the background noise").value(0).kind, K::Background);
+
+    const EditWish logo = understandWishes("add my logo bottom left").value(0);
+    EXPECT_EQ(logo.kind, K::Logo);
+    EXPECT_EQ(logo.corner, 2);
+    EXPECT_EQ(understandWishes("logo").value(0).corner, 1) << "top right unless asked";
+    EXPECT_EQ(understandWishes("remove the watermark").value(0).kind, K::NoLogo);
+
+    auto effect = [](const QString& p) { const EditWish w = understandWishes(p).value(0); return w.kind == K::Effect ? w.text : QString(); };
+    EXPECT_EQ(effect("make it black and white").toStdString(), "bw") << "\"and\" inside a name does not split";
+    EXPECT_EQ(effect("B&W please").toStdString(), "bw");
+    EXPECT_EQ(effect("give it a vintage look").toStdString(), "vintage");
+    EXPECT_EQ(effect("warmer colours").toStdString(), "warm");
+    EXPECT_EQ(effect("add a glow").toStdString(), "glow");
+    EXPECT_EQ(effect("film grain").toStdString(), "grain");
+    EXPECT_TRUE(understandWishes("remove the glow").value(0).off);
+    EXPECT_EQ(understandWishes("no effects").value(0).kind, K::NoEffects);
+    EXPECT_EQ(understandWishes("add some effects").value(0).kind, K::Unknown) << "asks which";
+
+    EXPECT_EQ(understandWishes("add confetti").value(0).text.toStdString(), "confetti");
+    EXPECT_EQ(understandWishes("make it snow").value(0).text.toStdString(), "snow");
+    const EditWish noSnow = understandWishes("no snow").value(0);
+    EXPECT_EQ(noSnow.kind, K::Particles);
+    EXPECT_TRUE(noSnow.text.isEmpty());
+
+    EXPECT_EQ(understandWishes("slow zoom").value(0).text.toStdString(), "zoom");
+    EXPECT_EQ(understandWishes("add camera shake").value(0).text.toStdString(), "shake");
+    EXPECT_EQ(understandWishes("no movement").value(0).kind, K::Motion);
+    EXPECT_TRUE(understandWishes("keep it still").value(0).text.isEmpty());
+    EXPECT_EQ(understandWishes("slow motion").value(0).kind, K::NotYet);
+
+    // Mixed with the earlier kinds.
+    QVector<K> k;
+    for (const EditWish& w : understandWishes("blur the background, put \"HELLO\" behind them and make the captions yellow"))
+        k << w.kind;
+    EXPECT_EQ(k, (QVector<K>{K::Background, K::TextBehind, K::CaptionColour}));
+}
+
+namespace {
+int trackIndex(const Project& p, const QString& name)
+{
+    const QVector<Track>& t = p.timeline()->tracks();
+    for (int i = 0; i < t.size(); ++i)
+        if (t[i].name == name && !t[i].clips.isEmpty())
+            return i;
+    return -1;
+}
+} // namespace
+
+TEST(MainWindow, TheLookByAsking)
+{
+    const QString seg = QStringLiteral("D:/devtools/models/pphumanseg/human_segmentation_pphumanseg_2023mar.onnx");
+    const QString samples = QStringLiteral("D:/devtools/opencv-4.14.0/opencv/sources/samples/data/");
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().available() || !QFileInfo::exists(seg) || !QFileInfo::exists(samples + "basketball1.png"))
+        GTEST_SKIP() << "AI plugin, people model or sample pictures not available";
+    const QString before = AppSettings::global()->aiModelPath("pphumanseg");
+    AppSettings::global()->setAiModelPath("pphumanseg", seg);
+    QTemporaryDir dir;
+    QImage logoImg(200, 100, QImage::Format_ARGB32);
+    logoImg.fill(0xFFFF0000);
+    const QString logo = QDir(dir.path()).filePath("logo.png");
+    ASSERT_TRUE(logoImg.save(logo));
+
+    AutoEditRequest r;
+    r.files = {samples + "basketball1.png", samples + "lena.jpg", samples + "basketball2.png"};
+    r.format = 1;
+    r.showEditing = false;
+    ASSERT_TRUE(w.autoEdit(r));
+    Project* p = w.project();
+    QStringList asked;
+    auto ask = [&](const QString& kind) {
+        asked << kind;
+        return kind == "logo" ? logo : QString();
+    };
+
+    int steps = p->undoStack()->index();
+    QElapsedTimer t;
+    t.start();
+    const QString answer = w.applyWishes("blur the background and put \"HELLO\" behind them", ask);
+    std::cout << "[ info ] " << answer.toStdString() << " (" << t.elapsed() << " ms)" << std::endl;
+    EXPECT_EQ(p->undoStack()->index(), steps + 1) << "one request = one undo step";
+    const int bg = trackIndex(*p, "Background"), behind = trackIndex(*p, "Text behind"), people = trackIndex(*p, "People"),
+              mask = trackIndex(*p, "People mask");
+    ASSERT_GE(bg, 0) << answer.toStdString();
+    EXPECT_LT(bg, behind);
+    EXPECT_LT(behind, people);
+    EXPECT_EQ(mask, people + 1) << "the mask is the layer right above the people";
+    const QVector<Track> tracks = p->timeline()->tracks();
+    ASSERT_EQ(tracks[people].clips.size(), tracks[mask].clips.size());
+    for (int i = 0; i < tracks[people].clips.size(); ++i) {
+        const Clip& person = tracks[people].clips[i];
+        const Clip& m = tracks[mask].clips[i];
+        EXPECT_EQ(LayerLook::fromJson(person.look).matte, MatteMode::Luma);
+        EXPECT_EQ(person.start, m.start);
+        EXPECT_EQ(person.duration, m.duration);
+        ASSERT_NE(p->findMedia(m.mediaId), nullptr);
+        EXPECT_TRUE(QFileInfo::exists(p->findMedia(m.mediaId)->path));
+    }
+    EXPECT_EQ(TextStyle::fromJson(tracks[behind].clips.first().content).text.toStdString(), "HELLO");
+
+    // The people are drawn over the words: the frame with the people layer differs from the one without.
+    const Clip first = tracks[people].clips.first();
+    const Flicks at = first.start + first.duration / 2;
+    const QSize canvas(p->settings().width / 2, p->settings().height / 2);
+    Compositor comp;
+    const QImage withPeople = comp.render(*buildRenderContext(*p, {}, false), at, canvas);
+    {
+        QVector<Track> noPeople = tracks;
+        noPeople[people].hidden = noPeople[mask].hidden = true;
+        Project copy;
+        copy.setSettings(p->settings());
+        for (const MediaItem& m : p->media())
+            copy.insertMedia(copy.mediaCount(), m);
+        copy.timeline()->setTracks(noPeople);
+        const QImage without = comp.render(*buildRenderContext(copy, {}, false), at, canvas);
+        long diff = 0;
+        for (int y = 0; y < canvas.height(); y += 2)
+            for (int x = 0; x < canvas.width(); x += 2)
+                diff += std::abs(qGray(withPeople.pixel(x, y)) - qGray(without.pixel(x, y))) > 30;
+        std::cout << "[ info ] pixels changed by the people layer: " << diff * 4 << std::endl;
+        EXPECT_GT(diff, 200);
+        withPeople.save(QDir(dir.path()).filePath("look.png"));
+        if (qEnvironmentVariableIsSet("MF_KEEP_LOOK"))
+            withPeople.save(qEnvironmentVariable("MF_KEEP_LOOK"));
+    }
+
+    // More at once, then take parts away.
+    steps = p->undoStack()->index();
+    const QString answer2 = w.applyWishes("black and white, add confetti and my logo top left", ask);
+    std::cout << "[ info ] " << answer2.toStdString() << std::endl;
+    EXPECT_EQ(p->undoStack()->index(), steps + 1);
+    EXPECT_TRUE(asked.contains("logo"));
+    ASSERT_GE(trackIndex(*p, "Effects"), 0);
+    ASSERT_GE(trackIndex(*p, "Particles"), 0);
+    const int logoTrack = trackIndex(*p, "Logo");
+    ASSERT_GE(logoTrack, 0);
+    for (int i = logoTrack + 1; i < p->timeline()->tracks().size(); ++i)
+        EXPECT_NE(p->timeline()->tracks()[i].type, TrackType::Video) << "the logo is above every picture";
+    const Clip& logoClip = p->timeline()->tracks()[logoTrack].clips.first();
+    EXPECT_LT(logoClip.props.value(prop::PosX).value, 0);
+    EXPECT_LT(logoClip.props.value(prop::PosY).value, 0);
+    EXPECT_GE(trackIndex(*p, "People"), 0) << "the earlier look stays";
+    EXPECT_GT(trackIndex(*p, "Effects"), trackIndex(*p, "People mask"));
+
+    w.applyWishes("no effects, original background", ask);
+    EXPECT_LT(trackIndex(*p, "Effects"), 0);
+    EXPECT_LT(trackIndex(*p, "Background"), 0);
+    EXPECT_GE(trackIndex(*p, "Text behind"), 0);
+    EXPECT_GE(trackIndex(*p, "People"), 0) << "the words are still behind the people";
+    w.applyWishes("remove the text behind them", ask);
+    EXPECT_LT(trackIndex(*p, "People"), 0) << "nothing left for the people layer to do";
+    EXPECT_GE(trackIndex(*p, "Particles"), 0);
+    EXPECT_TRUE(w.applyWishes("undo").contains("Undone"));
+    EXPECT_GE(trackIndex(*p, "Text behind"), 0);
+
+    // Without the people model it says what is needed, and the rest still happens.
+    AppSettings::global()->setAiModelPath("pphumanseg", QString());
+    const QString answer3 = w.applyWishes("blur the background and add snow", ask);
+    std::cout << "[ info ] " << answer3.toStdString() << std::endl;
+    EXPECT_TRUE(answer3.contains("people model")) << answer3.toStdString();
+    AppSettings::global()->setAiModelPath("pphumanseg", before);
+    QFile::remove(p->filePath());
+}
+
+// A real talking video (set MF_REAL_VOICE): the look on it, with frames saved to MF_KEEP_LOOK_DIR.
+TEST(MainWindow, TheLookOnARealVideo)
+{
+    const QString file = qEnvironmentVariable("MF_REAL_VOICE");
+    const QString seg = QStringLiteral("D:/devtools/models/pphumanseg/human_segmentation_pphumanseg_2023mar.onnx");
+    const QString model = whisperModel();
+    if (file.isEmpty() || !QFileInfo::exists(file) || model.isEmpty() || !QFileInfo::exists(seg))
+        GTEST_SKIP() << "set MF_REAL_VOICE to a talking video";
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().available())
+        GTEST_SKIP() << "AI plugin not available";
+    const QString beforeSeg = AppSettings::global()->aiModelPath("pphumanseg");
+    const QString beforeWhisper = AppSettings::global()->aiModelPath("whisper-small");
+    AppSettings::global()->setAiModelPath("pphumanseg", seg);
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    AutoEditRequest r;
+    r.files = {file};
+    r.format = 2;
+    r.length = 1;
+    r.showEditing = false;
+    QElapsedTimer t;
+    t.start();
+    ASSERT_TRUE(w.autoEdit(r));
+    std::cout << "[ perf ] Auto Edit: " << t.elapsed() / 1000 << " s" << std::endl;
+    Project* p = w.project();
+    t.restart();
+    const QString answer = w.applyWishes("blur the background and put \"MEAL PLAN\" behind me");
+    std::cout << "[ info ] " << answer.toStdString() << std::endl;
+    std::cout << "[ perf ] the look (first time, with the people mask): " << t.elapsed() / 1000 << " s" << std::endl;
+    ASSERT_GE(trackIndex(*p, "People"), 0);
+    t.restart();
+    const QString answer2 = w.applyWishes("black and white and add dust");
+    std::cout << "[ info ] " << answer2.toStdString() << " (" << t.elapsed() << " ms)" << std::endl;
+    const QString out = qEnvironmentVariable("MF_KEEP_LOOK_DIR");
+    if (!out.isEmpty()) {
+        QDir().mkpath(out);
+        const RenderContextPtr ctx = buildRenderContext(*p, {}, false);
+        Compositor comp;
+        const QSize canvas(p->settings().width / 2, p->settings().height / 2);
+        for (double s : {1.5, 4.0, 10.0})
+            comp.render(*ctx, time::fromSeconds(s), canvas).save(QDir(out).filePath(QStringLiteral("look-%1s.png").arg(s)));
+        w.applyWishes("undo");
+        const RenderContextPtr ctx2 = buildRenderContext(*p, {}, false);
+        comp.render(*ctx2, time::fromSeconds(1.5), canvas).save(QDir(out).filePath(QStringLiteral("look-colour-1.5s.png")));
+    }
+    AppSettings::global()->setAiModelPath("pphumanseg", beforeSeg);
+    AppSettings::global()->setAiModelPath("whisper-small", beforeWhisper);
     QFile::remove(p->filePath());
 }

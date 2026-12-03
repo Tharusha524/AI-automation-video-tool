@@ -106,6 +106,40 @@ const QVector<std::pair<const char*, quint32>>& colours()
     return c;
 }
 
+// The look: effects, particles and movement by everyday words.
+struct LookWord {
+    const char* id;
+    std::initializer_list<const char*> words;
+    const char* name;
+};
+const std::initializer_list<LookWord>& effectWords()
+{
+    static const std::initializer_list<LookWord> e{
+        {"bw", {"blackandwhite", "b&w", "b/w", "bw", "monochrome", "grayscale", "greyscale", "mono", "noir"}, "black and white"},
+        {"vintage", {"vintage", "retro", "old film", "old-school", "old school", "film look", "old"}, "vintage"},
+        {"warm", {"warm", "warmer", "golden", "sunny", "orange tone"}, "warm colours"},
+        {"cool", {"cool", "cooler", "cold", "colder", "blue tone", "bluish"}, "cool colours"},
+        {"bright", {"brighter", "bright", "lighter", "too dark", "more light"}, "brighter"},
+        {"glow", {"glow", "glowing", "dreamy", "soft glow", "bloom"}, "glow"},
+        {"vignette", {"vignette", "dark edges", "darker edges", "dark corners"}, "dark edges (vignette)"},
+        {"grain", {"grain", "grainy", "film grain", "noise"}, "film grain"}};
+    return e;
+}
+const std::initializer_list<LookWord>& particleWords()
+{
+    static const std::initializer_list<LookWord> p{
+        {"confetti", {"confetti", "celebration", "party popper"}, "confetti"},
+        {"snow", {"snow", "snowing", "snowflakes", "snowflake", "snowy"}, "snow"},
+        {"sparks", {"sparks", "spark", "sparkle", "sparkles", "sparkly", "glitter", "particles"}, "sparkles"},
+        {"embers", {"embers", "ember", "fire", "fiery", "flames"}, "embers"},
+        {"dust", {"dust", "dusty", "floating dust"}, "dust"},
+        {"rain", {"rain", "raining", "rainy", "raindrops"}, "rain"},
+        {"bubbles", {"bubbles", "bubble"}, "bubbles"},
+        {"stars", {"stars", "star", "starry", "twinkle", "twinkles"}, "stars"}};
+    return p;
+}
+bool hasAny(const QString& c, std::initializer_list<const char*> words) { return has(c, words); }
+
 enum class Subject { None, Captions, Music };
 
 bool aboutCaptions(const QString& c) { return has(c, {"caption", "captions", "subtitle", "subtitles", "subs", "text", "words", "letters"}); }
@@ -137,7 +171,9 @@ QStringList wishExamples()
             QStringLiteral("remove sentence 3"), QStringLiteral("cut the part about the weather"),
             QStringLiteral("start with the part about the gym"), QStringLiteral("music quieter"),
             QStringLiteral("make it vertical for TikTok"), QStringLiteral("title \"MEAL PLAN\""),
-            QStringLiteral("try another style"), QStringLiteral("undo")};
+            QStringLiteral("try another style"), QStringLiteral("blur the background"),
+            QStringLiteral("put \"MEAL PLAN\" behind me"), QStringLiteral("black and white"), QStringLiteral("add confetti"),
+            QStringLiteral("logo top left"), QStringLiteral("slow zoom"), QStringLiteral("undo")};
 }
 
 QVector<EditWish> understandWishes(const QString& prompt)
@@ -158,6 +194,8 @@ QVector<EditWish> understandWishes(const QString& prompt)
         last = m.capturedEnd();
     }
     work += p.mid(last);
+    static const QRegularExpression bw(QStringLiteral(R"(\bblack\s*(?:and|&|n)\s*white\b)"), QRegularExpression::CaseInsensitiveOption);
+    work.replace(bw, QStringLiteral("blackandwhite"));
     static const QRegularExpression split(QStringLiteral(R"(\s*(?:,|;|\.(?:\s|$)|\band then\b|\bthen\b|\balso\b|\band\b|\bplus\b)\s*)"),
                                           QRegularExpression::CaseInsensitiveOption);
     const QStringList clauses = work.split(split, Qt::SkipEmptyParts);
@@ -228,14 +266,168 @@ QVector<EditWish> understandWishes(const QString& prompt)
             }
         }
 
-        // Text or people in front of / behind things, new backgrounds, objects, effects: next step.
-        if (has(c, {"behind", "in front of", "background", "backgrounds", "bg", "green screen", "sticker", "stickers",
-                    "emoji", "logo", "object", "objects", "effect", "effects", "animation", "animations", "animate",
-                    "shake", "glow", "confetti", "sparkle", "sparkles", "particles", "filter", "zoom", "transition",
-                    "transitions", "slow motion", "slow-mo", "speed up", "colour grade", "color grade"}) &&
+        // Text behind the people.
+        const bool behindWord = has(c, {"behind", "in back of"}) && !has(c, {"background"});
+        // (Unquoted words count as text when they are written in capitals: add MEAL PLAN behind me.)
+        static const QRegularExpression capitals(QStringLiteral(R"(\b[A-Z][A-Z0-9'!]+(?:\s+[A-Z0-9'!]+)*\s+(?:behind|BEHIND)\b)"));
+        if (behindWord && (!quote.isEmpty() || capitals.match(raw).hasMatch() ||
+                           has(c, {"text", "word", "words", "title", "name", "write", "writing", "saying", "says", "letters"}))) {
+            if (removeWord(c) && quote.isEmpty()) {
+                out << make(Kind::NoTextBehind, QStringLiteral("No text behind the people"));
+                continue;
+            }
+            QString t = quote;
+            if (t.isEmpty()) {
+                // add MEAL PLAN behind me / behind them saying MEAL PLAN
+                static const QRegularExpression before(QStringLiteral(R"(^(?:please\s+)?(?:add|put|write|place|show|type)\s+(?:the\s+)?(?:(?:text|word|words|title)\s+)?(.+?)\s+(?:behind|in back of)\b)"),
+                                                       QRegularExpression::CaseInsensitiveOption);
+                static const QRegularExpression after(QStringLiteral(R"(\b(?:saying|that says|which says|reading|says|:)\s+(.+)$)"),
+                                                      QRegularExpression::CaseInsensitiveOption);
+                const QString r = raw.trimmed();
+                if (const auto m = after.match(r); m.hasMatch())
+                    t = m.captured(1).trimmed();
+                else if (const auto m2 = before.match(r); m2.hasMatch())
+                    t = m2.captured(1).trimmed();
+                static const QRegularExpression vague(QStringLiteral(R"(^(?:a|an|some|the|my|big)?\s*(?:text|word|words|title|something|it|name)?$)"),
+                                                      QRegularExpression::CaseInsensitiveOption);
+                static const QRegularExpression forSecs(QStringLiteral(R"(\s+for\s+.*$)"), QRegularExpression::CaseInsensitiveOption);
+                t.remove(forSecs);
+                if (vague.match(t).hasMatch())
+                    t.clear();
+            }
+            EditWish w = make(Kind::TextBehind, t.isEmpty() ? QStringLiteral("Text behind the people")
+                                                            : QStringLiteral("“%1” behind the people").arg(shown(t)));
+            w.text = t;
+            if (has(c, {"for"}))
+                w.seconds = secondsIn(c);
+            out << w;
+            continue;
+        }
+
+        // Background (not "background music").
+        if (has(c, {"background", "backgrounds", "bg", "backdrop", "behind me", "behind them", "behind him", "behind her"}) &&
+            !has(c, {"background music", "bg music", "bgm", "noise", "sound", "sounds", "voice"}) && !aboutMusic(c)) {
+            EditWish w = make(Kind::Background, QString());
+            static const QRegularExpression hex(QStringLiteral(R"(#([0-9a-f]{6})\b)"));
+            const auto hm = hex.match(c);
+            quint32 colour = hm.hasMatch() ? 0xFF000000u | hm.captured(1).toUInt(nullptr, 16) : 0;
+            QString colourName = hm.hasMatch() ? QStringLiteral("#") + hm.captured(1) : QString();
+            for (const auto& [name, argb] : colours())
+                if (!colour && has(c, {name})) {
+                    colour = argb;
+                    colourName = QString::fromLatin1(name);
+                }
+            if (has(c, {"blur", "blurry", "blurred", "blurring", "soft", "out of focus", "bokeh"})) {
+                w.background = 1;
+                w.understood = QStringLiteral("Blur the background");
+            } else if (colour) {
+                w.background = 2;
+                w.colour = colour;
+                w.understood = QStringLiteral("A %1 background").arg(colourName);
+            } else if (has(c, {"original", "normal", "real", "restore", "back to", "keep", "as it was", "put back", "bring back"})) {
+                w.background = 0;
+                w.understood = QStringLiteral("The original background");
+            } else if (has(c, {"picture", "photo", "image", "video", "file", "my own", "custom", "change", "replace", "another",
+                               "new", "different", "swap", "beach", "city", "studio", "add"})) {
+                w.background = 3;
+                w.text = quote;
+                w.understood = QStringLiteral("A new background (a picture or video)");
+            } else if (removeWord(c) || has(c, {"plain", "simple", "clean", "solid"})) {
+                w.background = 2;
+                w.understood = QStringLiteral("Remove the background (plain colour)");
+            } else {
+                w.background = 1;
+                w.understood = QStringLiteral("Blur the background");
+            }
+            out << w;
+            continue;
+        }
+
+        // Logo / watermark.
+        if (has(c, {"logo", "watermark", "brand", "branding"})) {
+            if (removeWord(c)) {
+                out << make(Kind::NoLogo, QStringLiteral("No logo"));
+                continue;
+            }
+            EditWish w = make(Kind::Logo, QString());
+            const bool left = has(c, {"left"}), bottom = has(c, {"bottom", "lower", "down"});
+            w.corner = (bottom ? 2 : 0) + (left ? 0 : 1);
+            static const char* cornerNames[] = {"top left", "top right", "bottom left", "bottom right"};
+            w.text = quote;
+            w.understood = QStringLiteral("Logo in the %1 corner").arg(QString::fromLatin1(cornerNames[w.corner]));
+            out << w;
+            continue;
+        }
+
+        if (!aboutMusic(c) && !aboutCaptions(c)) {
+            // Effects.
+            if (has(c, {"no effects", "no effect", "no filter", "no filters", "remove the effects", "remove effects",
+                        "remove the filter", "remove the filters", "normal colours", "normal colors", "original colours", "original colors"})) {
+                out << make(Kind::NoEffects, QStringLiteral("No effects"));
+                continue;
+            }
+            const LookWord* effect = nullptr;
+            for (const LookWord& e : effectWords())
+                if (!effect && hasAny(c, e.words))
+                    effect = &e;
+            if (effect && !(QLatin1String(effect->id) == QLatin1String("vintage") && has(c, {"old"}) && !has(c, {"look", "style", "film", "feel", "make it"}))) {
+                EditWish w = make(Kind::Effect, QString());
+                w.text = QString::fromLatin1(effect->id);
+                w.off = removeWord(c);
+                w.understood = (w.off ? QStringLiteral("Remove %1") : QStringLiteral("Effect: %1")).arg(QString::fromLatin1(effect->name));
+                out << w;
+                continue;
+            }
+            // Particles.
+            const LookWord* particle = nullptr;
+            for (const LookWord& p : particleWords())
+                if (!particle && hasAny(c, p.words))
+                    particle = &p;
+            if (particle) {
+                EditWish w = make(Kind::Particles, QString());
+                if (removeWord(c)) {
+                    w.understood = QStringLiteral("No %1").arg(QString::fromLatin1(particle->name));
+                } else {
+                    w.text = QString::fromLatin1(particle->id);
+                    w.understood = QStringLiteral("Add %1").arg(QString::fromLatin1(particle->name));
+                }
+                out << w;
+                continue;
+            }
+            // Movement.
+            if (!has(c, {"slow motion", "slow-mo", "slowmo"})) {
+                const bool shake = has(c, {"shake", "shaky", "shaking", "camera shake", "handheld"});
+                const bool zoom = has(c, {"zoom", "zooming", "zoom in", "ken burns", "movement", "moving", "motion", "move", "dynamic", "push in"});
+                if (shake || zoom) {
+                    EditWish w = make(Kind::Motion, QString());
+                    if (removeWord(c) || has(c, {"still", "steady", "static"})) {
+                        w.understood = QStringLiteral("No movement");
+                    } else {
+                        w.text = shake ? QStringLiteral("shake") : QStringLiteral("zoom");
+                        w.understood = shake ? QStringLiteral("Camera shake") : QStringLiteral("Slow zoom");
+                    }
+                    out << w;
+                    continue;
+                }
+                if (has(c, {"still", "steady", "static", "stop moving", "no movement"})) {
+                    out << make(Kind::Motion, QStringLiteral("No movement"));
+                    continue;
+                }
+            }
+            if (has(c, {"effect", "effects", "filter", "filters"})) {
+                EditWish w = make(Kind::Unknown, QStringLiteral("Which effect? black and white, vintage, warm, cool, bright, glow, dark edges, film grain"));
+                w.text = raw.trimmed();
+                out << w;
+                continue;
+            }
+        }
+
+        // Things Auto Edit can't do yet.
+        if (has(c, {"in front of", "green screen", "sticker", "stickers", "emoji", "emojis", "object", "objects", "shape", "shapes",
+                    "arrow", "arrows", "animation", "animations", "animate", "transition", "transitions", "slow motion", "slow-mo",
+                    "slowmo", "speed up", "colour grade", "color grade"}) &&
             !has(c, {"background music"})) {
-            EditWish w = make(Kind::NotYet, QStringLiteral("“%1”: effects, backgrounds and objects come in the next update")
-                                                 .arg(shown(raw.trimmed())));
+            EditWish w = make(Kind::NotYet, QStringLiteral("“%1”: Auto Edit can't do this yet").arg(shown(raw.trimmed())));
             w.text = raw.trimmed();
             out << w;
             continue;

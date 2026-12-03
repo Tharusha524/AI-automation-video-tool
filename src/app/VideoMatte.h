@@ -29,4 +29,12 @@ VideoMatteResult matteVideo(AiService& ai, const QString& modelPath, const QStri
                             const QString& outPath, QSize maxSize, const std::function<void(int)>& progress = {},
                             const std::atomic<bool>* cancel = nullptr, bool people = false);
 
+// Where the people are, as a small black-and-white video (white = person):
+// used as a luma matte over the original picture, so the person keeps the
+// full picture quality ("text behind people", new backgrounds). `longSide`
+// limits the mask size; 50/60 fps videos get a mask at half the frame rate.
+VideoMatteResult peopleMaskVideo(AiService& ai, const QString& modelPath, const QString& videoPath, const QString& outPath,
+                                 int longSide = 640, const std::function<void(int)>& progress = {},
+                                 const std::atomic<bool>* cancel = nullptr);
+
 } // namespace mf

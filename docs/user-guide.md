@@ -48,8 +48,16 @@ Everything shown is what was really done. Use **1× / 2× / 4×** to speed it up
 - *the music is too loud* · *use a different song* · *no music*
 - *make it vertical for TikTok* · *make it for YouTube* · *make it a product ad* · *try another style*
 - *title "MEAL PLAN"* · *remove the title* · *undo*
+- *put "MEAL PLAN" behind me* (big words behind the people; *for 5 seconds* for a short time) · *remove the text behind them*
+- *blur the background* · *make the background green* (or *#102030*) · *use my own picture as the background* · *remove the background* (plain colour) · *put the original background back*
+- *black and white* · *vintage look* · *warmer colours* · *cool colours* · *brighter* · *add a glow* · *dark edges* · *film grain* · *no effects*
+- *add confetti* · *make it snow* · *add sparkles* · *embers*, *dust*, *rain*, *bubbles*, *stars* · *no snow*
+- *add my logo bottom left* (it asks for the picture; top right unless you say) · *remove the logo*
+- *slow zoom* · *camera shake* · *no movement*
 
-It understands everyday English editing words (offline, instantly; no AI model needed). Backgrounds, objects and effects ("put the text behind them") are not possible yet: it says so.
+It understands everyday English editing words (offline, instantly; no AI model needed). Words in "quotes" stay exactly as typed; words in CAPITALS work too (*add MEAL PLAN behind me*). Stickers, shapes, transitions and slow motion are not possible yet: it says so.
+
+**Text behind people and new backgrounds** need the people model (**Tools → AI Model Manager → PP-HumanSeg**, free for commercial use). The first time, it finds the people in every frame of the clip (a few minutes for a long 4K phone video; a photo takes a second). This is saved, so later changes to the text, the background or the colours take about a second. The person keeps the full picture quality: only *where* the person is comes from the model. On the timeline this is a few named tracks above the video: *Background*, *Text behind*, *People* (the video again, cut out by the *People mask* track above it), then *Effects*, *Particles* and *Logo*. The words are placed where the head covers a part of them, not all.
 
 Or click a button:
 
@@ -57,6 +65,7 @@ Or click a button:
 - **Captions**: *Bigger*, *Smaller*, *Higher*, *Lower*, *On / Off*.
 - **Music**: *Quieter*, *Louder*, *Change…* (pick another song; the cuts follow its beat), *Off*.
 - **Style**: *Try another style*.
+- **Look**: *Text behind…* (asks for the words), *Background* (blur / plain colour / picture or video… / the original), *Logo…*, *Effect*, *Particles*, *Movement* (slow zoom / camera shake / still).
 
 Each click is one change you can undo (*Undo last change* or Ctrl+Z); the whole Auto Edit is also one undo step. Your changes are kept when the video is made again (for example, bigger captions stay bigger after *Shorter*).
 
