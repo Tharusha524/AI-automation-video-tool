@@ -13,6 +13,7 @@
 #include "Flicks.h"
 #include "MediaItem.h"
 #include "TemplateEngine.h"
+#include "SpeechCuts.h"
 
 #include <QDialog>
 #include <QFutureWatcher>
@@ -53,6 +54,8 @@ struct TemplateRequest {
     bool preferPeople = false;              // moments / clips with (smiling) faces first (face model)
     bool askStory = true;                   // show the story order before making the video (interactive)
     bool autoMode = false;                  // Auto Edit: no notes window, no auto-play (the caller shows the result)
+    QHash<QString, SpeechWords> speech;     // file -> spoken words (never cut inside a word)
+    QStringList keepSound;                  // files whose own sound is kept
     double sceneSeconds = 0;                // 0 = template default
     QString look;                           // "" = template default
     bool newProject = true;

@@ -603,10 +603,15 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
             if (avail < c.duration && warnings)
                 *warnings << QStringLiteral("\"%1\" is shorter than its scene; its last frame is held.").arg(m->displayName());
             const auto best = sc.in->moments.constFind(c.mediaId);
-            if (best != sc.in->moments.constEnd() && best->valid)
+            const bool analysed = best != sc.in->moments.constEnd() && best->valid;
+            if (analysed)
                 c.sourceIn = std::clamp<Flicks>(best->bestStart(c.duration), 0, std::max<Flicks>(0, avail - c.duration));
             else
                 c.sourceIn = std::clamp<Flicks>(avail / 10, 0, std::max<Flicks>(0, avail - c.duration));
+            // Speech: both ends in pauses, never inside a word.
+            if (const auto words = sc.in->speech.constFind(c.mediaId); words != sc.in->speech.constEnd() && !words->isEmpty())
+                c.sourceIn = speechAwareStart(*words, analysed ? &*best : nullptr, c.sourceIn, c.duration, avail).start;
+            out->withAudio = sc.in->keepSound.contains(c.mediaId) && m->info.hasAudio;
         }
         // Fitting: media is shown "contained" in the canvas by default.
         const QSizeF native = m->info.width > 0 ? QSizeF(m->info.width, m->info.height) : sc.canvas;
@@ -838,6 +843,44 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
                         end = sc.beats->beats[beatPos];
                 }
                 end = snapFrame(end, sc.frame);
+                // Speech: if every part of this length would cut a word, try
+                // a slightly longer scene (the next beats, or up to +3 s).
+                if (const auto words = in.speech.constFind(items[i]); words != in.speech.constEnd() && !words->isEmpty()) {
+                    const MediaItem* m = project.findMedia(items[i]);
+                    const auto an = in.moments.constFind(items[i]);
+                    const ClipAnalysis* a = an != in.moments.constEnd() && an->valid ? &*an : nullptr;
+                    if (m && m->type == MediaType::Video) {
+                        const Flicks avail = m->info.duration;
+                        auto costOf = [&](Flicks e) {
+                            const Flicks len = e - t;
+                            const Flicks pref = a ? a->bestStart(len) : avail / 10;
+                            return speechAwareStart(*words, a, pref, len, avail).penalty +
+                                   0.12 * time::toSeconds(e - end);
+                        };
+                        double bestCost = costOf(end);
+                        Flicks bestEnd = end;
+                        int extraBeats = 0;
+                        for (int k = 1; k <= 12 && bestCost > 0.05; ++k) {
+                            Flicks e = end + k * kFlicksPerSecond / 4;
+                            if (beatPos >= 0) {
+                                if (k > 3 || beatPos + k >= sc.beats->beats.size())
+                                    break;
+                                e = sc.beats->beats[beatPos + k];
+                            }
+                            e = snapFrame(e, sc.frame);
+                            if (e - t > avail || e - end > 3 * kFlicksPerSecond)
+                                break;
+                            const double c = costOf(e);
+                            if (c < bestCost - 0.05) {
+                                bestCost = c;
+                                bestEnd = e;
+                                extraBeats = beatPos >= 0 ? k : 0;
+                            }
+                        }
+                        end = bestEnd;
+                        beatPos += extraBeats;
+                    }
+                }
                 for (const QJsonValue& lv : layers) {
                     Placed p;
                     if (instantiate(lv.toObject(), sc, t, end, &p, &r.warnings))
@@ -965,6 +1008,10 @@ GeneratorResult generateVideo(const TemplateDef& tpl, const GeneratorInput& in, 
         a.content = {};
         a.look = {};
         a.parentId.clear();
+        // Short fades: no click where the sound starts or stops.
+        for (const QString& f : {prop::FadeIn, prop::FadeOut})
+            if (!a.props.contains(f))
+                a.props[f].value = std::min(0.12, time::toSeconds(a.duration) / 4);
         for (Track& tr : tracks)
             for (Clip& v : tr.clips)
                 if (v.id == p.clip.id)

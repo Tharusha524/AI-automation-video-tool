@@ -109,6 +109,11 @@ public:
     // option on. Returns false if nothing could be made (or cancelled).
     bool autoEdit(const AutoEditRequest& request);
     QString lastAutoEditStyle() const { return m_lastAutoStyle; }
+    // Auto Edit speech: what is said in each video (Whisper word timings,
+    // cached per file); empty for clips without speech.
+    QHash<QString, SpeechWords> listenToClips(const QStringList& mediaIds, bool* cancelled);
+    // Captions from the kept speech of the clips on the timeline (one track).
+    int addSpeechCaptions(const QHash<QString, SpeechWords>& speech);
     // Tests: play the Auto Edit show even when not interactive, at this speed.
     void setAutoEditShowForTests(double speed) { m_autoShowSpeed = speed; m_forceAutoShow = true; }
     int lastAutoEditShowSteps() const { return m_lastShowSteps; }
@@ -366,6 +371,7 @@ private:
         QStringList notes;
     } m_createReport;
     void showAutoEditing(const AutoEditRequest& r, const TemplateDef& tpl, const QString& why, const QStringList& ids);
+    QHash<QString, SpeechWords> m_autoSpeech; // media id -> words (last Auto Edit)
     double m_autoShowSpeed = 1.0;
     bool m_forceAutoShow = false;
     int m_lastShowSteps = 0;

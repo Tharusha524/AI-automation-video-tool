@@ -4,6 +4,7 @@
 #include "LayerContent.h"
 #include "MediaItem.h"
 #include "Project.h"
+#include "Subtitles.h"
 
 #include <QButtonGroup>
 #include <QHBoxLayout>
@@ -128,12 +129,14 @@ QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& pr
     };
 
     // 1. Music, and its beat.
-    QVector<Ref> music, pictures, linkedSound, graphics, titles, looks;
+    QVector<Ref> music, pictures, linkedSound, graphics, titles, captions, looks;
     for (const Ref& r : all) {
         if (r.type == TrackType::Audio)
             (mediaType(r.clip) == MediaType::Audio || r.clip.linkId.isEmpty() ? music : linkedSound).push_back(r);
         else if (r.clip.kind == ClipKind::Media)
             pictures.push_back(r);
+        else if (r.clip.kind == ClipKind::Text && r.clip.content.contains(QLatin1String(kSubtitleKey)))
+            captions.push_back(r);
         else if (r.clip.kind == ClipKind::Text)
             titles.push_back(r);
         else if (r.clip.kind == ClipKind::Adjustment)
@@ -170,6 +173,11 @@ QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& pr
               if (mediaType(r.clip) == MediaType::Video)
                   what += QStringLiteral(" (best part %1-%2)")
                               .arg(mmss(r.clip.sourceIn), mmss(r.clip.sourceIn + Flicks(double(r.clip.duration) * r.clip.speed)));
+              for (const Ref& s : linkedSound)
+                  if (!r.clip.linkId.isEmpty() && s.clip.linkId == r.clip.linkId) {
+                      what += QStringLiteral(" + voice");
+                      break;
+                  }
               else if (animatesScale(r.clip))
                   what += QStringLiteral(" (slow zoom)");
               return what;
@@ -229,6 +237,14 @@ QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& pr
           },
           QStringLiteral("%1 more texts"));
 
+    // 5b. Captions (one step: made together from the speech).
+    if (!captions.isEmpty()) {
+        for (const Ref& r : captions)
+            put(r.trackId, r.clip);
+        step(EditAction::Kind::Captions, captions.first(),
+             QStringLiteral("Captions from the speech: %1 lines").arg(captions.size()));
+    }
+
     // 6. Effects on the pictures.
     group(EditAction::Kind::Effect, withEffects, [&](const Ref& r) { put(r.trackId, r.clip); },
           [&](const Ref& r) { return QStringLiteral("Effect: %1").arg(effectNames(LayerLook::fromJson(r.clip.look))); },
@@ -247,7 +263,8 @@ QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& pr
     return out;
 }
 
-QStringList clipNotes(const ClipAnalysis& a, bool isVideo, const Clip* used, const QString& leftOut, const QString& storyRole)
+QStringList clipNotes(const ClipAnalysis& a, bool isVideo, const Clip* used, const QString& leftOut, const QString& storyRole,
+                      int spokenWords)
 {
     QStringList lines;
     if (!a.valid || a.samples.isEmpty())
@@ -296,6 +313,8 @@ QStringList clipNotes(const ClipAnalysis& a, bool isVideo, const Clip* used, con
                      .arg(smile > 0.5 ? QStringLiteral(", smiling") : QString());
     if (isVideo && a.cuts.size() > 0)
         lines << QStringLiteral("• %1 shots in this clip").arg(a.cuts.size() + 1);
+    if (spokenWords > 0)
+        lines << QStringLiteral("✓ Speech: %1 words, kept (cuts only in pauses)").arg(spokenWords);
     if (!storyRole.isEmpty())
         lines << QStringLiteral("• Story: %1").arg(storyRole);
     if (used) {

@@ -18,9 +18,11 @@
 
 #include "BeatDetector.h"
 #include "ClipAnalysis.h"
+#include "SpeechCuts.h"
 #include "Timeline.h"
 
 #include <QHash>
+#include <QSet>
 #include <QImage>
 #include <QJsonObject>
 #include <QSize>
@@ -82,6 +84,13 @@ struct GeneratorInput {
     // Scene length factor per media id in repeated sections (story importance;
     // 1 = the template's length). With music the scene keeps whole bars.
     QHash<QString, double> sceneWeights;
+    // Speech (optional): word timings per media id (source time). Videos
+    // with speech are never cut inside a word: their part moves to the
+    // pauses and a scene may grow a little (to the next beat) so a sentence
+    // can finish.
+    QHash<QString, SpeechWords> speech;
+    // Videos whose own sound is kept (linked audio clip under the picture).
+    QSet<QString> keepSound;
 };
 
 struct GeneratorResult {

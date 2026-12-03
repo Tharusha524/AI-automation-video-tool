@@ -44,6 +44,7 @@ add_executable(mf_tests
     test_faces.cpp
     test_people_matte.cpp
     test_translation.cpp
+    test_auto_edit.cpp
 )
 target_include_directories(mf_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/ai)
 target_link_libraries(mf_tests PRIVATE mf_ui mf_effects mf_automation mf_export mf_ffmpeg Qt6::Test GTest::gtest)

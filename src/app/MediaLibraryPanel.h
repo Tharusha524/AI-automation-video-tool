@@ -25,6 +25,9 @@ public:
     QStringList selectedIds() const;
     QString currentId() const;
     void selectId(const QString& id);
+    // Where this media item's tile is (panel coordinates), scrolled into view
+    // first; empty if it is not shown (e.g. hidden by the search filter).
+    QRect itemRect(const QString& id);
     QListView* view() const { return m_view; }
 
 signals:

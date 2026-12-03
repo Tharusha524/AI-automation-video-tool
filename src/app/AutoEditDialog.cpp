@@ -54,6 +54,13 @@ AutoEditDialog::AutoEditDialog(QWidget* parent) : QDialog(parent)
     form->addRow(tr("Music"), musicRow);
     form->addRow(tr("Title"), m_title);
     form->addRow(tr("Format"), m_format);
+    m_speech = new QCheckBox(tr("Keep what people say (their voice; never cut in the middle of a word)"), this);
+    m_speech->setChecked(true);
+    m_captions = new QCheckBox(tr("Add captions from the speech"), this);
+    m_captions->setChecked(true);
+    connect(m_speech, &QCheckBox::toggled, m_captions, [this](bool on) { m_captions->setEnabled(on && m_speech->isEnabled()); });
+    form->addRow(tr("Speech"), m_speech);
+    form->addRow(QString(), m_captions);
     m_show = new QCheckBox(tr("Show me how it edits (you can skip it any time)"), this);
     m_show->setChecked(true);
     form->addRow(QString(), m_show);
@@ -111,6 +118,18 @@ void AutoEditDialog::addFiles(const QStringList& files)
 
 void AutoEditDialog::setShowEditing(bool on) { m_show->setChecked(on); }
 
+void AutoEditDialog::setSpeechAvailable(bool available, const QString& why)
+{
+    m_speech->setEnabled(available);
+    m_captions->setEnabled(available && m_speech->isChecked());
+    if (!available) {
+        m_speech->setChecked(false);
+        m_captions->setChecked(false);
+        m_speech->setToolTip(why);
+        m_captions->setToolTip(why);
+    }
+}
+
 void AutoEditDialog::update() { m_go->setEnabled(m_list->count() > 0); }
 
 void AutoEditDialog::dragEnterEvent(QDragEnterEvent* e)
@@ -137,6 +156,8 @@ AutoEditRequest AutoEditDialog::request() const
     r.title = m_title->text().trimmed();
     r.format = m_format->currentIndex();
     r.showEditing = m_show->isChecked();
+    r.speech = m_speech->isEnabled() && m_speech->isChecked();
+    r.captions = r.speech && m_captions->isChecked();
     return r;
 }
 

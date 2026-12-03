@@ -105,6 +105,10 @@ static void initAboutResources() { Q_INIT_RESOURCE(about); }
 
 namespace mf {
 
+namespace {
+Clip subtitleClip(const SubtitleSegment& s, QSize canvas);
+} // namespace
+
 // ------------------------------------------------------- video background removal
 struct MainWindow::VideoMatteJob {
     QString clipId, mediaId, outPath, name;
@@ -2036,6 +2040,11 @@ void MainWindow::onAutoEdit()
     warmUpAi(QStringLiteral("understand"), configuredModel(m_settings, QStringLiteral("understand")));
     warmUpAi(QStringLiteral("faces"), configuredModel(m_settings, QStringLiteral("faces")));
     dlg.setShowEditing(m_settings.autoEditShow());
+    {
+        const bool whisper = !configuredModel(m_settings, QStringLiteral("subtitles")).isEmpty();
+        dlg.setSpeechAvailable(whisper && ai().available(),
+                               !whisper ? tr("Needs the Whisper model (Tools → AI Model Manager).") : ai().status());
+    }
     if (dlg.exec() == QDialog::Accepted) {
         const AutoEditRequest r = dlg.request();
         m_settings.setAutoEditShow(r.showEditing);
@@ -2383,6 +2392,11 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
 {
     if (r.files.isEmpty())
         return false;
+    QElapsedTimer phase;
+    phase.start();
+    auto lap = [&phase](const char* what) {
+        qInfo().noquote() << QStringLiteral("Auto Edit timing: %1 %2 ms").arg(QString::fromLatin1(what)).arg(phase.restart());
+    };
     // 1. A project to work in (a new one unless the open one is empty).
     if (!m_project || m_project->timeline()->duration() > 0) {
         ProjectSettings ps;
@@ -2428,9 +2442,11 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
         warn(tr("Auto Edit"), tr("None of the files could be opened as a video or a photo."));
         return false;
     }
+    lap("import");
     // 3. What do the clips show? (CLIP, when set up; cached for the next step.)
     bool cancelled = false;
     const QHash<QString, ClipAnalysis> analyses = analyseClips(ids, true, &cancelled);
+    lap("analysis");
     if (cancelled)
         return false;
     QVector<QHash<QString, double>> perClip;
@@ -2465,6 +2481,14 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
                 l /= sum;
             perClip << logits;
         }
+    }
+    // 3b. What people say (Whisper, when set up): kept, never cut inside a word.
+    m_autoSpeech.clear();
+    if (r.speech) {
+        m_autoSpeech = listenToClips(ids, &cancelled);
+        if (cancelled)
+            return false;
+        lap("speech");
     }
     const AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
     TemplateDef tpl;
@@ -2507,6 +2531,11 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     req.preferPeople = !configuredModel(m_settings, QStringLiteral("faces")).isEmpty();
     req.askStory = false;
     req.autoMode = true;
+    for (auto it = m_autoSpeech.cbegin(); it != m_autoSpeech.cend(); ++it)
+        if (const MediaItem* m = m_project->findMedia(it.key()); m && it.value().size() >= 2) {
+            req.speech[m->path] = it.value();
+            req.keepSound << m->path;
+        }
     req.newProject = false;
     req.canvas = tpl.canvas;
     req.fps = tpl.fps;
@@ -2519,6 +2548,23 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     m_lastAutoStyle = tpl.id;
     if (!createFromTemplate(req))
         return false;
+    lap("make the video");
+    // Captions, and the music lowered while people speak.
+    if (!req.keepSound.isEmpty()) {
+        if (r.captions)
+            addSpeechCaptions(m_autoSpeech);
+        QStringList music;
+        for (const Track& t : m_project->timeline()->tracks())
+            if (t.type == TrackType::Audio)
+                for (const Clip& c : t.clips)
+                    if (const MediaItem* m = m_project->findMedia(c.mediaId); m && m->type == MediaType::Audio)
+                        music << c.id;
+        if (!music.isEmpty())
+            duckMusicUnderVoice(music);
+        m_contextTimer.stop();
+        rebuildRenderContext();
+    }
+    lap("captions and music level");
     m_lastShowSteps = 0;
     if (r.showEditing && (m_interactive || m_forceAutoShow))
         showAutoEditing(r, tpl, choice.why, ids);
@@ -2528,6 +2574,169 @@ bool MainWindow::autoEdit(const AutoEditRequest& r)
     if (m_interactive)
         m_engine->play();
     return true;
+}
+
+QHash<QString, SpeechWords> MainWindow::listenToClips(const QStringList& mediaIds, bool* cancelled)
+{
+    QHash<QString, SpeechWords> out;
+    const QString model = configuredModel(m_settings, QStringLiteral("subtitles"));
+    if (model.isEmpty() || !ai().available())
+        return out;
+    const QDir cacheDir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("speech")));
+    QDir().mkpath(cacheDir.path());
+    struct Job {
+        QString id, path, cacheFile;
+        Flicks duration = 0;
+        SpeechWords words;
+        bool done = false;
+    };
+    QVector<Job> jobs;
+    for (const QString& id : mediaIds) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m || m->missing || m->type != MediaType::Video || !m->info.hasAudio)
+            continue;
+        const QFileInfo fi(m->path);
+        const QString key = QStringLiteral("%1|%2|%3|%4").arg(fi.absoluteFilePath()).arg(fi.size())
+                                .arg(fi.lastModified().toMSecsSinceEpoch()).arg(QFileInfo(model).fileName() + QFileInfo(model).dir().dirName());
+        Job j{id, m->path, cacheDir.filePath(QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex()) +
+                                             QStringLiteral(".json")),
+              m->info.duration};
+        QFile f(j.cacheFile);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+            if (o.value("version").toInt() == 2) {
+                j.words = speechFromJson(o.value("words").toArray());
+                j.done = true;
+            }
+        }
+        jobs.push_back(j);
+    }
+    int todo = 0;
+    for (const Job& j : jobs)
+        todo += !j.done;
+    if (todo > 0) {
+        const auto freeModels = qScopeGuard([this] { releaseAiModels(); });
+        // Whisper works on 30 s blocks, so short clips are joined into one
+        // recording (1 s of silence between them) and heard in one go.
+        const bool ok = runBusy(tr("Listening to what people say (%n clip(s))…", nullptr, todo), 100,
+                                [&](std::atomic<int>& done, const std::atomic<bool>& cancel) {
+            struct Part { int job; std::size_t offset, length; QVector<std::pair<Flicks, Flicks>> quiet; };
+            constexpr std::size_t kRate = 16000, kGap = 16000, kMaxBatch = 16000 * 600; // <= 10 min per run
+            std::vector<float> batch;
+            QVector<Part> parts;
+            auto hear = [&]() {
+                if (parts.isEmpty())
+                    return true;
+                const AiService::Transcript t =
+                    ai().transcribe(model, batch, QStringLiteral("auto"), [&](int p) { done = std::min(99, p); }, &cancel, 1);
+                if (t.cancelled || cancel)
+                    return false;
+                if (!t.ok)
+                    qWarning().noquote() << "Auto Edit speech:" << t.error;
+                for (const Part& part : parts) {
+                    const Flicks from = Flicks(part.offset) * kFlicksPerSecond / Flicks(kRate);
+                    const Flicks to = Flicks(part.offset + part.length) * kFlicksPerSecond / Flicks(kRate);
+                    QVector<SubtitleSegment> mine;
+                    for (const SubtitleSegment& seg : t.segments)
+                        if ((seg.start + seg.end) / 2 >= from && (seg.start + seg.end) / 2 < to)
+                            mine.push_back({std::max<Flicks>(0, seg.start - from), std::min(to, seg.end) - from, seg.text});
+                    Job& j = jobs[part.job];
+                    j.words = wordsFromSegments(mine);
+                    alignWordsToPauses(j.words, part.quiet);
+                }
+                batch.clear();
+                parts.clear();
+                return true;
+            };
+            for (int i = 0; i < jobs.size() && !cancel; ++i) {
+                Job& j = jobs[i];
+                if (j.done)
+                    continue;
+                // Only clips with something like speech go to Whisper.
+                Flicks spoken = 0;
+                for (const auto& [a, b] : detectSpeech(j.path, 0, j.duration, &cancel))
+                    spoken += b - a;
+                if (spoken < kFlicksPerSecond)
+                    continue;
+                const std::vector<float> audio = extractSpeechAudio(j.path, 0, j.duration, &cancel);
+                if (audio.empty())
+                    continue;
+                if (!parts.isEmpty() && batch.size() + audio.size() > kMaxBatch && !hear())
+                    break;
+                parts.push_back({i, batch.size(), audio.size(), quietParts(audio)});
+                batch.insert(batch.end(), audio.begin(), audio.end());
+                batch.insert(batch.end(), kGap, 0.0f);
+            }
+            if (!cancel)
+                hear();
+            if (cancel)
+                return;
+            for (Job& j : jobs) {
+                if (j.done)
+                    continue;
+                j.done = true;
+                QFile f(j.cacheFile);
+                if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                    f.write(QJsonDocument(QJsonObject{{"version", 2}, {"words", speechToJson(j.words)}}).toJson(QJsonDocument::Compact));
+            }
+            done = 100;
+        });
+        if (!ok) {
+            if (cancelled)
+                *cancelled = true;
+            return out;
+        }
+    }
+    for (const Job& j : jobs)
+        if (j.words.size() >= 2) {
+            out.insert(j.id, j.words);
+            qInfo().noquote() << QStringLiteral("Auto Edit speech: %1 words in %2").arg(j.words.size()).arg(QFileInfo(j.path).fileName());
+        }
+    return out;
+}
+
+int MainWindow::addSpeechCaptions(const QHash<QString, SpeechWords>& speech)
+{
+    if (!m_project || speech.isEmpty())
+        return 0;
+    // Sound clips under the pictures that are kept: their words, in timeline time.
+    QVector<SubtitleSegment> lines;
+    for (const Track& t : m_project->timeline()->tracks()) {
+        if (t.type != TrackType::Audio)
+            continue;
+        for (const Clip& c : t.clips) {
+            const auto w = speech.constFind(c.mediaId);
+            if (w == speech.constEnd() || !c.enabled)
+                continue;
+            const Flicks from = c.sourceIn, to = c.sourceIn + c.sourceSpan();
+            SpeechWords inClip;
+            for (const SpokenWord& word : *w)
+                if (word.end > from && word.start < to) {
+                    SpokenWord tw = word;
+                    tw.start = std::clamp(c.timelineTime(std::max(word.start, from)), c.start, c.end());
+                    tw.end = std::clamp(c.timelineTime(std::min(word.end, to)), c.start, c.end());
+                    if (tw.end > tw.start)
+                        inClip << tw;
+                }
+            for (SubtitleSegment s : captionLines(inClip)) {
+                s.end = std::min(s.end, c.end()); // never past the clip
+                lines << s;
+            }
+        }
+    }
+    std::sort(lines.begin(), lines.end(), [](const SubtitleSegment& a, const SubtitleSegment& b) { return a.start < b.start; });
+    for (int i = 0; i + 1 < lines.size(); ++i)
+        lines[i].end = std::min(lines[i].end, lines[i + 1].start);
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const SubtitleSegment& s) { return s.end - s.start < kFlicksPerSecond / 5; }),
+                lines.end());
+    if (lines.isEmpty())
+        return 0;
+    const QSize canvas(m_project->settings().width, m_project->settings().height);
+    QVector<Clip> clips;
+    for (const SubtitleSegment& s : lines)
+        clips.push_back(subtitleClip(s, canvas));
+    timeline_ops::addTrackWithClips(*m_project, tr("Captions"), clips);
+    return int(lines.size());
 }
 
 void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tpl, const QString& why, const QStringList& ids)
@@ -2557,8 +2766,9 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
         s.title = tr("Checking \u201C%1\u201D").arg(m->displayName());
         s.picture = m_thumbs->getOrCreate(*m);
         s.lines = clipNotes(m_createReport.moments.value(id), m->type == MediaType::Video, firstUse(id),
-                            m_createReport.leftOut.value(id), m_createReport.roles.value(id));
-        s.seconds = 0.7 + 0.32 * s.lines.size();
+                            m_createReport.leftOut.value(id), m_createReport.roles.value(id),
+                            int(m_autoSpeech.value(id).size()));
+        s.seconds = (0.7 + 0.32 * s.lines.size()) * std::clamp(8.0 / std::max<qsizetype>(1, ids.size()), 0.35, 1.0);
         steps << s;
     }
     // 2. The choices.
@@ -2587,39 +2797,62 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
             s.lines << tr("• Order: best clips first, no repeats");
         if (!m_createReport.leftOut.isEmpty())
             s.lines << tr("✗ Left out: %n clip(s) (bad or duplicate)", nullptr, int(m_createReport.leftOut.size()));
+        int speaking = 0;
+        for (const QString& id : ids)
+            speaking += m_autoSpeech.value(id).size() >= 2;
+        if (speaking > 0)
+            s.lines << tr("✓ Speech in %n clip(s): voices kept, cuts only in pauses", nullptr, speaking);
         if (m_createReport.bpm > 0)
             s.lines << tr("♪ Music at %1 BPM: every cut on the beat").arg(m_createReport.bpm, 0, 'f', 0);
+        if (speaking > 0 && m_createReport.bpm > 0)
+            s.lines << tr("♪ Music lowered while people speak");
         else if (r.music.isEmpty())
             s.lines << tr("• No music: even scene lengths");
         s.lines << tr("• Transitions, titles and colour from the style");
         s.seconds = 0.9 + 0.5 * s.lines.size();
         steps << s;
     }
-    // 3. The edit, on the real timeline.
+    // 3. The edit, on the real timeline: every clip its own step (quicker
+    //    when there are many), the timeline scrolls with the cursor.
+    const double pace = std::clamp(16.0 / std::max<qsizetype>(1, actions.size()), 0.3, 1.0);
     for (const EditAction& a : actions) {
         ShowStep s;
         s.kind = ShowStep::Kind::Edit;
         s.phase = 2;
         s.title = a.caption;
         const bool drag = a.kind == EditAction::Kind::Clip || a.kind == EditAction::Kind::Music;
-        s.seconds = drag ? 1.5 : 1.15;
+        s.seconds = (drag ? 1.5 : 1.15) * pace;
         const QString trackId = a.trackId;
         const Flicks st = a.start, en = a.end;
         const bool atEdge = a.kind == EditAction::Kind::Transition;
         s.to = [this, tl, trackId, st, en, atEdge] {
-            const QRect area = tl->areaFor(trackId, st, en);
-            if (area.isEmpty() || !tl->isVisible())
+            if (!tl->isVisible())
+                return rect().center();
+            QRect area = tl->areaFor(trackId, st, en);
+            const int left = TimelineWidget::kHeaderWidth + 8, right = tl->width() - 8;
+            if (!area.isEmpty() && (area.left() < left || area.left() > right - 40)) {
+                tl->setScrollTime(std::max<Flicks>(0, st - tl->visibleDuration() / 3)); // follow the edit
+                area = tl->areaFor(trackId, st, en);
+            }
+            if (area.isEmpty())
                 return rect().center();
             QPoint p = atEdge ? QPoint(area.left() + 4, area.center().y()) : area.center();
-            p.setX(std::clamp(p.x(), TimelineWidget::kHeaderWidth + 8, std::max(TimelineWidget::kHeaderWidth + 8, tl->width() - 8)));
+            p.setX(std::clamp(p.x(), left, std::max(left, right)));
             return tl->mapTo(this, p);
         };
+        QString mediaId;
+        if (const Clip* c = m_project->timeline()->findClip(a.clipId))
+            mediaId = c->mediaId;
         if (drag && m_library && m_library->isVisible())
-            s.from = [this] { return m_library->mapTo(this, QPoint(m_library->width() / 2, std::min(110, m_library->height() / 2))); };
+            s.from = [this, mediaId] {
+                const QRect tile = m_library->itemRect(mediaId); // the clip's own picture
+                if (!tile.isEmpty())
+                    return m_library->mapTo(this, tile.center());
+                return m_library->mapTo(this, QPoint(m_library->width() / 2, std::min(110, m_library->height() / 2)));
+            };
         if (a.kind == EditAction::Kind::Clip)
-            if (const Clip* c = m_project->timeline()->findClip(a.clipId))
-                if (const MediaItem* m = m_project->findMedia(c->mediaId))
-                    s.picture = m_thumbs->getOrCreate(*m);
+            if (const MediaItem* m = m_project->findMedia(mediaId))
+                s.picture = m_thumbs->getOrCreate(*m);
         const QVector<Track> after = a.after;
         const Flicks len = en - st;
         const Flicks seekTo = a.kind == EditAction::Kind::Title ? st + std::min<Flicks>(len / 2, Flicks(1.5 * kFlicksPerSecond))
@@ -2662,6 +2895,18 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
     m_contextTimer.stop();
     rebuildRenderContext();
     m_engine->seek(0);
+    // The whole finished video in view; long ones zoomed so clips stay big
+    // enough to follow (about 40 s in view, the timeline scrolls along).
+    {
+        const double lane = double(std::max(200, tl->width() - TimelineWidget::kHeaderWidth - 20));
+        Flicks end = 0;
+        for (const Track& t : finished)
+            for (const Clip& c : t.clips)
+                end = std::max(end, c.end());
+        const double total = std::max(1.0, time::toSeconds(end));
+        tl->setPixelsPerSecond(std::max(lane / total, lane / 40.0), TimelineWidget::kHeaderWidth);
+        tl->setScrollTime(0);
+    }
     auto cardArea = [this] {
         QWidget* mon = m_monitorTabs;
         if (!mon || !mon->isVisible())
@@ -2673,6 +2918,7 @@ void MainWindow::showAutoEditing(const AutoEditRequest& r, const TemplateDef& tp
         m_project->timeline()->setTracks(finished); // always the complete edit (also after Skip)
         m_contextTimer.stop();
         rebuildRenderContext();
+        tl->zoomToFit();
         m_engine->seek(0);
     });
 }
@@ -2758,6 +3004,12 @@ bool MainWindow::createFromTemplate(const TemplateRequest& req)
     in.colours = req.colours;
     in.beatSync = req.beatSync;
     in.sceneSeconds = req.sceneSeconds;
+    for (auto it = req.speech.cbegin(); it != req.speech.cend(); ++it)
+        if (const QString id = idFor(it.key()); !id.isEmpty())
+            in.speech[id] = it.value();
+    for (const QString& f : req.keepSound)
+        if (const QString id = idFor(f); !id.isEmpty())
+            in.keepSound.insert(id);
     in.look = req.look;
     for (auto it = req.files.cbegin(); it != req.files.cend(); ++it)
         if (const QString id = idFor(it.value()); !id.isEmpty())

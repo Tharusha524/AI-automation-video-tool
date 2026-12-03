@@ -18,6 +18,8 @@ struct AutoEditRequest {
     QString title;       // optional (never invented)
     int format = 0;      // 0 automatic, 1 landscape 16:9, 2 vertical 9:16
     bool showEditing = true; // show the editing step by step
+    bool speech = true;      // keep what people say: their voice, no cuts inside words (Whisper)
+    bool captions = true;    // captions from the speech
 };
 
 class AutoEditDialog : public QDialog {
@@ -27,6 +29,8 @@ public:
     AutoEditRequest request() const;
     void addFiles(const QStringList& files);
     void setShowEditing(bool on);
+    // Speech options need the Whisper model; `why` explains when they don't.
+    void setSpeechAvailable(bool available, const QString& why);
 
 protected:
     void dragEnterEvent(class QDragEnterEvent* e) override;
@@ -39,6 +43,8 @@ private:
     QLineEdit* m_title = nullptr;
     QComboBox* m_format = nullptr;
     QCheckBox* m_show = nullptr;
+    QCheckBox* m_speech = nullptr;
+    QCheckBox* m_captions = nullptr;
     QPushButton* m_go = nullptr;
 };
 

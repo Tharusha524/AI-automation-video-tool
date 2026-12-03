@@ -1,0 +1,303 @@
+// Auto Edit: speech-aware cutting, captions, and the step-by-step show with many clips.
+#include "AiService.h"
+#include "AppSettings.h"
+#include "AutoEditShow.h"
+#include "LayerContent.h"
+#include "MainWindow.h"
+#include "MediaLibraryPanel.h"
+#include "Project.h"
+#include "SpeechCuts.h"
+#include "Subtitles.h"
+#include "TemplateEngine.h"
+#include "TemplateWizard.h"
+#include "TestMedia.h"
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <iostream>
+
+using namespace mf;
+
+namespace {
+constexpr Flicks S = kFlicksPerSecond;
+Flicks ms(int v) { return Flicks(v) * S / 1000; }
+
+// "Hello there. How are you today?"  (two sentences, a pause between them)
+SpeechWords sampleWords()
+{
+    return {{ms(500), ms(800), "Hello"}, {ms(850), ms(1200), "there."},
+            {ms(1900), ms(2050), "How"}, {ms(2250), ms(2400), "are"}, {ms(2450), ms(2550), "you"},
+            {ms(2600), ms(3100), "today?"}};
+}
+
+// Real speech (Windows System.Speech) on a test picture: 0-? s.
+QString speechVideo()
+{
+    const QString f = QDir(test::media().dir).filePath("speech_clip.mp4");
+    if (QFileInfo::exists(f))
+        return f;
+    const QString wav = QDir(test::media().dir).filePath("speech_auto_edit.wav");
+    if (!QFileInfo::exists(wav)) {
+        const QString script = QStringLiteral("Add-Type -AssemblyName System.Speech; "
+                                              "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                                              "$s.Rate = 0; $s.SetOutputToWaveFile('%1'); "
+                                              "$s.Speak('Hello and welcome to our holiday. We spent a week by the sea. "
+                                              "The weather was wonderful every single day. Thank you for watching.'); $s.Dispose()")
+                                   .arg(QDir::toNativeSeparators(wav));
+        QProcess p;
+        p.start(QStringLiteral("powershell.exe"), {"-NoProfile", "-NonInteractive", "-Command", script});
+        p.waitForFinished(60000);
+    }
+    QProcess p;
+    p.start(QStringLiteral(MF_TEST_FFMPEG_EXE),
+            {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=480x270:r=25:d=12", "-i", wav,
+             "-filter_complex", "[1]apad=whole_dur=12[a]", "-map", "0:v", "-map", "[a]", "-t", "12",
+             "-c:v", "libopenh264", "-b:v", "1200k", "-c:a", "aac", "-ar", "48000", f});
+    p.waitForFinished(120000);
+    return f;
+}
+
+QString whisperModel()
+{
+    const QString m = QStringLiteral("D:/devtools/models/whisper-small/model.bin");
+    return QFileInfo::exists(m) ? m : QString();
+}
+} // namespace
+
+// ---------------------------------------------------------------- speech rules (pure)
+TEST(SpeechCuts, NeverInsideAWord)
+{
+    const SpeechWords w = sampleWords();
+    EXPECT_EQ(cutPenalty(w, ms(100)), 0) << "before all speech";
+    EXPECT_EQ(cutPenalty(w, ms(3600)), 0) << "after all speech";
+    EXPECT_EQ(cutPenalty(w, ms(1550)), 0) << "the pause after a sentence";
+    EXPECT_GE(cutPenalty(w, ms(1000)), 0.9) << "the middle of \"there\"";
+    EXPECT_GE(cutPenalty(w, ms(1230)), 0.5) << "too close to a word (timings are not exact)";
+    EXPECT_GT(cutPenalty(w, ms(2150)), 0) << "between two words of one phrase";
+    EXPECT_LT(cutPenalty(w, ms(2150)), 0.5);
+}
+
+TEST(SpeechCuts, PartMovesToThePauses)
+{
+    const SpeechWords w = sampleWords();
+    // A 2 s part wanted at 1.0 s would cut "there" and "today?": it moves.
+    const SpeechWindow win = speechAwareStart(w, nullptr, ms(1000), 2 * S, 10 * S);
+    EXPECT_LT(win.penalty, 0.5) << "both ends in pauses";
+    EXPECT_LT(cutPenalty(w, win.start), 0.5);
+    EXPECT_LT(cutPenalty(w, win.start + 2 * S), 0.5);
+    // No speech: the wanted start stays.
+    EXPECT_EQ(speechAwareStart({}, nullptr, ms(1000), 2 * S, 10 * S).start, ms(1000));
+}
+
+TEST(SpeechCuts, CaptionLinesAreShortAndDoNotOverlap)
+{
+    const QVector<SubtitleSegment> lines = captionLines(sampleWords(), 32);
+    ASSERT_EQ(lines.size(), 2) << "one line per sentence";
+    EXPECT_EQ(lines[0].text, "Hello there.");
+    EXPECT_EQ(lines[1].text, "How are you today?");
+    EXPECT_LE(lines[0].end, lines[1].start);
+    EXPECT_GE(lines[0].end - lines[0].start, ms(700));
+    // A long run of words breaks at maxChars.
+    SpeechWords many;
+    for (int i = 0; i < 20; ++i)
+        many.push_back({ms(300 * i), ms(300 * i + 250), QStringLiteral("word%1").arg(i)});
+    for (const SubtitleSegment& s : captionLines(many, 24))
+        EXPECT_LE(s.text.size(), 24);
+}
+
+TEST(SpeechCuts, WordsFromWhisperPieces)
+{
+    const QVector<SubtitleSegment> seg = {{ms(0), ms(300), " Hello"}, {ms(300), ms(350), ","},
+                                          {ms(400), ms(700), " [MUSIC]"}, {ms(800), ms(1100), " world."}};
+    const SpeechWords w = wordsFromSegments(seg);
+    ASSERT_EQ(w.size(), 2);
+    EXPECT_EQ(w[0].text, "Hello,");
+    EXPECT_EQ(w[1].text, "world.");
+    EXPECT_EQ(speechFromJson(speechToJson(w)).size(), 2);
+}
+
+// ---------------------------------------------------------------- engine
+TEST(SpeechCuts, GeneratedVideoKeepsSpeechAndCutsInPauses)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    QTemporaryDir dir;
+    ASSERT_TRUE(w.newProject(ProjectSettings{}, QDir(dir.path()).filePath("Speech.mfproj")));
+    const QString video = speechVideo();
+    ASSERT_TRUE(QFileInfo::exists(video));
+    TemplateDef tpl;
+    for (const TemplateDef& t : loadTemplates({}))
+        if (t.id == "event-slideshow")
+            tpl = t;
+    ASSERT_FALSE(tpl.id.isEmpty());
+    // Sentences of 5 words (0.32 s each, 0.08 s apart) with 0.6 s pauses (made up, known).
+    SpeechWords words;
+    Flicks at = ms(300);
+    for (int i = 0; i < 25; ++i) {
+        words.push_back({at, at + ms(320), (i % 5 == 4) ? QStringLiteral("end.") : QStringLiteral("word")});
+        at += ms(320) + (i % 5 == 4 ? ms(600) : ms(80));
+    }
+    TemplateRequest req;
+    req.tpl = tpl;
+    req.fileLists["photos"] = {video};
+    req.texts["title"] = req.texts["details"] = req.texts["closing"] = QString();
+    req.speech[video] = words;
+    req.keepSound = {video};
+    req.newProject = false;
+    req.beatSync = false;
+    req.canvas = QSize(640, 360);
+    ASSERT_TRUE(w.createFromTemplate(req));
+    const Clip* pic = nullptr;
+    const Clip* sound = nullptr;
+    for (const Track& t : w.project()->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            if (c.kind == ClipKind::Media && w.project()->findMedia(c.mediaId)->path == video)
+                (t.type == TrackType::Video ? pic : sound) = &c;
+    ASSERT_TRUE(pic);
+    ASSERT_TRUE(sound) << "the clip's own sound is kept";
+    EXPECT_EQ(sound->linkId, pic->linkId);
+    EXPECT_FALSE(pic->linkId.isEmpty());
+    EXPECT_LT(cutPenalty(words, pic->sourceIn), 0.5) << "starts in a pause";
+    EXPECT_LT(cutPenalty(words, pic->sourceIn + pic->sourceSpan()), 0.5) << "ends in a pause";
+}
+
+// ---------------------------------------------------------------- the whole Auto Edit with real speech
+TEST(MainWindow, AutoEditKeepsSpeechAndAddsCaptions)
+{
+    const QString model = whisperModel();
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (model.isEmpty() || !w.ai().available())
+        GTEST_SKIP() << "AI plugin or Whisper model not available";
+    const QString before = AppSettings::global()->aiModelPath("whisper-small");
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    const QString video = speechVideo();
+    QTemporaryDir dir;
+    const QString photo = QDir(dir.path()).filePath("photo.png");
+    QImage img(640, 360, QImage::Format_RGB32);
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            img.setPixel(x, y, qRgb((x * 7 + y * 3) % 256, (x * 2 + y * 5) % 256, (x + y) % 256));
+    ASSERT_TRUE(img.save(photo));
+    AutoEditRequest r;
+    r.files = {video, photo};
+    r.format = 1;
+    r.speech = r.captions = true;
+    r.showEditing = false;
+    QElapsedTimer t;
+    t.start();
+    const bool ok = w.autoEdit(r);
+    const qint64 first = t.elapsed();
+    AppSettings::global()->setAiModelPath("whisper-small", before);
+    ASSERT_TRUE(ok);
+    Project* p = w.project();
+    QStringList captions;
+    const Clip* pic = nullptr;
+    bool sound = false;
+    for (const Track& tr : p->timeline()->tracks())
+        for (const Clip& c : tr.clips) {
+            if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                captions << TextStyle::fromJson(c.content).text;
+            if (c.kind == ClipKind::Media && p->findMedia(c.mediaId)->path == video)
+                (tr.type == TrackType::Video ? (void)(pic = &c) : (void)(sound = true));
+        }
+    std::cout << "[ info ] Auto Edit with speech: " << first << " ms; captions: " << captions.join(" | ").toStdString() << std::endl;
+    ASSERT_TRUE(pic);
+    EXPECT_TRUE(sound) << "the voice is kept";
+    ASSERT_FALSE(captions.isEmpty()) << "captions from the speech";
+    for (const QString& c : captions)
+        EXPECT_LE(c.size(), 40) << "short caption lines";
+    // Cut in the pauses between sentences: the captions are whole sentences.
+    const QString all = captions.join(' ').trimmed();
+    EXPECT_TRUE(all.front().isUpper()) << all.toStdString();
+    EXPECT_TRUE(QStringLiteral(".!?").contains(all.back())) << all.toStdString();
+    // The cut points are not inside words (by the words Whisper found).
+    const QHash<QString, SpeechWords> heard = [&] {
+        AppSettings::global()->setAiModelPath("whisper-small", model);
+        bool cancelled = false;
+        QElapsedTimer t2;
+        t2.start();
+        const auto h = w.listenToClips({pic->mediaId}, &cancelled);
+        EXPECT_LT(t2.elapsed(), 1000) << "the second time comes from the cache";
+        AppSettings::global()->setAiModelPath("whisper-small", before);
+        return h;
+    }();
+    ASSERT_TRUE(heard.contains(pic->mediaId));
+    const SpeechWords& words = heard.value(pic->mediaId);
+    EXPECT_LT(cutPenalty(words, pic->sourceIn), 0.5) << "starts in a pause";
+    EXPECT_LT(cutPenalty(words, pic->sourceIn + pic->sourceSpan()), 0.5) << "ends in a pause";
+    QFile::remove(p->filePath());
+}
+
+// ---------------------------------------------------------------- many clips in the show
+TEST(MainWindow, AutoEditShowsEveryClipWithManyClips)
+{
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    w.resize(1400, 900);
+    w.show();
+    w.setAutoEditShowForTests(1000.0);
+    QTemporaryDir dir;
+    const QStringList files = test::makeBulkSet(dir.path(), 25);
+    AutoEditRequest r;
+    r.files = files;
+    r.format = 1;
+    r.speech = r.captions = false;
+    ASSERT_TRUE(w.autoEdit(r));
+    const QVector<Track> finished = w.project()->timeline()->tracks();
+    int clips = 0;
+    for (const Track& t : finished)
+        if (t.type == TrackType::Video)
+            for (const Clip& c : t.clips)
+                clips += c.kind == ClipKind::Media;
+    EXPECT_EQ(clips, 25);
+    const QVector<EditAction> steps = replayEdit(finished, *w.project(), 0);
+    int clipSteps = 0;
+    for (const EditAction& a : steps)
+        clipSteps += a.kind == EditAction::Kind::Clip;
+    EXPECT_EQ(clipSteps, 25) << "every clip has its own step";
+    EXPECT_GE(w.lastAutoEditShowSteps(), 25 + 25 + 2);
+    // The cursor can start from each clip's own tile (scrolled into view).
+    MediaLibraryPanel* lib = w.library();
+    for (const Clip& c : finished.first().clips) {
+        if (c.kind != ClipKind::Media)
+            continue;
+        const QRect tile = lib->itemRect(c.mediaId);
+        EXPECT_FALSE(tile.isEmpty());
+        EXPECT_TRUE(lib->rect().contains(tile.center()));
+    }
+    // The show ended on the finished edit.
+    w.project()->undoStack()->undo();
+    w.project()->undoStack()->redo();
+    EXPECT_EQ(w.project()->timeline()->tracks(), finished);
+    QFile::remove(w.project()->filePath());
+}
+
+TEST(SpeechCuts, PausesComeFromTheSound)
+{
+    // 0.5 s tone, 0.4 s silence, 0.5 s tone at 16 kHz.
+    std::vector<float> audio;
+    for (int i = 0; i < 8000; ++i)
+        audio.push_back(0.3f * float(std::sin(i * 0.2)));
+    audio.resize(audio.size() + 6400, 0.0f);
+    for (int i = 0; i < 8000; ++i)
+        audio.push_back(0.3f * float(std::sin(i * 0.2)));
+    const auto quiet = quietParts(audio);
+    ASSERT_EQ(quiet.size(), 1);
+    EXPECT_NEAR(time::toSeconds(quiet[0].first), 0.5, 0.03);
+    EXPECT_NEAR(time::toSeconds(quiet[0].second), 0.9, 0.03);
+    // Whisper-like words that run into the pause get trimmed to it.
+    SpeechWords w = {{ms(0), ms(700), "one."}, {ms(700), ms(1400), "two"}};
+    alignWordsToPauses(w, quiet);
+    EXPECT_NEAR(time::toSeconds(w[0].end), 0.5, 0.03);
+    EXPECT_NEAR(time::toSeconds(w[1].start), 0.9, 0.03);
+    EXPECT_EQ(cutPenalty(w, ms(700)), 0) << "the middle of the real pause";
+}
+

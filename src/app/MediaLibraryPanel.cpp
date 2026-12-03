@@ -167,6 +167,18 @@ void MediaLibraryPanel::selectId(const QString& id)
         m_view->setCurrentIndex(idx);
 }
 
+QRect MediaLibraryPanel::itemRect(const QString& id)
+{
+    const QModelIndex idx = m_proxy->mapFromSource(m_model->indexForId(id));
+    if (!idx.isValid() || !m_view->isVisible())
+        return {};
+    m_view->scrollTo(idx);
+    const QRect r = m_view->visualRect(idx).intersected(m_view->viewport()->rect());
+    if (r.isEmpty())
+        return {};
+    return QRect(m_view->viewport()->mapTo(this, r.topLeft()), r.size());
+}
+
 void MediaLibraryPanel::showContextMenu(const QPoint& pos)
 {
     const QModelIndex idx = m_view->indexAt(pos);

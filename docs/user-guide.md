@@ -14,11 +14,18 @@ Have clips but no time? Click **Auto Edit (one click)** on the start page (or **
 
 MotionForge looks at every clip and chooses a style by itself: an *event* style for people, parties, trips and sport, a *product* style for products, food and fashion, and the *vertical* style when most clips are vertical. Then it keeps the best part of each clip (sharp, well lit, steady), leaves out bad shots and near-duplicates, puts the clips in story order, cuts on the music's beats and adds transitions and a colour look.
 
+**Speech.** When the Whisper model is set up (section 7), Auto Edit listens to your clips:
+
+- **Keep what people say**: clips where people talk keep their voice, and cuts are made only in the pauses between sentences, never in the middle of a word. If a sentence needs a moment longer, the scene grows a little (to the next beat when there is music). The music is lowered while people speak.
+- **Add captions from the speech**: short caption lines on a *Captions* track, timed to the speech. You can edit the text like any title; *Tools → Export Subtitles (.srt)* saves them as a subtitle file.
+
+Listening takes a little time the first time (about the length of the speech); after that it is remembered.
+
 **Watch it edit.** While it works, MotionForge shows you each step on screen, like a person editing:
 
 1. **Look at the clips**: each clip is checked: sharp or blurry, well lit or dark, steady or shaky, people found, the best part, or why it was left out.
 2. **Choose**: the style, the format, the story order and the music's beat.
-3. **Edit**: a cursor puts every clip on the timeline, then adds the transitions, backgrounds, titles (with their animation) and the colour look. The Program monitor shows each new part.
+3. **Edit**: a cursor picks up each clip from its picture in the Media Library and puts it on the timeline (every clip, even with 100 of them; the timeline scrolls along), then adds the transitions, backgrounds, titles (with their animation) and the colour look. The Program monitor shows each new part.
 4. **Done**: the finished video plays.
 
 Everything shown is what was really done. Use **1× / 2× / 4×** to speed it up or **Skip** (Esc) to jump to the result. To turn it off, untick *Show me how it edits* in the Auto Edit window.

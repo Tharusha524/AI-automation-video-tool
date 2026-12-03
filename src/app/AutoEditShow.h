@@ -24,7 +24,7 @@ class Project;
 
 // ---- the edit, replayed step by step (pure; tested)
 struct EditAction {
-    enum class Kind { Music, Beats, Clip, Transition, Graphics, Title, Effect, Look };
+    enum class Kind { Music, Beats, Clip, Transition, Graphics, Title, Captions, Effect, Look };
     Kind kind = Kind::Clip;
     QString clipId;          // the clip the step is about (for the cursor)
     QString trackId;
@@ -33,12 +33,12 @@ struct EditAction {
     QVector<Track> after;    // the timeline after this step (the last one is the finished edit)
 };
 // maxEach: at most this many single steps per kind; the rest are done together.
-QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& project, double bpm, int maxEach = 10);
+QVector<EditAction> replayEdit(const QVector<Track>& finished, const Project& project, double bpm, int maxEach = 1000);
 
 // What the clip check found, one line each, starting with "✓", "✗" or "•".
 // used: the clip on the timeline (nullptr = not used); leftOut: why it was left out.
 QStringList clipNotes(const ClipAnalysis& a, bool isVideo, const Clip* used, const QString& leftOut,
-                      const QString& storyRole);
+                      const QString& storyRole, int spokenWords = 0);
 
 // ---- the on-screen show
 struct ShowStep {

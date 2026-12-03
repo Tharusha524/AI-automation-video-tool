@@ -2,6 +2,7 @@ add_library(mf_automation STATIC
     TemplateEngine.h TemplateEngine.cpp
     TemplateBuilder.h TemplateBuilder.cpp
     SmartClips.h SmartClips.cpp
+    SpeechCuts.h SpeechCuts.cpp
     TranslationPipeline.h TranslationPipeline.cpp
     ${CMAKE_SOURCE_DIR}/resources/templates.qrc
 )
