@@ -1251,3 +1251,118 @@ TEST(MainWindow, TheBrainReadsTypedWishes)
     AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
     QFile::remove(p->filePath());
 }
+
+TEST(Brain, AsksForTheStyleAndTheLook)
+{
+    QVector<ClipWords> clips(2);
+    clips[0].seconds = 12;
+    clips[0].shows = QStringList{"a birthday cake", "people at a party"};
+    clips[0].people = 3;
+    clips[0].quality = 0.8;
+    clips[1].video = false;
+    clips[1].shows = QStringList{"a family"};
+    clips[1].quality = 0.2;
+    const QString d = describeClips(clips, "Happy birthday Anna!", true, "");
+    EXPECT_TRUE(d.contains("Clip 1 (video 12 s): a birthday cake, people at a party; 3 face(s)")) << d.toStdString();
+    EXPECT_TRUE(d.contains("Clip 2 (photo): a family; dim or blurry")) << d.toStdString();
+    EXPECT_TRUE(d.contains("What people say: Happy birthday Anna!"));
+    EXPECT_TRUE(d.contains("With music."));
+    // Only the offered styles can be answered.
+    const BrainAsk a = lookAsk(d, {"event-slideshow", "product-ad"});
+    EXPECT_TRUE(a.grammar.contains("style ::= \"event-slideshow\" | \"product-ad\"")) << a.grammar.toStdString();
+    EXPECT_FALSE(a.grammar.contains("\"social-ad\""));
+    const LookChoice c = parseLook(
+        R"({"why":": A birthday party.","style":"event-slideshow","colour":"warm","extra":"none","particles":"confetti","motion":"zoom"})",
+        {"event-slideshow", "product-ad"});
+    ASSERT_TRUE(c.valid);
+    EXPECT_EQ(c.effects(), QStringList{"warm"});
+    EXPECT_EQ(c.particles, "confetti");
+    EXPECT_EQ(c.motion, "zoom");
+    EXPECT_EQ(c.summary(), "warm colours, confetti, slow zoom");
+    EXPECT_EQ(c.why, "A birthday party.");
+    EXPECT_FALSE(parseLook(R"({"style":"social-ad"})", {"event-slideshow"}).valid) << "a style that was not offered";
+    const LookChoice plain = parseLook(R"({"why":"x","style":"talk","colour":"none","extra":"none","particles":"none","motion":"none"})", {"talk"});
+    EXPECT_TRUE(plain.valid);
+    EXPECT_TRUE(plain.effects().isEmpty());
+    EXPECT_TRUE(plain.summary().isEmpty());
+}
+
+TEST(Brain, TheModelChoosesTheStyle)
+{
+    const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    AiService ai;
+    if (!QFileInfo::exists(model) || !ai.supportsChat())
+        GTEST_SKIP() << "the brain model or the language model engine is not available";
+    auto ask = [&](const QVector<ClipWords>& clips, const QString& said) {
+        const QStringList styles{"event-slideshow", "product-ad"};
+        const BrainAsk a = lookAsk(describeClips(clips, said, true, {}), styles);
+        QElapsedTimer t;
+        t.start();
+        QString error;
+        const QString answer = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+        std::cout << "[ perf ] look in " << t.elapsed() << " ms: " << answer.toStdString() << " " << error.toStdString() << std::endl;
+        return parseLook(answer, styles);
+    };
+    QVector<ClipWords> party(4);
+    party[0].shows = QStringList{"people at a party", "a birthday cake"};
+    party[1].shows = QStringList{"friends having fun", "people at a party"};
+    party[2].shows = QStringList{"a birthday cake", "a child"};
+    party[3].shows = QStringList{"a family", "friends having fun"};
+    for (ClipWords& c : party)
+        c.seconds = 8, c.people = 3, c.quality = 0.7;
+    const LookChoice p = ask(party, "Happy birthday! Make a wish!");
+    ASSERT_TRUE(p.valid);
+    EXPECT_EQ(p.style, "event-slideshow");
+    QVector<ClipWords> shop(4);
+    shop[0].shows = QStringList{"a product close-up", "cosmetics or makeup"};
+    shop[1].shows = QStringList{"cosmetics or makeup", "a shop"};
+    shop[2].shows = QStringList{"a product close-up", "jewellery"};
+    shop[3].shows = QStringList{"a shop", "a product close-up"};
+    for (ClipWords& c : shop)
+        c.seconds = 6, c.people = 0, c.quality = 0.8;
+    const LookChoice s = ask(shop, "");
+    ASSERT_TRUE(s.valid);
+    EXPECT_EQ(s.style, "product-ad");
+}
+
+// A real video edited by style (speech off): the brain chooses it and its look.
+TEST(MainWindow, TheBrainChoosesTheLook)
+{
+    const QString file = qEnvironmentVariable("MF_REAL_VOICE");
+    const QString brain = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    const QString clip = QStringLiteral("D:/devtools/models/clip/vision_model_quantized.onnx");
+    if (file.isEmpty() || !QFileInfo::exists(file) || !QFileInfo::exists(brain) || !QFileInfo::exists(clip))
+        GTEST_SKIP() << "set MF_REAL_VOICE to a real video (and have the brain and CLIP models)";
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (!w.ai().supportsChat())
+        GTEST_SKIP() << "no language model engine";
+    const QString beforeBrain = AppSettings::global()->aiModelPath("qwen3.5-4b");
+    const QString beforeClip = AppSettings::global()->aiModelPath("clip");
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", brain);
+    AppSettings::global()->setAiModelPath("clip", clip);
+    static QStringList logged;
+    logged.clear();
+    static QtMessageHandler previous = nullptr;
+    previous = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext& c, const QString& m) {
+        if (m.startsWith("Auto Edit"))
+            logged << m;
+        if (previous)
+            previous(t, c, m);
+    });
+    AutoEditRequest r;
+    r.files = {file};
+    r.speech = false;
+    r.format = 1;
+    r.showEditing = false;
+    const bool ok = w.autoEdit(r);
+    qInstallMessageHandler(previous);
+    for (const QString& l : logged)
+        std::cout << "[ log  ] " << l.toStdString() << std::endl;
+    ASSERT_TRUE(ok);
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("look chosen"); }));
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("the AI:"); }));
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
+    AppSettings::global()->setAiModelPath("clip", beforeClip);
+    QFile::remove(w.project()->filePath());
+}

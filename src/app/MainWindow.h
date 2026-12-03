@@ -7,6 +7,7 @@
 #include "PathEditing.h"
 #include "SmartClips.h"
 #include "TranslationPipeline.h"
+#include "Brain.h"
 #include "EditWishes.h"
 #include "TalkEdit.h"
 #include "TemplateBuilder.h"
@@ -425,6 +426,12 @@ private:
     // A typed wish the rules don't fully understand, read by the brain
     // (any words, any language). Empty without the brain.
     QVector<EditWish> brainWishes(const QString& prompt, QStringList* commands);
+    // The style and the look of a new edit, by the brain (invalid without it).
+    LookChoice brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, const AutoEditRequest& r,
+                         const QStringList& styles);
+    // CLIP words for what a clip shows (sceneWords), computed once.
+    QVector<QVector<float>> m_sceneEmbeddings;
+    QString m_sceneDir;
     QHash<QByteArray, QVector<int>> m_brainRatings;
     bool autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                       int vertical);

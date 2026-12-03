@@ -2476,10 +2476,16 @@ StoryPlan MainWindow::planClipStory(const QStringList& ids, const QHash<QString,
 
 bool MainWindow::autoEdit(const AutoEditRequest& r) { return runAutoEdit(r, false, tr("Auto Edit")); }
 
-bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QString& undoText)
+bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const QString& undoText)
 {
-    if (r.files.isEmpty())
+    if (request.files.isEmpty())
         return false;
+    AutoEditRequest r = request; // the brain may choose the look
+    // A new edit (not a change to one): the brain chooses the style and the
+    // look, when it is set up.
+    const bool brainLooks = !inPlace && request.style.isEmpty() && request.effects.isEmpty() && request.particles.isEmpty() &&
+                            request.motion.isEmpty() && !configuredModel(m_settings, QStringLiteral("brain")).isEmpty() &&
+                            ai().supportsChat();
     QElapsedTimer phase;
     phase.start();
     auto lap = [&phase](const char* what) {
@@ -2598,10 +2604,11 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
     }
     // 3b. What people say (Whisper, when set up): kept, never cut inside a word.
     m_autoSpeech.clear();
+    // The editing brain is a big file: it loads while Whisper listens (only
+    // loads: reading its instructions too would slow Whisper down ~3x).
+    if (brainLooks || (r.speech && ai().supportsChat()))
+        warmUpAi(QStringLiteral("brain"), configuredModel(m_settings, QStringLiteral("brain")));
     if (r.speech) {
-        // The editing brain is a big file: it loads while Whisper listens.
-        if (ai().supportsChat())
-            warmUpAi(QStringLiteral("brain"), configuredModel(m_settings, QStringLiteral("brain")));
         m_autoSpeech = listenToClips(ids, &cancelled);
         if (cancelled)
             return false;
@@ -2615,7 +2622,14 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
         TemplateDef talk;
         talk.id = QStringLiteral("talk");
         talk.name = tr("Talking video");
-        const QString why = tr("people talk through most of it");
+        QString why = tr("people talk through most of it");
+        if (brainLooks)
+            if (const LookChoice look = brainLook(ids, analyses, r, {QStringLiteral("talk")}); look.valid) {
+                r.effects = look.effects();
+                r.particles = look.particles;
+                r.motion = look.motion;
+                why += tr("; the look by the AI: %1").arg(look.summary().isEmpty() ? tr("natural") : look.summary());
+            }
         if (r.captions)
             addSpeechCaptions(m_autoSpeech);
         QStringList music;
@@ -2635,6 +2649,18 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
     if (!r.style.isEmpty() && r.style != QLatin1String("talk")) {
         choice.templateId = r.style;
         choice.why = tr("you asked for another style");
+    } else if (brainLooks) {
+        // The format decides vertical; the brain chooses among the rest.
+        const QStringList styles = choice.templateId == QLatin1String("social-ad")
+                                       ? QStringList{QStringLiteral("social-ad")}
+                                       : QStringList{QStringLiteral("event-slideshow"), QStringLiteral("product-ad")};
+        if (const LookChoice look = brainLook(ids, analyses, r, styles); look.valid) {
+            choice.templateId = look.style;
+            choice.why = tr("the AI: %1 Look: %2").arg(look.why, look.summary().isEmpty() ? tr("natural") : look.summary());
+            r.effects = look.effects();
+            r.particles = look.particles;
+            r.motion = look.motion;
+        }
     }
     TemplateDef tpl;
     for (const TemplateDef& t : loadTemplates(QDir(AppPaths::dataRoot()).filePath(QStringLiteral("Templates"))))
@@ -3891,6 +3917,84 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
     if (byBrain)
         lines << tr("(understood by the editing brain: %1)").arg(commands.join(QStringLiteral(" · ")));
     return lines.join(QLatin1Char('\n'));
+}
+
+LookChoice MainWindow::brainLook(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
+                                 const AutoEditRequest& r, const QStringList& styles)
+{
+    const QString model = configuredModel(m_settings, QStringLiteral("brain"));
+    if (model.isEmpty() || !ai().supportsChat() || styles.isEmpty())
+        return {};
+    // What each clip shows, in words (CLIP, when set up).
+    const QString clipModel = configuredModel(m_settings, QStringLiteral("understand"));
+    const QString dir = clipModel.isEmpty() ? QString() : QFileInfo(clipModel).absolutePath();
+    if (!dir.isEmpty() && ai().supportsClip() && (m_sceneDir != dir || m_sceneEmbeddings.size() != sceneWords().size())) {
+        m_sceneEmbeddings.clear();
+        for (const QString& w : sceneWords()) {
+            const QVector<float> e = ai().clipTextEmbedding(dir, QStringLiteral("a photo of ") + w);
+            if (e.isEmpty()) {
+                m_sceneEmbeddings.clear();
+                break;
+            }
+            m_sceneEmbeddings << e;
+        }
+        m_sceneDir = m_sceneEmbeddings.isEmpty() ? QString() : dir;
+    }
+    QVector<ClipWords> clips;
+    QString said;
+    bool anyWords = false;
+    for (const QString& id : ids) {
+        const MediaItem* m = m_project->findMedia(id);
+        if (!m)
+            continue;
+        const ClipAnalysis a = analyses.value(id);
+        ClipWords c;
+        c.video = m->type == MediaType::Video;
+        c.seconds = time::toSeconds(a.valid ? a.duration : m->info.duration);
+        c.vertical = m->info.height > m->info.width;
+        c.quality = a.valid ? a.quality : 0.5;
+        c.people = a.facesDone ? 0 : -1;
+        for (const FrameFaces& f : a.faces)
+            c.people = std::max(c.people, f.count);
+        if (!a.embedding.isEmpty() && !m_sceneEmbeddings.isEmpty()) {
+            QVector<std::pair<double, int>> best;
+            for (int i = 0; i < m_sceneEmbeddings.size(); ++i)
+                best.push_back({similarity(a.embedding, m_sceneEmbeddings[i]), i});
+            std::sort(best.begin(), best.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+            for (int i = 0; i < std::min<int>(2, int(best.size())); ++i)
+                c.shows << sceneWords()[best[i].second];
+            anyWords = true;
+        }
+        clips << c;
+        for (const SpokenWord& w : m_autoSpeech.value(id))
+            said += w.text + QLatin1Char(' ');
+    }
+    if (!anyWords && said.trimmed().isEmpty())
+        return {}; // nothing to judge by: the rules choose
+    const BrainAsk ask = lookAsk(describeClips(clips, said, !r.music.isEmpty(), r.title), styles);
+    // The same clips are judged once (on disk too).
+    const QByteArray key = QCryptographicHash::hash((QFileInfo(model).fileName() + ask.system + ask.user).toUtf8(),
+                                                    QCryptographicHash::Sha1);
+    const QDir cache(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("brain")));
+    QDir().mkpath(cache.path());
+    const QString file = cache.filePath(QStringLiteral("look-") + QString::fromLatin1(key.toHex()) + QStringLiteral(".json"));
+    QString answer, error;
+    if (QFile f(file); f.open(QIODevice::ReadOnly))
+        answer = QString::fromUtf8(f.readAll());
+    LookChoice look = parseLook(answer, styles);
+    if (!look.valid) {
+        QElapsedTimer t;
+        t.start();
+        runBusy(tr("Choosing the style and the look…"), 0, [&](std::atomic<int>&, const std::atomic<bool>& cancel) {
+            answer = ai().chat(model, ask.system, ask.user, ask.grammar, ask.maxTokens, &error, &cancel);
+        });
+        look = parseLook(answer, styles);
+        qInfo().noquote() << QStringLiteral("Auto Edit brain: look chosen in %1 ms: %2").arg(t.elapsed()).arg(answer.isEmpty() ? error : answer);
+        if (look.valid)
+            if (QFile f(file); f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                f.write(answer.toUtf8());
+    }
+    return look;
 }
 
 QVector<EditWish> MainWindow::brainWishes(const QString& prompt, QStringList* commands)

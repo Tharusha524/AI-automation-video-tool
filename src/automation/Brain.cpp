@@ -1,5 +1,6 @@
 #include "Brain.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -139,6 +140,148 @@ QVector<EditWish> wishesFromAnswer(const QString& answer, QStringList* commands)
         out << understandWishes(c); // the rules know every command exactly
     }
     return out;
+}
+
+} // namespace mf
+
+namespace mf {
+
+QStringList LookChoice::effects() const
+{
+    QStringList e;
+    if (!colour.isEmpty())
+        e << colour;
+    if (!extra.isEmpty())
+        e << extra;
+    return e;
+}
+
+QString LookChoice::summary() const
+{
+    static const QHash<QString, QString> names{{"bw", "black and white"}, {"vintage", "vintage"}, {"warm", "warm colours"},
+                                               {"cool", "cool colours"}, {"bright", "brighter"}, {"glow", "glow"},
+                                               {"vignette", "dark edges"}, {"grain", "film grain"}, {"sparks", "sparkles"}};
+    QStringList parts;
+    for (const QString& e : effects())
+        parts << names.value(e, e);
+    if (!particles.isEmpty())
+        parts << names.value(particles, particles);
+    if (motion == QLatin1String("zoom"))
+        parts << QStringLiteral("slow zoom");
+    return parts.join(QStringLiteral(", "));
+}
+
+const QStringList& sceneWords()
+{
+    static const QStringList w{
+        "people at a party", "a wedding", "a birthday cake", "a concert or festival", "friends having fun", "a family",
+        "a child", "a baby", "a pet dog or cat", "a beach", "mountains", "a city street", "a car", "nature and trees",
+        "a sunset", "the sea", "snow and winter", "a gym or a workout", "people playing sports",
+        "a person talking to the camera", "an interview", "food on a plate", "a restaurant or a cafe", "a drink",
+        "a product close-up", "clothes and fashion", "jewellery", "a shop", "cosmetics or makeup", "a phone or a gadget",
+        "a room inside a house", "an office", "a hotel or a resort", "a night scene with lights", "fireworks",
+        "a stage performance", "an aerial drone view", "a road trip", "a selfie", "a building"};
+    return w;
+}
+
+QString describeClips(const QVector<ClipWords>& clips, const QString& speech, bool music, const QString& title)
+{
+    int videos = 0, vertical = 0;
+    double seconds = 0;
+    for (const ClipWords& c : clips) {
+        videos += c.video;
+        vertical += c.vertical;
+        seconds += c.seconds;
+    }
+    QString d = QStringLiteral("%1 clips: %2 videos (%3 s in all), %4 photos; %5.\n")
+                    .arg(clips.size())
+                    .arg(videos)
+                    .arg(seconds, 0, 'f', 0)
+                    .arg(clips.size() - videos)
+                    .arg(vertical * 2 > clips.size() ? QStringLiteral("mostly vertical") : QStringLiteral("mostly landscape"));
+    const int shown = std::min<int>(int(clips.size()), 24);
+    for (int i = 0; i < shown; ++i) {
+        const ClipWords& c = clips[i];
+        QStringList bits;
+        if (!c.shows.isEmpty())
+            bits << c.shows.join(QStringLiteral(", "));
+        if (c.people > 0)
+            bits << QStringLiteral("%1 face(s)").arg(c.people);
+        if (c.quality < 0.35)
+            bits << QStringLiteral("dim or blurry");
+        d += QStringLiteral("Clip %1 (%2%3): %4\n")
+                 .arg(i + 1)
+                 .arg(c.video ? QStringLiteral("video") : QStringLiteral("photo"))
+                 .arg(c.video ? QStringLiteral(" %1 s").arg(c.seconds, 0, 'f', 0) : QString())
+                 .arg(bits.isEmpty() ? QStringLiteral("not known") : bits.join(QStringLiteral("; ")));
+    }
+    if (clips.size() > shown)
+        d += QStringLiteral("(and %1 more clips)\n").arg(clips.size() - shown);
+    QString said = speech.simplified();
+    if (said.size() > 700)
+        said = said.left(700) + QStringLiteral("…");
+    d += said.isEmpty() ? QStringLiteral("Nobody speaks.\n") : QStringLiteral("What people say: %1\n").arg(said);
+    d += music ? QStringLiteral("With music.\n") : QStringLiteral("No music.\n");
+    if (!title.trimmed().isEmpty())
+        d += QStringLiteral("Title: %1\n").arg(title.simplified());
+    return d;
+}
+
+BrainAsk lookAsk(const QString& description, const QStringList& styles)
+{
+    BrainAsk a;
+    a.system = QStringLiteral(
+        "You are a professional video editor with good, simple taste. From a description of the clips (what an image "
+        "model saw, so it can be a little wrong) and what people say, you choose the style and the look of the edit.\n"
+        "Styles: event-slideshow = people, places, events, trips, sport, memories. product-ad = products, food, "
+        "fashion, a shop or a business. social-ad = a short vertical video for TikTok / Reels. talk = an interview or "
+        "someone speaking (already decided).\n"
+        "colour: none (natural colours; often best, and usually best for people talking and for products), warm "
+        "(sunny, happy, food, family), cool (city, tech, night, sport), vintage (memories, old places, nostalgia), bw "
+        "(serious, artistic), bright (when the clips are dim).\n"
+        "extra: usually none; glow (dreamy: a wedding, a sunset), vignette (focus on a person or a product), grain "
+        "(a film or vintage feel).\n"
+        "particles: none unless it clearly fits: confetti (a birthday, a party), sparks (a wedding, a celebration, a "
+        "night out), snow (winter), stars (night), bubbles (children), embers (fire, a concert), rain, dust.\n"
+        "motion: zoom (a slow zoom: good for photos and calm clips) or none (moving clips, sport, people talking).\n"
+        "Write why first: one short sentence in English about what the video is and the mood.");
+    a.user = QStringLiteral("%1\nStyles you can choose: %2.").arg(description.trimmed(), styles.join(QStringLiteral(", ")));
+    QStringList alts;
+    for (const QString& s : styles)
+        alts << QStringLiteral("\"%1\"").arg(s);
+    a.grammar = QStringLiteral(R"GBNF(root ::= "{\"why\":\"" why "\",\"style\":\"" style "\",\"colour\":\"" colour "\",\"extra\":\"" extra "\",\"particles\":\"" part "\",\"motion\":\"" motion "\"}"
+why ::= [^"\\\n]{5,140}
+style ::= %1
+colour ::= "none" | "warm" | "cool" | "vintage" | "bw" | "bright"
+extra ::= "none" | "glow" | "vignette" | "grain"
+part ::= "none" | "confetti" | "sparks" | "snow" | "stars" | "bubbles" | "embers" | "rain" | "dust"
+motion ::= "none" | "zoom"
+)GBNF")
+                    .arg(alts.join(QStringLiteral(" | ")));
+    a.maxTokens = 110;
+    return a;
+}
+
+LookChoice parseLook(const QString& answer, const QStringList& styles)
+{
+    LookChoice c;
+    const QJsonObject o = QJsonDocument::fromJson(answer.trimmed().toUtf8()).object();
+    auto field = [&](const char* key, const QStringList& allowed) {
+        const QString v = o.value(QLatin1String(key)).toString();
+        return allowed.contains(v) ? v : QString();
+    };
+    c.style = field("style", styles);
+    if (c.style.isEmpty())
+        return c;
+    c.why = o.value(QLatin1String("why")).toString().trimmed();
+    while (!c.why.isEmpty() && !c.why.front().isLetterOrNumber())
+        c.why.remove(0, 1); // ": A birthday..." -> "A birthday..."
+    c.colour = field("colour", {"warm", "cool", "vintage", "bw", "bright"});
+    c.extra = field("extra", {"glow", "vignette", "grain"});
+    c.particles = field("particles", {"confetti", "sparks", "snow", "stars", "bubbles", "embers", "rain", "dust"});
+    c.motion = field("motion", {"zoom"});
+    c.valid = true;
+    return c;
 }
 
 } // namespace mf
