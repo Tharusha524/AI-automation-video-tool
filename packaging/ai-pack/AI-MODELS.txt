@@ -1,4 +1,4 @@
-MotionForge AI Models Pack 1.0.0 - models and their licences
+MotionForge AI Models Pack 1.1.0 - models and their licences
 
 All models run offline on this computer. They are separate from the
 MotionForge Studio program and can be removed by uninstalling this pack.
@@ -28,5 +28,8 @@ are available at https://huggingface.co/dialoglk/SinhalaVITS-TTS-M2 and
 https://huggingface.co/nexusclouduk/SinhalaVITS-TTS-F2 ; the files here are
 ONNX exports of them, plus a voice.json describing their letter tables.
 
-Not included: Whisper Large Turbo (1.6 GB, can be added separately) and models
-whose licence does not allow commercial use.
+More models, as separate packs:
+- MotionForge AI Brain Pack: the editing brain (Qwen3.5 4B, 3 GB).
+- MotionForge AI Extra Pack: animate a picture (LivePortrait) and subtitles
+  for other languages and accents (Whisper Large Turbo).
+Models whose licence does not allow commercial use are never included.

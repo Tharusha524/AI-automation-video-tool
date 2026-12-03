@@ -111,6 +111,8 @@ TEST(AiText, SentencesForSpeech)
 #include "AppSettings.h"
 #include "MainWindow.h"
 #include "Project.h"
+#include "PortraitAnimator.h"
+#include <iostream>
 #include "UndoStack.h"
 
 #include <QTemporaryDir>
@@ -413,6 +415,13 @@ TEST(AiPlugin, ModelsFromTheAiPackAreSetUp)
     put("yunet/face_detection_yunet_2023mar.onnx");
     put("whisper-sinhala/model.bin"); // licence unknown: never set up automatically
     put("clip/vision_model_quantized.onnx");
+    // The Brain and Extra packs.
+    put("qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    put("liveportrait/warping_spade.onnx");
+    put("whisper-large-turbo/model.bin");
+    const QHash<QString, QString> found = findAiModels(pack.path());
+    for (const char* id : {"qwen3.5-4b", "liveportrait", "whisper-large-turbo"})
+        EXPECT_TRUE(found.contains(id)) << id << " is found where its pack puts it";
     AppSettings& s = *AppSettings::global();
     const QString keepClip = QDir(pack.path()).filePath("my-own-clip.onnx");
     {
@@ -437,4 +446,21 @@ TEST(AiPlugin, ModelsFromTheAiPackAreSetUp)
     s.setAiModelPath("yunet", before[1]);
     s.setAiModelPath("whisper-sinhala", before[2]);
     s.setAiModelPath("clip", before[3]);
+}
+
+// The real packs, installed into a folder (MF_AI_PACK_DIR): every model in
+// them is found.
+TEST(AiPlugin, InstalledPacksAreFound)
+{
+    const QString dir = qEnvironmentVariable("MF_AI_PACK_DIR");
+    if (dir.isEmpty())
+        GTEST_SKIP() << "set MF_AI_PACK_DIR to a folder the AI packs were installed into";
+    const QHash<QString, QString> found = findAiModels(dir);
+    for (auto it = found.cbegin(); it != found.cend(); ++it)
+        std::cout << "[ info ] " << it.key().toStdString() << ": " << it.value().toStdString() << std::endl;
+    for (const char* id : {"whisper-small", "whisper-large-turbo", "u2net", "u2netp", "clip", "yunet", "pphumanseg",
+                           "qwen3.5-4b", "liveportrait"})
+        EXPECT_TRUE(found.contains(id)) << id;
+    for (const QString& f : portraitModelFiles())
+        EXPECT_TRUE(QFileInfo::exists(QDir(dir).filePath("liveportrait/" + f))) << f.toStdString();
 }

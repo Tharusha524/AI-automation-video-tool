@@ -1,4 +1,4 @@
-MotionForge Studio 1.0.0
+MotionForge Studio 1.1.0
 
 Offline motion graphics and automatic video creation for Windows 10/11 (64-bit).
 No account, no cloud, no tracking: everything runs on this computer.
@@ -6,9 +6,11 @@ No account, no cloud, no tracking: everything runs on this computer.
 What is installed
 - The MotionForge Studio program (about 180 MB).
 - The optional AI plugin (subtitles, translation, Sinhala voice-over,
-  background removal, smart clip choice). The AI MODELS are not included:
-  install the "MotionForge AI Models Pack" or add model files you already have
-  with Tools > AI Model Manager. Without them everything else works normally.
+  background removal, smart clip choice, the editing brain, animate a
+  picture). The AI MODELS are not included: install the "MotionForge AI
+  Models Pack" (and, if you like, the "AI Brain Pack" and the "AI Extra
+  Pack"), or add model files you already have with Tools > AI Model Manager.
+  Without them everything else works normally.
 
 Where your work goes
 - Projects, autosaves, settings and exports go to a "MotionForge" data folder

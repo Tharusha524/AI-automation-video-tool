@@ -1,0 +1,18 @@
+MotionForge AI Brain Pack 1.1.0 - the editing brain and its licence
+
+The editing brain is a small language model that runs offline on this
+computer. Auto Edit uses it to understand what people say, to plan the story
+of the clips, to choose the style and the look, and to understand typed
+wishes in any words or language. It needs about 3 GB of disk space and keeps
+about 3 GB of memory in use while it works.
+
+Download every file of this pack into the same folder (the setup program and
+its .bin pieces), then run the setup program.
+
+Model (folder)            Used for                      Source                                         Licence
+------------------------  ----------------------------  ---------------------------------------------  ------------------
+qwen3.5-4b                The editing brain             Qwen3.5-4B (Qwen team, Alibaba Cloud), GGUF    Apache-2.0
+                                                         Q4_K_M from ggml-org
+
+The licence text is in licenses/Apache-2.0-Qwen.txt.
+The model file is unchanged.

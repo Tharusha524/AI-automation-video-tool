@@ -2,7 +2,7 @@
 #   build\release\app        the files that are installed (only what the app needs)
 #   build\release\symbols    debug symbols (kept for crash reports, not shipped)
 #   build\release\installer  MotionForge-Studio-<version>-Setup.exe
-#                            (+ MotionForge-AI-Models-Pack-<version>-Setup.exe with -AiPack)
+#                            (+ the AI packs with -AiPack: Models, Brain (setup + .bin pieces), Extra)
 # Usage: powershell -File scripts\make-release.ps1 [-AiPack] [-SkipBuild]
 param([switch]$AiPack, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
@@ -65,7 +65,10 @@ Write-Host ("Staged {0} files, {1:N0} MB" -f $count, $size)
 & $iscc /Q (Join-Path $root "packaging\MotionForge.iss")
 if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
 if ($AiPack) {
-    & $iscc /Q (Join-Path $root "packaging\MotionForge-AI-Pack.iss")
-    if ($LASTEXITCODE -ne 0) { throw "AI pack build failed" }
+    # One at a time (each reads gigabytes of models).
+    foreach ($pack in "MotionForge-AI-Pack.iss", "MotionForge-AI-Brain-Pack.iss", "MotionForge-AI-Extra-Pack.iss") {
+        & $iscc /Q (Join-Path $root "packaging\$pack")
+        if ($LASTEXITCODE -ne 0) { throw "$pack build failed" }
+    }
 }
 Get-ChildItem (Join-Path $root "build\release\installer") | Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }

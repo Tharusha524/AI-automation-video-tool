@@ -3,7 +3,7 @@
 ; and sets them up by itself. Built by scripts\make-release.ps1 -AiPack.
 
 #define PackName "MotionForge AI Models Pack"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define Models "D:\devtools\models"
 #define AppId "{6F1B6C1E-4C55-4D0B-9E3A-7A1D9B0C2F41}"
 
@@ -53,17 +53,4 @@ Source: "{#Models}\voice-si-sanuki\voice.json"; DestDir: "{app}\voice-si-sanuki"
 Source: "..\packaging\ai-pack\AI-MODELS.txt"; DestDir: "{app}"
 Source: "..\packaging\ai-pack\licenses\*"; DestDir: "{app}\licenses"
 
-[Code]
-// The MotionForge Studio folder (from its installer's record), so the models
-// land where the program looks for them.
-function ProgramDir(Param: String): String;
-var
-  Key, Dir: String;
-begin
-  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppId}_is1';
-  if RegQueryStringValue(HKCU, Key, 'InstallLocation', Dir) or
-     RegQueryStringValue(HKLM, Key, 'InstallLocation', Dir) then
-    Result := RemoveBackslashUnlessRoot(Dir)
-  else
-    Result := ExpandConstant('{autopf}\MotionForge Studio');
-end;
+#include "ai-pack-code.iss"

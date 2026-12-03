@@ -1,4 +1,4 @@
-# MotionForge Studio 1.0.0 — Release Notes
+# MotionForge Studio 1.1.0 — Release Notes
 
 **Offline motion graphics and automatic video creation for Windows 10/11 (64-bit).**
 No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Intel Core i5-1135G7 with 16 GB RAM and Intel Iris Xe graphics).
@@ -7,8 +7,17 @@ No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Inte
 
 | File | Size | What it is |
 |---|---|---|
-| `MotionForge-Studio-1.0.0-Setup.exe` | 54 MB | The program (installs ~180 MB). Install for all users or just for you. |
-| `MotionForge-AI-Models-Pack-1.0.0-Setup.exe` | ~1.4 GB | Optional AI models (subtitles, translation, Sinhala voices, background removal, smart clip choice). Installs next to the program; it finds them by itself. |
+| `MotionForge-Studio-1.1.0-Setup.exe` | ~55 MB | The program (installs ~180 MB). Install for all users or just for you. |
+| `MotionForge-AI-Models-Pack-1.1.0-Setup.exe` | ~1.4 GB | Optional AI models (subtitles, translation, Sinhala voices, background removal, smart clip choice, faces). Installs next to the program; it finds them by itself. |
+| `MotionForge-AI-Brain-Pack-1.1.0-Setup.exe` + `-1.bin`, `-2.bin` | ~3 GB | Optional: the editing brain (Qwen3.5 4B). Download all its files into the same folder, then run the setup. |
+| `MotionForge-AI-Extra-Pack-1.1.0-Setup.exe` | ~1.2 GB | Optional: animate a picture (LivePortrait) and better subtitles for other languages and accents (Whisper Large Turbo). |
+
+## New in 1.1.0
+
+- **Auto Edit**: one click makes the whole video from your clips. Watch it edit step by step, speech-aware cuts and captions, talking videos by sentences, a *Change it* panel, typed wishes and the look by asking.
+- **The editing brain** (AI Brain Pack): understands what is said, plans the story of the clips, chooses the style and the look, and understands wishes in any words or language.
+- **Animate a picture** (AI Extra Pack): a face in a photo turns its head, blinks and talks along with a voice.
+- **Subtitles**: the language is found first, and the right Whisper model is chosen for it.
 
 ## Highlights
 

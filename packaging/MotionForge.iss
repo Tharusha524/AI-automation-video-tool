@@ -2,7 +2,7 @@
 ; Built by scripts\make-release.ps1 from the staged folder build\release\app.
 
 #define AppName "MotionForge Studio"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define Stage "..\build\release\app"
 
 [Setup]

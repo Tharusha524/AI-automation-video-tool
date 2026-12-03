@@ -1,0 +1,22 @@
+MotionForge AI Extra Pack 1.1.0 - models and their licences
+
+All models run offline on this computer. They are separate from the
+MotionForge Studio program and can be removed by uninstalling this pack.
+
+Model (folder)            Used for                      Source                                         Licence
+------------------------  ----------------------------  ---------------------------------------------  ------------------
+liveportrait              Animate a picture (a face     KwaiVGI LivePortrait, ONNX export from         MIT (KwaiVGI)
+                          turns, blinks and talks)       warmshao/FasterLivePortrait
+yunet                     Faces (finds the face to      OpenCV Zoo face_detection_yunet_2023mar        MIT (Shiqi Yu)
+                          animate)
+whisper-large-turbo       Subtitles for other           OpenAI Whisper large-v3-turbo (ggml q5_0,      MIT (OpenAI)
+                          languages and accents          whisper.cpp)
+
+LivePortrait: the warping model (warping_spade.onnx) is converted: its
+TensorRT-only GridSample3D operator was replaced by the standard ONNX
+GridSample operator (opset 20) so it runs on an ordinary processor. The
+weights are unchanged. LivePortrait normally finds faces with InsightFace
+models, which do not allow commercial use; they are not included or used.
+MotionForge finds faces with YuNet instead.
+
+The licence texts are in the licenses folder.
