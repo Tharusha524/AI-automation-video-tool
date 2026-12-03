@@ -38,7 +38,20 @@ Listening takes a little time the first time (about half the length of the speec
 
 Everything shown is what was really done. Use **1× / 2× / 4×** to speed it up or **Skip** (Esc) to jump to the result. To turn it off, untick *Show me how it edits* in the Auto Edit window.
 
-**Change it.** When the video is made, the **Change it** panel opens on the right. Change the video by clicking, not by editing:
+**Change it.** When the video is made, the **Change it** panel opens on the right. Change the video by telling it or by clicking, not by editing.
+
+**Type what you want** in the box at the top and press Enter (several wishes at once are fine; they become one undo step). It answers with what it understood (✓ done, ✗ not possible and why). For example:
+
+- *make it 30 seconds* · *shorter* · *the full talk*
+- *remove sentence 3* · *cut the part about the weather* · *remove where he says thank you* · *start with the part about the gym* (talking videos; the sentence numbers are the ones the editing show uses)
+- *bigger captions and make them yellow* · *move the subtitles up* · *no captions*
+- *the music is too loud* · *use a different song* · *no music*
+- *make it vertical for TikTok* · *make it for YouTube* · *make it a product ad* · *try another style*
+- *title "MEAL PLAN"* · *remove the title* · *undo*
+
+It understands everyday English editing words (offline, instantly; no AI model needed). Backgrounds, objects and effects ("put the text behind them") are not possible yet: it says so.
+
+Or click a button:
 
 - **Length**: *Shorter* / *Longer* (a talk keeps fewer or more sentences; other videos get shorter or longer scenes).
 - **Captions**: *Bigger*, *Smaller*, *Higher*, *Lower*, *On / Off*.

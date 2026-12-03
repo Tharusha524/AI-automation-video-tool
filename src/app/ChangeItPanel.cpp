@@ -1,7 +1,11 @@
 #include "ChangeItPanel.h"
 
+#include "EditWishes.h"
+
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -11,9 +15,27 @@ ChangeItPanel::ChangeItPanel(QWidget* parent)
     : QWidget(parent)
 {
     auto* root = new QVBoxLayout(this);
-    auto* intro = new QLabel(tr("Change the video with one click. Each change can be undone."), this);
+    auto* intro = new QLabel(tr("Tell me what to change, or click a button. Each change can be undone."), this);
     intro->setWordWrap(true);
     root->addWidget(intro);
+    auto* ask = new QHBoxLayout;
+    m_prompt = new QLineEdit(this);
+    m_prompt->setPlaceholderText(tr("e.g. make it 30 seconds and the captions yellow"));
+    m_prompt->setClearButtonEnabled(true);
+    m_prompt->setToolTip(tr("For example:\n• %1").arg(wishExamples().join(QStringLiteral("\n• "))));
+    m_doIt = new QPushButton(tr("Do it"), this);
+    m_doIt->setDefault(true);
+    auto send = [this] {
+        const QString t = m_prompt->text().trimmed();
+        if (!t.isEmpty())
+            emit promptRequested(t);
+    };
+    connect(m_prompt, &QLineEdit::returnPressed, this, send);
+    connect(m_doIt, &QPushButton::clicked, this, send);
+    ask->addWidget(m_prompt, 1);
+    ask->addWidget(m_doIt);
+    root->addLayout(ask);
+    m_buttons << m_doIt;
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(6);
@@ -68,6 +90,9 @@ void ChangeItPanel::setBusy(bool busy)
 {
     for (QPushButton* b : m_buttons)
         b->setEnabled(!busy);
+    m_prompt->setEnabled(!busy);
+    if (!busy && !m_prompt->hasFocus())
+        m_prompt->setFocus();
 }
 
 void ChangeItPanel::setTalk(bool talk)

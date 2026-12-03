@@ -149,7 +149,27 @@ QVector<TalkSentence> talkSentences(const SpeechWords& words, const ClipAnalysis
     return out;
 }
 
-TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis)
+bool talkTextMatches(const QString& sentence, const QString& asked)
+{
+    auto norm = [](const QString& t) {
+        QStringList w;
+        for (const QString& x : t.toLower().split(QRegularExpression(QStringLiteral(R"(\s+)")), Qt::SkipEmptyParts))
+            if (const QString p = plain(x); !p.isEmpty())
+                w << p;
+        return w;
+    };
+    const QStringList s = norm(sentence), a = norm(asked);
+    if (s.isEmpty() || a.isEmpty())
+        return false;
+    const QString ss = QLatin1Char(' ') + s.join(QLatin1Char(' ')) + QLatin1Char(' ');
+    const QString aa = QLatin1Char(' ') + a.join(QLatin1Char(' ')) + QLatin1Char(' ');
+    if (ss.contains(aa))
+        return true;                       // "the gym" is in the sentence
+    return s.size() >= 2 && aa.contains(ss); // the sentence is part of the picked text
+}
+
+TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis,
+                  const QStringList& dropAsked, const QStringList& keepAsked)
 {
     TalkPlan plan;
     const QVector<TalkSentence> sentences = talkSentences(words, analysis);
@@ -172,8 +192,19 @@ TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, 
     }
     QVector<bool> keep(sentences.size(), false);
     QVector<int> candidates;
+    auto matchesAny = [](const QString& text, const QStringList& list) {
+        return std::any_of(list.begin(), list.end(), [&](const QString& a) { return talkTextMatches(text, a); });
+    };
+    QVector<bool> wanted(sentences.size(), false);
     for (int i = 0; i < sentences.size(); ++i) {
-        if (sentences[i].filler)
+        if (matchesAny(sentences[i].text, dropAsked)) {
+            ++plan.asked;
+            continue;
+        }
+        wanted[i] = matchesAny(sentences[i].text, keepAsked);
+        if (wanted[i])
+            candidates.push_back(i);
+        else if (sentences[i].filler)
             ++plan.fillers;
         else if (sentences[i].repeat)
             ++plan.repeats;
@@ -184,8 +215,9 @@ TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, 
         for (int i : candidates)
             keep[i] = true;
     } else {
-        std::stable_sort(candidates.begin(), candidates.end(),
-                         [&](int a, int b) { return sentences[a].score > sentences[b].score; });
+        std::stable_sort(candidates.begin(), candidates.end(), [&](int a, int b) {
+            return (sentences[a].score + (wanted[a] ? 10 : 0)) > (sentences[b].score + (wanted[b] ? 10 : 0));
+        });
         Flicks total = 0;
         const Flicks limit = target + target / 10;
         for (int i : candidates) {
@@ -193,7 +225,7 @@ TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, 
             if (total + len > limit)
                 continue;
             // A cut-down talk: tiny bits ("I'm good.") on their own make jumpy cuts.
-            if (sentences[i].words < 3 && candidates.size() > 3)
+            if (sentences[i].words < 3 && candidates.size() > 3 && !wanted[i])
                 continue;
             keep[i] = true;
             total += len;

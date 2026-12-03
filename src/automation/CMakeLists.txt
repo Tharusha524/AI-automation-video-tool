@@ -4,6 +4,7 @@ add_library(mf_automation STATIC
     SmartClips.h SmartClips.cpp
     SpeechCuts.h SpeechCuts.cpp
     TalkEdit.h TalkEdit.cpp
+    EditWishes.h EditWishes.cpp
     TranslationPipeline.h TranslationPipeline.cpp
     ${CMAKE_SOURCE_DIR}/resources/templates.qrc
 )

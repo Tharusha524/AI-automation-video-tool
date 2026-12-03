@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "SpeechCuts.h"
 #include "TalkEdit.h"
+#include "EditWishes.h"
 #include "UndoStack.h"
 #include "Subtitles.h"
 #include "TemplateEngine.h"
@@ -593,5 +594,144 @@ TEST(MainWindow, ChangeItCaptionsOnATalk)
     const QSize canvas(p->settings().width, p->settings().height);
     const double normal = canvas.height() > canvas.width() ? canvas.width() * 0.06 : std::min(canvas.height(), canvas.width()) * 0.05;
     EXPECT_NEAR(TextStyle::fromJson(firstCaption().second->content).size, normal * 1.15, 1.0);
+    QFile::remove(p->filePath());
+}
+
+// ---------------------------------------------------------------- "Tell me what to change" (typed)
+TEST(EditWishes, UnderstandsEverydayWords)
+{
+    using K = EditWish::Kind;
+    auto kinds = [](const QString& p) {
+        QVector<K> k;
+        for (const EditWish& w : understandWishes(p))
+            k << w.kind;
+        return k;
+    };
+    EXPECT_EQ(kinds("make it shorter"), QVector<K>{K::Shorter});
+    EXPECT_EQ(kinds("it's too long"), QVector<K>{K::Shorter});
+    EXPECT_EQ(kinds("make it longer please"), QVector<K>{K::Longer});
+    EXPECT_EQ(kinds("bigger captions and make them yellow"), (QVector<K>{K::CaptionsBigger, K::CaptionColour}));
+    EXPECT_EQ(kinds("move the subtitles up"), QVector<K>{K::CaptionsHigher});
+    EXPECT_EQ(kinds("captions lower"), QVector<K>{K::CaptionsLower});
+    EXPECT_EQ(kinds("no captions"), QVector<K>{K::CaptionsOff});
+    EXPECT_EQ(kinds("add captions"), QVector<K>{K::CaptionsOn});
+    EXPECT_EQ(kinds("the music is too loud"), QVector<K>{K::MusicQuieter});
+    EXPECT_EQ(kinds("music louder"), QVector<K>{K::MusicLouder});
+    EXPECT_EQ(kinds("remove the music"), QVector<K>{K::MusicOff});
+    EXPECT_EQ(kinds("use a different song"), QVector<K>{K::MusicChange});
+    EXPECT_EQ(kinds("try another style"), QVector<K>{K::OtherStyle});
+    EXPECT_EQ(kinds("make it a product ad"), QVector<K>{K::Style});
+    EXPECT_EQ(kinds("make it vertical for TikTok"), QVector<K>{K::Format});
+    EXPECT_EQ(kinds("make it for youtube"), QVector<K>{K::Format});
+    EXPECT_EQ(kinds("undo"), QVector<K>{K::Undo});
+    EXPECT_EQ(kinds("put text behind them"), QVector<K>{K::NotYet});
+    EXPECT_EQ(kinds("change the background to a beach"), QVector<K>{K::NotYet});
+    EXPECT_EQ(kinds("make it purple elephants dance"), QVector<K>{K::Unknown});
+
+    const QVector<EditWish> len = understandWishes("make it 30 seconds");
+    ASSERT_EQ(len.size(), 1);
+    EXPECT_EQ(len[0].kind, K::LengthSeconds);
+    EXPECT_EQ(len[0].seconds, 30);
+    EXPECT_EQ(understandWishes("about a minute long").value(0).seconds, 60);
+    EXPECT_EQ(understandWishes("cut it to 45s").value(0).seconds, 45);
+    EXPECT_EQ(understandWishes("half a minute").value(0).seconds, 30);
+    EXPECT_EQ(understandWishes("make it 1.5 minutes").value(0).seconds, 90);
+
+    const EditWish drop = understandWishes("remove sentence 3").value(0);
+    EXPECT_EQ(drop.kind, K::DropPart);
+    EXPECT_EQ(drop.sentence, 3);
+    EXPECT_EQ(understandWishes("delete the last part").value(0).sentence, -1);
+    EXPECT_EQ(understandWishes("cut the second sentence").value(0).sentence, 2);
+    const EditWish about = understandWishes("cut the part about the weather").value(0);
+    EXPECT_EQ(about.kind, K::DropPart);
+    EXPECT_EQ(about.text.toStdString(), "weather");
+    const EditWish says = understandWishes("remove where he says thank you").value(0);
+    EXPECT_EQ(says.kind, K::DropPart);
+    EXPECT_EQ(says.text.toStdString(), "thank you");
+    const EditWish first = understandWishes("start with the part about the gym").value(0);
+    EXPECT_EQ(first.kind, K::StartWith);
+    EXPECT_EQ(first.text.toStdString(), "gym");
+    const EditWish quoted = understandWishes("remove “I'm good”").value(0);
+    EXPECT_EQ(quoted.kind, K::DropPart);
+    EXPECT_EQ(quoted.text.toStdString(), "I'm good");
+
+    const EditWish title = understandWishes("title \"MEAL PLAN, Part 2\"").value(0);
+    EXPECT_EQ(title.kind, K::Title);
+    EXPECT_EQ(title.text.toStdString(), "MEAL PLAN, Part 2") << "quotes keep commas and capitals";
+    EXPECT_EQ(understandWishes("remove the title").value(0).kind, K::NoTitle);
+    const EditWish colour = understandWishes("make the captions yellow").value(0);
+    EXPECT_EQ(colour.kind, K::CaptionColour);
+    EXPECT_EQ(colour.colour, 0xFFFFE135u);
+}
+
+TEST(TalkEdit, LeavesOutAndKeepsWhatIsAskedFor)
+{
+    const SpeechWords w = talkWords({"Hello and welcome to my review of this phone.", "The weather was terrible all week.",
+                                     "The camera takes beautiful pictures at night.", "Thank you for watching."});
+    const TalkPlan p = planTalk(w, w.last().end + S, 0, nullptr, {"weather"});
+    QString said;
+    for (const TalkSegment& s : p.segments)
+        said += s.text + ' ';
+    EXPECT_FALSE(said.contains("weather")) << said.toStdString();
+    EXPECT_TRUE(said.contains("camera"));
+    EXPECT_EQ(p.asked, 1);
+    EXPECT_TRUE(talkTextMatches("The camera takes beautiful pictures at night.", "pictures at night"));
+    EXPECT_TRUE(talkTextMatches("Thank you for watching.", "The camera takes beautiful pictures at night. Thank you for watching."));
+    EXPECT_FALSE(talkTextMatches("Thank you for watching.", "the camera"));
+}
+
+TEST(MainWindow, TypedChangesOnATalk)
+{
+    const QString model = whisperModel();
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    if (model.isEmpty() || !w.ai().available())
+        GTEST_SKIP() << "AI plugin or Whisper model not available";
+    const QString before = AppSettings::global()->aiModelPath("whisper-small");
+    AppSettings::global()->setAiModelPath("whisper-small", model);
+    AutoEditRequest r;
+    r.files = {speechVideo()};
+    r.format = 2;
+    r.showEditing = false;
+    ASSERT_TRUE(w.autoEdit(r));
+    Project* p = w.project();
+    auto captions = [&] {
+        QStringList out;
+        for (const Track& t : p->timeline()->tracks())
+            for (const Clip& c : t.clips)
+                if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                    out << TextStyle::fromJson(c.content).text;
+        return out.join(' ');
+    };
+    auto captionFill = [&]() -> quint32 {
+        for (const Track& t : p->timeline()->tracks())
+            for (const Clip& c : t.clips)
+                if (c.kind == ClipKind::Text && c.content.contains(QLatin1String(kSubtitleKey)))
+                    return TextStyle::fromJson(c.content).fill;
+        return 0;
+    };
+    ASSERT_TRUE(captions().contains("weather", Qt::CaseInsensitive)) << captions().toStdString();
+    const int steps = p->undoStack()->index();
+    const QString answer = w.applyWishes("remove the part about the weather and make the captions yellow");
+    std::cout << "[ info ] " << answer.toStdString() << std::endl;
+    EXPECT_FALSE(captions().contains("weather", Qt::CaseInsensitive)) << captions().toStdString();
+    EXPECT_TRUE(captions().contains("sea", Qt::CaseInsensitive)) << "the rest stays";
+    EXPECT_EQ(captionFill(), 0xFFFFE135u);
+    EXPECT_EQ(p->undoStack()->index(), steps + 1) << "one typed request = one undo step";
+
+    // Start with the end; the earlier wishes stay.
+    const QString answer2 = w.applyWishes("start with the part about watching");
+    std::cout << "[ info ] " << answer2.toStdString() << std::endl;
+    EXPECT_TRUE(captions().startsWith("Thank you", Qt::CaseInsensitive)) << captions().toStdString();
+    EXPECT_FALSE(captions().contains("weather", Qt::CaseInsensitive));
+    EXPECT_EQ(captionFill(), 0xFFFFE135u);
+
+    // Not understood: nothing changes, and it says so.
+    const int now = p->undoStack()->index();
+    const QString answer3 = w.applyWishes("purple elephants");
+    EXPECT_TRUE(answer3.contains("didn't understand")) << answer3.toStdString();
+    EXPECT_EQ(p->undoStack()->index(), now);
+    EXPECT_TRUE(w.applyWishes("undo").contains("Undone"));
+    AppSettings::global()->setAiModelPath("whisper-small", before);
     QFile::remove(p->filePath());
 }

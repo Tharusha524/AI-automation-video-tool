@@ -7,6 +7,7 @@
 #include <QWidget>
 
 class QLabel;
+class QLineEdit;
 class QPushButton;
 
 namespace mf {
@@ -23,10 +24,13 @@ public:
 
 signals:
     void changeRequested(mf::AutoChange change);
+    void promptRequested(const QString& text);
     void undoRequested();
 
 private:
     QLabel* m_result = nullptr;
+    QLineEdit* m_prompt = nullptr;
+    QPushButton* m_doIt = nullptr;
     QLabel* m_lengthHint = nullptr;
     QList<QPushButton*> m_buttons;
 };

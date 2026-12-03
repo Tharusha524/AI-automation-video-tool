@@ -115,6 +115,10 @@ public:
     // `file`: the new music for MusicChange. Returns what was done (or why not).
     QString changeAutoEdit(AutoChange change, const QString& file = {});
     bool hasAutoEdit() const;
+    // "Tell me what to change": typed wishes, done one after another as one
+    // undo step. `pickMusic` chooses a song when asked for new music (may be
+    // empty). Returns what was understood and done, one line each.
+    QString applyWishes(const QString& prompt, const std::function<QString()>& pickMusic = {});
     class ChangeItPanel* changePanel() const { return m_changePanel; }
     // Auto Edit speech: what is said in each video (Whisper word timings,
     // cached per file); empty for clips without speech.
@@ -393,6 +397,8 @@ private:
     void applyAutoTweaks(const AutoEditRequest& r);
     void readAutoTweaks(AutoEditRequest& r) const;
     void showChangePanel(const QString& result);
+    QString rebuildAutoEdit(const AutoEditRequest& r, const QString& text, int lengthCheck, bool styleResult);
+    QStringList talkSentencesOnTimeline() const;
     QHash<QString, QString> m_talkText;
     QStringList m_talkLines;
     // A talk (one person speaking through most of the clips) edited by its

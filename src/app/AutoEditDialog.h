@@ -32,6 +32,9 @@ struct AutoEditRequest {
     double captionLift = 0;    // caption position: up by this share of the height
     bool captionsHidden = false;
     double musicDb = 0;        // music track level
+    quint32 captionColour = 0; // 0 = white
+    QStringList dropParts;     // talking videos: parts the user asked to leave out
+    QString startWith;         // talking videos: the part to start with
 };
 
 // "Change it": what can be changed in a finished Auto Edit with one click.

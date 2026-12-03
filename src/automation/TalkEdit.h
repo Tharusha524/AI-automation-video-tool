@@ -40,12 +40,19 @@ struct TalkSegment {
 struct TalkPlan {
     QVector<TalkSegment> segments; // in the original order
     Flicks length = 0;
-    int sentences = 0, kept = 0, fillers = 0, repeats = 0;
+    int sentences = 0, kept = 0, fillers = 0, repeats = 0, asked = 0; // asked: left out because the user said so
 };
 // target <= 0: everything except filler and repeats. The words should be
 // aligned to the pauses in the sound (alignWordsToPauses): the cuts go in
-// the gaps between sentences.
-TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis = nullptr);
+// the gaps between sentences. `drop`: sentences matching these are left out;
+// `keep`: sentences matching these are kept (asked for by the user).
+TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis = nullptr,
+                  const QStringList& drop = {}, const QStringList& keep = {});
+
+// Does a sentence match what the user named? Either the words they typed
+// are in it ("the gym"), or it is part of a longer text they picked (a
+// whole "Sentence 3" of the show, which may hold several sentences).
+bool talkTextMatches(const QString& sentence, const QString& asked);
 
 // ---- the timeline
 struct TalkInput {
