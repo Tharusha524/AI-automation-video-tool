@@ -174,4 +174,170 @@ QVector<Pose> motion(int frames, double fps, Liveliness how, double eyesOpen, co
     return out;
 }
 
+QVector<QPointF> pointsInBox(const QRectF& f)
+{
+    auto at = [&](double x, double y) { return QPointF(f.left() + x * f.width(), f.top() + y * f.height()); };
+    return {at(0.3, 0.42), at(0.7, 0.42), at(0.5, 0.6), at(0.35, 0.78), at(0.65, 0.78)};
+}
+
+namespace {
+
+// A box filter along rows then columns (radius r), in place.
+void boxBlur(std::vector<float>& v, int w, int h, int r)
+{
+    if (r <= 0)
+        return;
+    std::vector<float> tmp(v.size());
+    for (int y = 0; y < h; ++y) {
+        double s = 0;
+        int n = 0;
+        for (int x = -r; x <= r; ++x)
+            if (x >= 0 && x < w)
+                s += v[size_t(y) * w + x], ++n;
+        for (int x = 0; x < w; ++x) {
+            tmp[size_t(y) * w + x] = float(s / n);
+            if (x - r >= 0)
+                s -= v[size_t(y) * w + x - r], --n;
+            if (x + r + 1 < w)
+                s += v[size_t(y) * w + x + r + 1], ++n;
+        }
+    }
+    for (int x = 0; x < w; ++x) {
+        double s = 0;
+        int n = 0;
+        for (int y = -r; y <= r; ++y)
+            if (y >= 0 && y < h)
+                s += tmp[size_t(y) * w + x], ++n;
+        for (int y = 0; y < h; ++y) {
+            v[size_t(y) * w + x] = float(s / n);
+            if (y - r >= 0)
+                s -= tmp[size_t(y - r) * w + x], --n;
+            if (y + r + 1 < h)
+                s += tmp[size_t(y + r + 1) * w + x], ++n;
+        }
+    }
+}
+
+// The largest value within radius r (rows then columns).
+void grow(std::vector<float>& v, int w, int h, int r)
+{
+    if (r <= 0)
+        return;
+    std::vector<float> tmp(v.size());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float m = 0;
+            for (int i = std::max(0, x - r); i <= std::min(w - 1, x + r); ++i)
+                m = std::max(m, v[size_t(y) * w + i]);
+            tmp[size_t(y) * w + x] = m;
+        }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float m = 0;
+            for (int i = std::max(0, y - r); i <= std::min(h - 1, y + r); ++i)
+                m = std::max(m, tmp[size_t(i) * w + x]);
+            v[size_t(y) * w + x] = m;
+        }
+}
+
+} // namespace
+
+std::vector<float> smoothDepth(const std::vector<float>& raw, int w, int h, QSize picture)
+{
+    const int pw = picture.width(), ph = picture.height();
+    if (w <= 0 || h <= 0 || raw.size() < size_t(w) * h || pw <= 0 || ph <= 0)
+        return {};
+    std::vector<float> sorted(raw.begin(), raw.begin() + ptrdiff_t(w) * h);
+    std::sort(sorted.begin(), sorted.end());
+    const float lo = sorted[sorted.size() * 2 / 100], hi = sorted[sorted.size() * 98 / 100];
+    std::vector<float> d(size_t(w) * h);
+    for (size_t i = 0; i < d.size(); ++i)
+        d[i] = hi > lo ? std::clamp((raw[i] - lo) / (hi - lo), 0.0f, 1.0f) : 0.5f;
+    const int r = std::max(1, std::max(w, h) / 80);
+    grow(d, w, h, r);
+    boxBlur(d, w, h, 2 * r);
+    boxBlur(d, w, h, 2 * r);
+    // Up to the picture size (bilinear).
+    std::vector<float> out(size_t(pw) * ph);
+    for (int y = 0; y < ph; ++y) {
+        const double sy = std::clamp((y + 0.5) * h / ph - 0.5, 0.0, h - 1.0);
+        const int y0 = int(sy), y1 = std::min(h - 1, y0 + 1);
+        const double fy = sy - y0;
+        for (int x = 0; x < pw; ++x) {
+            const double sx = std::clamp((x + 0.5) * w / pw - 0.5, 0.0, w - 1.0);
+            const int x0 = int(sx), x1 = std::min(w - 1, x0 + 1);
+            const double fx = sx - x0;
+            const double top = d[size_t(y0) * w + x0] * (1 - fx) + d[size_t(y0) * w + x1] * fx;
+            const double bottom = d[size_t(y1) * w + x0] * (1 - fx) + d[size_t(y1) * w + x1] * fx;
+            out[size_t(y) * pw + x] = float(top * (1 - fy) + bottom * fy);
+        }
+    }
+    return out;
+}
+
+double pivotDepth(const std::vector<float>& depth, QSize picture, const QRectF& area)
+{
+    if (depth.size() < size_t(picture.width()) * picture.height() || depth.empty())
+        return 1;
+    std::vector<float> v;
+    const QRect r = area.toAlignedRect().intersected(QRect(QPoint(0, 0), picture));
+    if (!r.isEmpty()) {
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                v.push_back(depth[size_t(y) * picture.width() + x]);
+        std::nth_element(v.begin(), v.begin() + ptrdiff_t(v.size() / 2), v.end());
+        return v[v.size() / 2];
+    }
+    v = depth;
+    std::nth_element(v.begin(), v.begin() + ptrdiff_t(v.size() * 9 / 10), v.end());
+    return v[v.size() * 9 / 10];
+}
+
+Drift drift(double t, double length, Liveliness how)
+{
+    Drift d;
+    const double a = how == Liveliness::Lively ? 0.025 : 0.012;
+    d.base = 1 + 2.4 * a;
+    if (length <= 0)
+        return d;
+    const double cycles = std::max(1.0, std::round(length / 6.0));
+    const double u = 2 * kPi * cycles * t / length;
+    d.dx = a * std::sin(u);
+    d.dy = 0.4 * a * std::sin(2 * u);
+    d.zoom = 1 + 0.6 * a * (1 - std::cos(u)) / 2;
+    return d;
+}
+
+QImage applyDrift(const QImage& src, const std::vector<float>& depth, double pivot, const Drift& d)
+{
+    const QImage in = src.convertToFormat(QImage::Format_RGB32);
+    const int w = in.width(), h = in.height();
+    if (depth.size() < size_t(w) * h)
+        return in;
+    QImage out(w, h, QImage::Format_RGB32);
+    const double cx = w / 2.0, cy = h / 2.0, s = 1.0 / (d.base * d.zoom);
+    const double mx = d.dx * w, my = d.dy * w;
+    const uchar* bits = in.constBits();
+    const qsizetype bpl = in.bytesPerLine();
+    auto px = [&](int x, int y) { return reinterpret_cast<const QRgb*>(bits + y * bpl)[x]; };
+    for (int y = 0; y < h; ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(y));
+        const float* dep = depth.data() + size_t(y) * w;
+        for (int x = 0; x < w; ++x) {
+            const double k = std::clamp(pivot - double(dep[x]), -0.3, 1.0); // far moves most
+            const double sx = std::clamp(cx + (x + 0.5 - cx) * s - 0.5 - k * mx, 0.0, w - 1.001);
+            const double sy = std::clamp(cy + (y + 0.5 - cy) * s - 0.5 - k * my, 0.0, h - 1.001);
+            const int x0 = int(sx), y0 = int(sy);
+            const double fx = sx - x0, fy = sy - y0;
+            const QRgb a = px(x0, y0), b = px(x0 + 1, y0), c = px(x0, y0 + 1), e = px(x0 + 1, y0 + 1);
+            auto mixc = [&](int ca, int cb, int cc, int ce) {
+                return int((ca * (1 - fx) + cb * fx) * (1 - fy) + (cc * (1 - fx) + ce * fx) * fy + 0.5);
+            };
+            o[x] = qRgb(mixc(qRed(a), qRed(b), qRed(c), qRed(e)), mixc(qGreen(a), qGreen(b), qGreen(c), qGreen(e)),
+                        mixc(qBlue(a), qBlue(b), qBlue(c), qBlue(e)));
+        }
+    }
+    return out;
+}
+
 } // namespace mf::portrait

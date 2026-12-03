@@ -1,5 +1,6 @@
 // "Animate this picture": the LivePortrait math, and a real animation.
 #include "AiService.h"
+#include "FaceMarkDialog.h"
 #include "PortraitAnimator.h"
 #include "PortraitMotion.h"
 #include "VideoDecoder.h"
@@ -8,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QPainter>
 #include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
@@ -24,6 +26,34 @@ namespace {
 const QString kLivePortrait = QStringLiteral("D:/devtools/models/liveportrait");
 const QString kYunet = QStringLiteral("D:/devtools/models/yunet/face_detection_yunet_2023mar.onnx");
 const QString kFace = QStringLiteral("D:/devtools/opencv-4.14.0/opencv/sources/samples/data/lena.jpg");
+const QString kPlace = QStringLiteral("D:/devtools/opencv-4.14.0/opencv/sources/samples/data/building.jpg");
+const QString kDepth = QStringLiteral("D:/devtools/models/depth-anything-v2-small/model.onnx");
+
+// Runs animatePortrait on a worker thread (as the app does; the UI stays responsive).
+VideoMatteResult animate(AiService& ai, const QString& image, const PortraitOptions& o, const QString& out, int* last = nullptr)
+{
+    std::atomic<int> progress{0};
+    QFuture<VideoMatteResult> job = QtConcurrent::run([&] {
+        return animatePortrait(ai, kLivePortrait, kYunet, image, o, out, [&](int p) { progress = p; });
+    });
+    while (!job.isFinished()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(20);
+    }
+    if (last)
+        *last = progress;
+    return job.result();
+}
+
+// Mean grey-level difference of two pictures inside `area`.
+double diff(const QImage& a, const QImage& b, QRect area)
+{
+    double d = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
+            d += std::abs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y)));
+    return d / (area.width() * area.height());
+}
 } // namespace
 
 TEST(Portrait, CropsLikeLivePortrait)
@@ -98,7 +128,7 @@ TEST(Portrait, MotionLoopsAndBlinks)
     EXPECT_GT(t[30].mouth, t[10].mouth + 0.2);
 }
 
-// A real face, one second: it moves, and the picture around it stays.
+// A real face, one second: it moves (and, with the depth model, the background too).
 TEST(Portrait, AnimatesARealFace)
 {
     AiService ai;
@@ -109,21 +139,17 @@ TEST(Portrait, AnimatesARealFace)
     const QString out = dir.filePath("face.mov");
     PortraitOptions o;
     o.seconds = 1;
+    const bool depth = QFileInfo::exists(kDepth); // the background moves too
+    if (depth)
+        o.depthModel = kDepth;
     QElapsedTimer t;
     t.start();
-    std::atomic<int> last{0};
-    // On a worker thread, as in the app (the UI stays responsive).
-    QFuture<VideoMatteResult> job = QtConcurrent::run(
-        [&] { return animatePortrait(ai, kLivePortrait, kYunet, kFace, o, out, [&](int p) { last = p; }); });
-    while (!job.isFinished()) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        QThread::msleep(20);
-    }
-    const VideoMatteResult r = job.result();
+    int last = 0;
+    const VideoMatteResult r = animate(ai, kFace, o, out, &last);
     std::cout << "[ perf ] 1 s animation (" << r.frames << " frames): " << t.elapsed() / 1000.0 << " s" << std::endl;
     ASSERT_TRUE(r.ok) << r.error.toStdString();
     EXPECT_EQ(r.frames, 12);
-    EXPECT_EQ(last.load(), 99);
+    EXPECT_EQ(last, 99);
     VideoDecoder dec;
     ASSERT_TRUE(dec.open(out, 1));
     EXPECT_NEAR(dec.frameRate().toDouble(), 24, 0.01) << "12 made + 12 in between";
@@ -131,15 +157,142 @@ TEST(Portrait, AnimatesARealFace)
     const QImage a = dec.frameAt(0, QSize(4000, 4000)), b = dec.frameAt(kFlicksPerSecond / 4, QSize(4000, 4000));
     ASSERT_FALSE(a.isNull());
     ASSERT_EQ(a.size(), QSize(512, 512));
-    auto diff = [&](QRect area) {
-        double d = 0;
-        for (int y = area.top(); y <= area.bottom(); ++y)
-            for (int x = area.left(); x <= area.right(); ++x)
-                d += std::abs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y)));
-        return d / (area.width() * area.height());
-    };
-    const double face = diff(QRect(240, 230, 100, 130)), corner = diff(QRect(0, 0, 60, 60));
+    const double face = diff(a, b, QRect(240, 230, 100, 130)), corner = diff(a, b, QRect(0, 0, 60, 60));
     std::cout << "[ info ] change in the face " << face << ", in the corner " << corner << std::endl;
     EXPECT_GT(face, 2) << "the face moves";
-    EXPECT_LT(corner, 1.5) << "the rest of the picture stays";
+    if (depth)
+        EXPECT_GT(corner, 1.0) << "the background moves too";
+    else
+        EXPECT_LT(corner, 1.5) << "the rest of the picture stays";
+}
+
+TEST(Portrait, BackgroundDriftMath)
+{
+    // A marked face -> eyes above the mouth, inside the box.
+    const QVector<QPointF> p = pointsInBox(QRectF(100, 100, 200, 250));
+    ASSERT_EQ(p.size(), 5);
+    EXPECT_LT(p[0].x(), p[1].x());
+    EXPECT_LT(p[0].y(), p[3].y());
+    EXPECT_TRUE(QRectF(100, 100, 200, 250).contains(p[2]));
+    EXPECT_TRUE(FaceMarkDialog::boxFromDrag({300, 300}, {100, 50}, QSize(400, 400)) == QRectF(100, 50, 200, 250));
+    EXPECT_TRUE(FaceMarkDialog::boxFromDrag({10, 10}, {20, 15}, QSize(400, 400)).isEmpty()) << "a click is not a face";
+    EXPECT_EQ(FaceMarkDialog::boxFromDrag({350, 350}, {500, 500}, QSize(400, 400)).bottomRight(), QPointF(400, 400));
+
+    // Depth: 0 (far) .. 1 (near), at the picture's size; near things grow a little.
+    std::vector<float> raw(20 * 10, 1.0f);
+    for (int y = 3; y < 8; ++y)
+        for (int x = 8; x < 12; ++x)
+            raw[size_t(y) * 20 + x] = 9.0f; // something near, in the middle
+    const std::vector<float> d = smoothDepth(raw, 20, 10, QSize(200, 100));
+    ASSERT_EQ(d.size(), size_t(200 * 100));
+    EXPECT_GT(d[50 * 200 + 100], 0.7f) << "the near thing";
+    EXPECT_LT(d[5 * 200 + 5], 0.1f) << "the far corner";
+    EXPECT_NEAR(pivotDepth(d, QSize(200, 100), QRectF(90, 40, 20, 20)), d[50 * 200 + 100], 0.05);
+
+    // The camera loops, and starts still.
+    const Drift d0 = drift(0, 6, Liveliness::Gentle), d6 = drift(6, 6, Liveliness::Gentle);
+    EXPECT_NEAR(d0.dx, 0, 1e-12);
+    EXPECT_NEAR(d0.zoom, 1, 1e-12);
+    EXPECT_NEAR(d6.dx, d0.dx, 1e-9);
+    EXPECT_NEAR(d6.dy, d0.dy, 1e-9);
+    EXPECT_GT(std::abs(drift(1.5, 6, Liveliness::Gentle).dx), 0.01);
+    EXPECT_GT(std::abs(drift(1.5, 6, Liveliness::Lively).dx), std::abs(drift(1.5, 6, Liveliness::Gentle).dx));
+
+    // Far things move, the subject (at the pivot) stays.
+    QImage stripes(200, 100, QImage::Format_RGB32);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 200; ++x)
+            stripes.setPixel(x, y, (x / 4) % 2 ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+    Drift moved;
+    moved.dx = 0.02; // 4 px
+    const QImage out = applyDrift(stripes, d, d[50 * 200 + 100], moved);
+    EXPECT_GT(diff(stripes, out, QRect(10, 10, 40, 20)), 100) << "the far part moved by a stripe";
+    EXPECT_LT(diff(stripes, out, QRect(95, 45, 10, 10)), 5) << "the near middle stayed";
+}
+
+// A picture with no face: only the background moves (quick).
+TEST(Portrait, OnlyTheBackgroundMoves)
+{
+    AiService ai;
+    if (!QFileInfo::exists(kDepth) || !QFileInfo::exists(kPlace) || !ai.supportsTensors())
+        GTEST_SKIP() << "the depth model or the AI plugin (version 4) is not available";
+    QTemporaryDir dir;
+    const QString out = dir.filePath("place.mov");
+    PortraitOptions o;
+    o.seconds = 2;
+    o.faceNeeded = false;
+    o.depthModel = kDepth;
+    QElapsedTimer t;
+    t.start();
+    const VideoMatteResult r = animate(ai, kPlace, o, out);
+    std::cout << "[ perf ] 2 s of moving background: " << t.elapsed() / 1000.0 << " s" << std::endl;
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_FALSE(r.note.isEmpty()) << "says that only the background moves";
+    EXPECT_EQ(r.frames, 48);
+    VideoDecoder dec;
+    ASSERT_TRUE(dec.open(out, 1));
+    const QImage a = dec.frameAt(0, QSize(4000, 4000)), b = dec.frameAt(kFlicksPerSecond / 2, QSize(4000, 4000));
+    ASSERT_FALSE(a.isNull());
+    const double moved = diff(a, b, QRect(0, 0, a.width(), a.height()));
+    std::cout << "[ info ] change after 0.5 s: " << moved << std::endl;
+    EXPECT_GT(moved, 1.5) << "the picture moves";
+    // Without the depth model there is nothing to do.
+    o.depthModel.clear();
+    EXPECT_FALSE(animate(ai, kPlace, o, dir.filePath("none.mov")).ok);
+}
+
+// A drawn face that YuNet does not find, marked by hand.
+TEST(Portrait, AnimatesAMarkedDrawnFace)
+{
+    AiService ai;
+    if (!QFileInfo::exists(kLivePortrait + "/warping_spade.onnx") || !QFileInfo::exists(kYunet) || !ai.supportsTensors())
+        GTEST_SKIP() << "LivePortrait / YuNet / the AI plugin (version 4) not available";
+    QTemporaryDir dir;
+    QImage drawn(512, 512, QImage::Format_RGB32);
+    drawn.fill(QColor(150, 200, 240));
+    {
+        QPainter p(&drawn);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(90, 60, 40)); // hair
+        p.drawEllipse(QRectF(130, 110, 252, 230));
+        p.setBrush(QColor(250, 215, 180)); // face
+        p.drawEllipse(QRectF(150, 150, 212, 270));
+        for (int x : {210, 302}) {
+            p.setBrush(Qt::white);
+            p.drawEllipse(QPointF(x, 260), 22, 15);
+            p.setBrush(QColor(60, 40, 20));
+            p.drawEllipse(QPointF(x, 262), 9, 9);
+        }
+        p.setPen(QPen(QColor(90, 60, 40), 5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(190, 230), QPointF(232, 226));
+        p.drawLine(QPointF(280, 226), QPointF(322, 230));
+        p.setPen(QPen(QColor(200, 150, 120), 3));
+        p.drawLine(QPointF(256, 280), QPointF(248, 320));
+        p.setPen(QPen(QColor(200, 60, 70), 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(216, 330, 80, 36), 200 * 16, 140 * 16);
+    }
+    const QString picture = dir.filePath("drawn.png");
+    ASSERT_TRUE(drawn.save(picture));
+    std::cout << "[ info ] faces YuNet finds in the drawing: " << ai.detectFaces(kYunet, drawn).size() << std::endl;
+    PortraitOptions o;
+    o.seconds = 1;
+    o.faceBox = QRectF(150, 160, 212, 260);
+    const QString out = dir.filePath("drawn.mov");
+    QElapsedTimer t;
+    t.start();
+    const VideoMatteResult r = animate(ai, picture, o, out);
+    std::cout << "[ perf ] 1 s of a marked face: " << t.elapsed() / 1000.0 << " s" << std::endl;
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    VideoDecoder dec;
+    ASSERT_TRUE(dec.open(out, 1));
+    const QImage a = dec.frameAt(0, QSize(4000, 4000)), b = dec.frameAt(kFlicksPerSecond / 4, QSize(4000, 4000));
+    if (const QString shots = qEnvironmentVariable("MF_PORTRAIT_SHOTS"); !shots.isEmpty()) {
+        a.save(QDir(shots).filePath("drawn-start.png"));
+        b.save(QDir(shots).filePath("drawn-quarter.png"));
+    }
+    const double face = diff(a, b, QRect(180, 220, 150, 160)), corner = diff(a, b, QRect(0, 0, 60, 60));
+    std::cout << "[ info ] change in the face " << face << ", in the corner " << corner << std::endl;
+    EXPECT_GT(face, 1) << "the face moves";
+    EXPECT_LT(corner, 1.5) << "the rest stays";
 }

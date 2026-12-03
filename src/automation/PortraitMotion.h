@@ -5,11 +5,14 @@
 // mouth are then moved through 21 implicit 3D keypoints. Pure functions;
 // PortraitAnimator runs the models.
 
+#include <QImage>
 #include <QPointF>
+#include <QRectF>
 #include <QTransform>
 #include <QVector>
 
 #include <array>
+#include <vector>
 
 namespace mf::portrait {
 
@@ -60,5 +63,31 @@ enum class Liveliness { Gentle, Lively };
 // eyesOpen: the picture's own eye openness (blinks close from there).
 QVector<Pose> motion(int frames, double fps, Liveliness how, double eyesOpen, const QVector<double>& loudness = {},
                      unsigned seed = 1);
+
+// A face marked by hand (a box from the forehead to the chin): five points
+// where YuNet would put the eyes, the nose and the mouth corners.
+QVector<QPointF> pointsInBox(const QRectF& face);
+
+// ---- The background moves too: a gentle 3D camera drift from a depth map
+// (Depth Anything V2 Small). Far things move more than near ones; the
+// subject (at `pivot` depth) stays where it is.
+
+// Raw depth from the model (w x h, bigger = nearer) -> 0 (far) .. 1 (near)
+// at the picture size, smoothed, with near things grown a little so the
+// background stretches around the subject instead of the subject's edge.
+std::vector<float> smoothDepth(const std::vector<float>& raw, int w, int h, QSize picture);
+// The depth of the subject: the median inside `area` (or, without one, the
+// near part of the picture).
+double pivotDepth(const std::vector<float>& depth, QSize picture, const QRectF& area = {});
+
+struct Drift {
+    double dx = 0, dy = 0; // camera offset, fraction of the width
+    double zoom = 1;       // on top of `base`
+    double base = 1;       // a constant zoom-in, so the edges never show
+};
+// The camera at time t of a clip `length` seconds long (it loops).
+Drift drift(double t, double length, Liveliness how);
+// The picture seen from that camera.
+QImage applyDrift(const QImage& src, const std::vector<float>& depth, double pivot, const Drift& d);
 
 } // namespace mf::portrait

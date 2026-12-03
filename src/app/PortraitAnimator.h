@@ -10,6 +10,7 @@
 #include "PortraitMotion.h"
 #include "VideoMatte.h"
 
+#include <QRectF>
 #include <QString>
 
 #include <atomic>
@@ -23,12 +24,17 @@ struct PortraitOptions {
     QString voicePath;           // optional: the mouth follows this sound
     int longSide = 1080;         // the video's size limit
     double fps = 12;             // frames made per second (written at twice this)
+    QRectF faceBox;              // the face marked by hand (forehead to chin); empty: found by YuNet
+    bool faceNeeded = true;      // false: with no face found, only the background moves
+    QString depthModel;          // Depth Anything V2 Small: the background moves in 3D (empty: it stays still)
 };
 
 // The files LivePortrait needs in its folder (the converted warping model).
 QStringList portraitModelFiles();
 // Picture -> outPath (.mov). modelDir: the LivePortrait folder; facesModel:
-// YuNet. Thread-safe; progress 0..100.
+// YuNet. Thread-safe; progress 0..100. Without a face (and with
+// faceNeeded = false and a depth model) only the background moves; the
+// result's note says so.
 VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const QString& facesModel, const QString& imagePath,
                                  const PortraitOptions& options, const QString& outPath,
                                  const std::function<void(int)>& progress = {}, const std::atomic<bool>* cancel = nullptr);

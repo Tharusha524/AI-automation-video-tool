@@ -50,6 +50,9 @@ const QVector<AiModelInfo>& aiModels()
          "MIT (KwaiVGI LivePortrait)", true,
          "Makes a face in a photo move: the head turns a little, the eyes blink, the mouth talks with a voice. "
          "Faces are found with YuNet. Slow: several seconds per frame."},
+        {"depth-anything-v2-small", "Depth Anything V2 Small (moving backgrounds)", "depth", "model.onnx",
+         "depth-anything-v2-small", 95, "Apache 2.0 (Depth Anything V2 Small; the larger versions are non-commercial)",
+         true, "Sees how far away things are in a picture, so an animated picture's background can move gently in 3D."},
         {"qwen3.5-4b", "Qwen3.5 4B (the editing brain)", "brain", "Qwen3.5-4B-Q4_K_M.gguf", "qwen3.5-4b", 2900,
          "Apache 2.0 (Qwen)", true,
          "Understands what people say and what you ask (any words, many languages): keeps the interesting parts, "

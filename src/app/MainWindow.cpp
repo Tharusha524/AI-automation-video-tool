@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "FaceMarkDialog.h"
 
 #include "MotionPath.h"
 #include "SaveTemplateDialog.h"
@@ -5540,7 +5541,11 @@ bool MainWindow::animatePicture(const QString& mediaId, const PortraitOptions& o
     const MediaItem* m = m_project->findMedia(mediaId);
     const QString portraitModel = configuredModel(m_settings, QStringLiteral("portrait"));
     const QString facesModel = configuredModel(m_settings, QStringLiteral("faces"));
-    if (!m || m->missing || m->type != MediaType::Image || portraitModel.isEmpty() || facesModel.isEmpty())
+    const QString depthModel = configuredModel(m_settings, QStringLiteral("depth"));
+    // A face needs LivePortrait; the background alone needs the depth model.
+    const bool faceWanted = options.faceNeeded || options.faceBox.isValid();
+    if (!m || m->missing || m->type != MediaType::Image || (faceWanted && portraitModel.isEmpty()) ||
+        (!faceWanted && depthModel.isEmpty() && portraitModel.isEmpty()))
         return false;
     const QDir outDir(QDir(m_settings.folder(Folder::Projects)).filePath(QStringLiteral("Animated")));
     QDir().mkpath(outDir.path());
@@ -5555,10 +5560,16 @@ bool MainWindow::animatePicture(const QString& mediaId, const PortraitOptions& o
     job->name = m->displayName();
     job->project = m_project.get();
     VideoMatteJob* j = job.get();
-    const QString path = m->path, dir = QFileInfo(portraitModel).absolutePath();
+    const QString path = m->path, dir = portraitModel.isEmpty() ? QString() : QFileInfo(portraitModel).absolutePath();
+    PortraitOptions o = options;
+    if (o.depthModel == QLatin1String("auto"))
+        o.depthModel = depthModel;
+    if (portraitModel.isEmpty())
+        o.faceNeeded = false; // only the background can move
     AiService* service = &ai();
-    j->future = QtConcurrent::run([service, dir, facesModel, path, options, out, j] {
-        return animatePortrait(*service, dir, facesModel, path, options, out, [j](int p) { j->progress = p; }, &j->cancel);
+    const QString faces = portraitModel.isEmpty() ? QString() : facesModel;
+    j->future = QtConcurrent::run([service, dir, faces, path, o, out, j] {
+        return animatePortrait(*service, dir, faces, path, o, out, [j](int p) { j->progress = p; }, &j->cancel);
     });
     startBackgroundJob(std::move(job));
     qInfo().noquote() << "Animate picture started:" << path << "->" << out;
@@ -5574,22 +5585,55 @@ void MainWindow::onAnimatePicture(const QString& mediaId)
         warn(tr("Animate This Picture"), tr("Another AI job is running. Wait for it to finish, or cancel it in the status bar."));
         return;
     }
-    if (configuredModel(m_settings, QStringLiteral("portrait")).isEmpty() ||
-        configuredModel(m_settings, QStringLiteral("faces")).isEmpty() || !ai().supportsTensors()) {
+    const bool faceModels = !configuredModel(m_settings, QStringLiteral("portrait")).isEmpty() &&
+                            !configuredModel(m_settings, QStringLiteral("faces")).isEmpty();
+    const bool depthModel = !configuredModel(m_settings, QStringLiteral("depth")).isEmpty();
+    if ((!faceModels && !depthModel) || !ai().supportsTensors()) {
         warn(tr("Animate This Picture"),
-             tr("This needs the LivePortrait and YuNet models (Tools → AI Model Manager) and an up-to-date AI plugin."));
+             tr("This needs the LivePortrait and YuNet models (a face that moves) or the Depth Anything model (a "
+                "background that moves), from the AI Extra Pack or Tools → AI Model Manager, and an up-to-date AI plugin."));
         return;
     }
+    const QImage picture(m->path);
+    if (picture.isNull()) {
+        warn(tr("Animate This Picture"), tr("The picture could not be opened."));
+        return;
+    }
+    // Is there a face? (YuNet is quick.)
+    bool faceFound = false;
+    if (faceModels) {
+        const QImage probe = picture.width() > 1280 || picture.height() > 1280
+                                 ? picture.scaled(1280, 1280, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                 : picture;
+        faceFound = !ai().detectFaces(configuredModel(m_settings, QStringLiteral("faces")), probe, 0.6f).isEmpty();
+    }
+    QRectF marked;
+
     QDialog dlg(this);
     dlg.setWindowTitle(tr("Animate This Picture"));
     auto* form = new QFormLayout;
+    auto* faceText = new QLabel(&dlg);
+    faceText->setWordWrap(true);
+    auto* markButton = new QPushButton(&dlg);
+    auto* faceRow = new QHBoxLayout;
+    faceRow->addWidget(faceText, 1);
+    faceRow->addWidget(markButton);
+    markButton->setVisible(faceModels);
     auto* length = new QDoubleSpinBox(&dlg);
     length->setRange(2, 30);
     length->setValue(6);
     length->setSuffix(tr(" s"));
     auto* how = new QComboBox(&dlg);
-    how->addItem(tr("Gentle (small head movement)"));
+    how->addItem(tr("Gentle (small movement)"));
     how->addItem(tr("Lively (more movement)"));
+    auto* background = new QComboBox(&dlg);
+    background->addItem(tr("Moves gently in 3D"));
+    background->addItem(tr("Stays still"));
+    background->setEnabled(depthModel);
+    if (!depthModel) {
+        background->setCurrentIndex(1);
+        background->setToolTip(tr("Needs the Depth Anything model (AI Extra Pack)."));
+    }
     auto* voice = new QLineEdit(&dlg);
     voice->setPlaceholderText(tr("None: the mouth stays still"));
     voice->setReadOnly(true);
@@ -5603,25 +5647,51 @@ void MainWindow::onAnimatePicture(const QString& mediaId)
         if (!f.isEmpty())
             voice->setText(QDir::toNativeSeparators(f));
     });
+    form->addRow(tr("Face"), faceRow);
     form->addRow(tr("Length"), length);
     form->addRow(tr("Movement"), how);
+    form->addRow(tr("Background"), background);
     form->addRow(tr("Talk with a voice"), voiceRow);
     auto* note = new QLabel(&dlg);
     note->setWordWrap(true);
-    auto updateNote = [&] {
-        const double secs = voice->text().isEmpty() ? length->value() : 0;
-        note->setText(voice->text().isEmpty()
-                          ? tr("The head moves a little and the eyes blink; it loops smoothly. It works on this PC, offline, "
-                               "and takes about %1 minutes (you can keep working; Cancel is in the status bar).")
-                                .arg(std::max(1, int(std::lround(secs * 12 * 10 / 60.0))))
-                          : tr("The mouth moves with the voice (as long as the voice, up to 30 s). About 2 minutes per second "
-                               "of voice; you can keep working meanwhile."));
-    };
-    connect(length, &QDoubleSpinBox::valueChanged, &dlg, updateNote);
-    connect(voice, &QLineEdit::textChanged, &dlg, updateNote);
-    updateNote();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("Animate"));
+    auto hasFace = [&] { return faceModels && (faceFound || marked.isValid()); };
+    auto update = [&] {
+        faceText->setText(!faceModels      ? tr("Only the background can move (the face models are not installed).")
+                          : marked.isValid() ? tr("Marked by you ✓")
+                          : faceFound        ? tr("Found ✓")
+                                             : tr("No face found. For a drawn character, mark the face yourself."));
+        markButton->setText(marked.isValid() || faceFound ? tr("Mark It Myself…") : tr("Mark the Face…"));
+        voice->setEnabled(hasFace());
+        choose->setEnabled(hasFace());
+        const bool moving = background->currentIndex() == 0 && depthModel;
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(hasFace() || moving);
+        const double secs = length->value();
+        if (!hasFace())
+            note->setText(moving ? tr("The picture comes alive with a gentle 3D camera movement; it loops smoothly. "
+                                      "It takes a few seconds.")
+                                 : tr("Mark the face, or let the background move."));
+        else if (!voice->text().isEmpty())
+            note->setText(tr("The mouth moves with the voice (as long as the voice, up to 30 s). About 2 minutes per "
+                             "second of voice; you can keep working meanwhile."));
+        else
+            note->setText(tr("The head moves a little and the eyes blink%1; it loops smoothly. It works on this PC, "
+                             "offline, and takes about %2 minutes (you can keep working; Cancel is in the status bar).")
+                              .arg(moving ? tr(", and the background moves gently in 3D") : QString())
+                              .arg(std::max(1, int(std::lround(secs * 12 * 10 / 60.0)))));
+    };
+    connect(markButton, &QPushButton::clicked, &dlg, [&] {
+        FaceMarkDialog mark(picture, marked, &dlg);
+        enableDarkTitleBar(&mark);
+        if (mark.exec() == QDialog::Accepted && mark.face().isValid())
+            marked = mark.face();
+        update();
+    });
+    connect(length, &QDoubleSpinBox::valueChanged, &dlg, update);
+    connect(voice, &QLineEdit::textChanged, &dlg, update);
+    connect(background, &QComboBox::currentIndexChanged, &dlg, update);
+    update();
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     auto* layout = new QVBoxLayout(&dlg);
@@ -5634,7 +5704,10 @@ void MainWindow::onAnimatePicture(const QString& mediaId)
     PortraitOptions o;
     o.seconds = length->value();
     o.how = how->currentIndex() == 1 ? portrait::Liveliness::Lively : portrait::Liveliness::Gentle;
-    o.voicePath = QDir::fromNativeSeparators(voice->text());
+    o.voicePath = hasFace() ? QDir::fromNativeSeparators(voice->text()) : QString();
+    o.faceBox = marked;
+    o.faceNeeded = hasFace();
+    o.depthModel = background->currentIndex() == 0 && depthModel ? QStringLiteral("auto") : QString();
     if (!animatePicture(mediaId, o))
         warn(tr("Animate This Picture"), tr("It could not start."));
 }
@@ -5801,7 +5874,9 @@ void MainWindow::finishVideoMatte()
             const ImportOutcome o = MediaImporter::importOne(j->outPath, m_thumbs);
             if (o.error.isEmpty()) {
                 m_project->undoStack()->push(std::make_unique<AddMediaCommand>(m_project.get(), QVector<MediaItem>{o.item}));
-                statusBar()->showMessage(tr("The animated picture is ready in the Media Library."), 10000);
+                statusBar()->showMessage(r.note.isEmpty() ? tr("The animated picture is ready in the Media Library.")
+                                                          : tr("The animated picture is ready in the Media Library. %1").arg(r.note),
+                                         10000);
                 return;
             }
         }

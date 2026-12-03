@@ -7,6 +7,8 @@ Model (folder)            Used for                      Source                  
 ------------------------  ----------------------------  ---------------------------------------------  ------------------
 liveportrait              Animate a picture (a face     KwaiVGI LivePortrait, ONNX export from         MIT (KwaiVGI)
                           turns, blinks and talks)       warmshao/FasterLivePortrait
+depth-anything-v2-small   Animate a picture (the        depth-anything/Depth-Anything-V2-Small,        Apache-2.0
+                          background moves in 3D)        ONNX export (onnx-community)
 yunet                     Faces (finds the face to      OpenCV Zoo face_detection_yunet_2023mar        MIT (Shiqi Yu)
                           animate)
 whisper-large-turbo       Subtitles for other           OpenAI Whisper large-v3-turbo (ggml q5_0,      MIT (OpenAI)
@@ -18,5 +20,9 @@ GridSample operator (opset 20) so it runs on an ordinary processor. The
 weights are unchanged. LivePortrait normally finds faces with InsightFace
 models, which do not allow commercial use; they are not included or used.
 MotionForge finds faces with YuNet instead.
+
+Depth Anything V2: only the Small model is used (Apache-2.0). The Base,
+Large and Giant models are CC-BY-NC-4.0 (non-commercial) and are not
+included or supported.
 
 The licence texts are in the licenses folder.

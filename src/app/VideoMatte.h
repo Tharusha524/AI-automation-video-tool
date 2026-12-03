@@ -19,6 +19,7 @@ struct VideoMatteResult {
     bool cancelled = false;
     QString error;
     int frames = 0;
+    QString note; // something the user should know (e.g. "no face: only the background moves")
 };
 
 // Source range [from, from + span) of videoPath -> outPath (.mov with alpha).

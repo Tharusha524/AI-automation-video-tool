@@ -459,7 +459,7 @@ TEST(AiPlugin, InstalledPacksAreFound)
     for (auto it = found.cbegin(); it != found.cend(); ++it)
         std::cout << "[ info ] " << it.key().toStdString() << ": " << it.value().toStdString() << std::endl;
     for (const char* id : {"whisper-small", "whisper-large-turbo", "u2net", "u2netp", "clip", "yunet", "pphumanseg",
-                           "qwen3.5-4b", "liveportrait"})
+                           "qwen3.5-4b", "liveportrait", "depth-anything-v2-small"})
         EXPECT_TRUE(found.contains(id)) << id;
     for (const QString& f : portraitModelFiles())
         EXPECT_TRUE(QFileInfo::exists(QDir(dir).filePath("liveportrait/" + f))) << f.toStdString();

@@ -43,6 +43,8 @@ Source: "{#Models}\liveportrait\landmark.onnx"; DestDir: "{app}\liveportrait"
 Source: "{#Models}\liveportrait\mask_template.png"; DestDir: "{app}\liveportrait"
 Source: "{#Models}\liveportrait\LICENSE"; DestDir: "{app}\liveportrait"
 Source: "{#Models}\yunet\face_detection_yunet_2023mar.onnx"; DestDir: "{app}\yunet"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Models}\depth-anything-v2-small\model.onnx"; DestDir: "{app}\depth-anything-v2-small"
+Source: "{#Models}\depth-anything-v2-small\LICENSE"; DestDir: "{app}\depth-anything-v2-small"
 Source: "{#Models}\whisper-large-turbo\model.bin"; DestDir: "{app}\whisper-large-turbo"
 Source: "..\packaging\ai-extra\AI-MODELS.txt"; DestDir: "{app}"; DestName: "AI-MODELS-ai-extra.txt"
 Source: "..\packaging\ai-extra\licenses\*"; DestDir: "{app}\licenses"

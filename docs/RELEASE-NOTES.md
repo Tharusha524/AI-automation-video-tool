@@ -10,13 +10,13 @@ No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Inte
 | `MotionForge-Studio-1.1.0-Setup.exe` | ~55 MB | The program (installs ~180 MB). Install for all users or just for you. |
 | `MotionForge-AI-Models-Pack-1.1.0-Setup.exe` | ~1.4 GB | Optional AI models (subtitles, translation, Sinhala voices, background removal, smart clip choice, faces). Installs next to the program; it finds them by itself. |
 | `MotionForge-AI-Brain-Pack-1.1.0-Setup.exe` + `-1.bin`, `-2.bin` | ~3 GB | Optional: the editing brain (Qwen3.5 4B). Download all its files into the same folder, then run the setup. |
-| `MotionForge-AI-Extra-Pack-1.1.0-Setup.exe` | ~1.2 GB | Optional: animate a picture (LivePortrait) and better subtitles for other languages and accents (Whisper Large Turbo). |
+| `MotionForge-AI-Extra-Pack-1.1.0-Setup.exe` | ~1.2 GB | Optional: animate a picture (LivePortrait, Depth Anything) and better subtitles for other languages and accents (Whisper Large Turbo). |
 
 ## New in 1.1.0
 
 - **Auto Edit**: one click makes the whole video from your clips. Watch it edit step by step, speech-aware cuts and captions, talking videos by sentences, a *Change it* panel, typed wishes and the look by asking.
 - **The editing brain** (AI Brain Pack): understands what is said, plans the story of the clips, chooses the style and the look, and understands wishes in any words or language.
-- **Animate a picture** (AI Extra Pack): a face in a photo turns its head, blinks and talks along with a voice.
+- **Animate a picture** (AI Extra Pack): a face in a photo turns its head, blinks and talks along with a voice, and the background moves gently in 3D. Drawn characters work when you mark the face; pictures without a face get a moving background.
 - **Subtitles**: the language is found first, and the right Whisper model is chosen for it.
 
 ## Highlights
@@ -36,7 +36,7 @@ No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Inte
 - Heavy styles (strong glow and depth-of-field blur) preview at about 15 fps at half size on an i5 laptop; normal projects play in real time. Exports are always full quality.
 - AI results are very good but not perfect: check translations and voice-overs before publishing. Smile detection only ranks pictures. Without the editing brain, moments are chosen by what is shown and by picture quality, not by story meaning. The brain sees each clip only as a few words (what CLIP saw, faces, movement, what is said), so its story is a good first cut, not a human editor's.
 - Background removal of objects (not people) takes about 0.3–0.7 s per frame.
-- Animate a picture takes about 12 s per frame on an i5 laptop (1–2 minutes per second of video). It moves faces only (people, not animals or drawn characters without a human-like face).
+- Animate a picture takes about 12 s per frame on an i5 laptop (1–2 minutes per second of video). Faces must look like a person's (animals and characters without a human-like face only get the moving background). Bodies and hands do not move.
 - The Sinhala number words follow common spoken forms; corrections from native speakers are welcome.
 - The installer is not code-signed yet, so Windows SmartScreen may ask "Run anyway" the first time.
 
