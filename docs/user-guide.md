@@ -19,11 +19,15 @@ MotionForge looks at every clip and chooses a style by itself: an *event* style 
 - **Keep what people say**: clips where people talk keep their voice, and cuts are made only in the pauses between sentences, never in the middle of a word. If a sentence needs a moment longer, the scene grows a little (to the next beat when there is music). The music is lowered while people speak.
 - **Add captions from the speech**: short caption lines on a *Captions* track, timed to the speech. On vertical videos they sit at about 70 % of the height, above the buttons and text that TikTok, Reels and Shorts put at the bottom. You can edit the text like any title; *Tools → Export Subtitles (.srt)* saves them as a subtitle file.
 
-Listening takes a little time the first time (about half the length of the speech); after that it is remembered.
+**The right language and model.** Auto Edit first listens to the first 30 seconds to find the language. Clear English uses the small, quick Whisper model. Any other language, or English with an accent it is not sure about, uses the bigger *Whisper Large Turbo* model when it is set up: it hears accents and other languages much better (without it, words can come out garbled).
+
+Listening takes a little time the first time (about half the length of the speech with the small model, about twice that with the big one); after that it is remembered.
+
+**The editing brain** (optional: *Qwen3.5 4B* in **Tools → AI Model Manager**, free for commercial use). It reads what is said and rates every sentence by its meaning: the key points, the interesting, funny or emotional parts score high; garbled bits, sentences cut off in the middle, repeats and filler score low. Auto Edit uses this to leave out what says nothing and, for a shorter video, to keep the sentences that mean the most. It runs on your PC, offline; it takes about half a minute for a short talk (shown as *Understanding what is said…*) and is remembered after that. The brain decides *what* to keep; the exact cuts, timing and layout are still made by Auto Edit's own rules, so cuts always fall in the pauses. Without the brain, the rules alone are used.
 
 **Talking videos** (an interview, a vlog, someone speaking to the camera). When people talk through most of the clips, Auto Edit edits by the sentences instead of by the music:
 
-- The talk is split into sentences. Filler ("Okay.", "Um.", "Hi, hello.") and repeats ("I'm good. I'm good.") are left out.
+- The talk is split into sentences. Filler ("Okay.", "Um.", "Hi, hello.") and repeats ("I'm good. I'm good.") are left out. With the editing brain, sentences that say nothing (garbled or cut off) are left out too, and the report says how many.
 - **Length of a talk** (in the Auto Edit window): **Short** (about 30 s), **Medium** (about 60 s) or **Full** (everything except filler and repeats). *Automatic* keeps the full talk up to about 75 s and makes longer talks about 60 s long. For a shorter video the sentences that say the most are kept, with the opening and the ending.
 - The sentences stay in the order they were spoken, and each cut is placed in the real pause in the sound between two sentences (Whisper's word times are corrected by the pauses it measures).
 - Captions run all the way through; the music (if you add it) is lowered under the voice. Your other clips and photos are shown over the talk for a few seconds each while the voice goes on.
@@ -166,6 +170,7 @@ The AI tools work fully offline. They need model files, which are **not** includ
 | Sinhala voice-over | Tools → Sinhala Voice-over | Reads Sinhala text with a male (Roshan) or female (Sanuki) voice. Numbers, prices, dates, phone numbers and English words are read too. |
 | Remove background | Tools → Remove Background | Photos in the Media Library, or a video clip on the timeline (*People (fast)*, *Anything (fast)*, or *Anything (best edges)*). Runs in the background. |
 | Smart clip choice | Template window options | See section 2. |
+| Editing brain | Auto Edit (automatic) | A small language model (Qwen3.5 4B, 3 GB) that understands what people say, so Auto Edit keeps what matters. See section 1. |
 
 **Good to know:** AI results are very good but not perfect — check translations and voice-overs before publishing. Smile detection only ranks pictures; it cannot read real feelings.
 

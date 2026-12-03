@@ -169,10 +169,14 @@ bool talkTextMatches(const QString& sentence, const QString& asked)
 }
 
 TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis,
-                  const QStringList& dropAsked, const QStringList& keepAsked)
+                  const QStringList& dropAsked, const QStringList& keepAsked, const QVector<int>& meaning)
 {
     TalkPlan plan;
-    const QVector<TalkSentence> sentences = talkSentences(words, analysis);
+    QVector<TalkSentence> sentences = talkSentences(words, analysis);
+    const bool ai = meaning.size() == sentences.size();
+    if (ai) // the AI's understanding counts most; the counted words break ties
+        for (int i = 0; i < sentences.size(); ++i)
+            sentences[i].score += 0.25 * meaning[i];
     plan.sentences = sentences.size();
     if (sentences.isEmpty())
         return plan;
@@ -208,6 +212,8 @@ TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, 
             ++plan.fillers;
         else if (sentences[i].repeat)
             ++plan.repeats;
+        else if (ai && meaning[i] <= 1 && sentences.size() > 1)
+            ++plan.unclear;
         else
             candidates.push_back(i);
     }

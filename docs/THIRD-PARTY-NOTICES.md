@@ -54,6 +54,7 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 | Component | Version | License | Files |
 |---|---|---|---|
 | whisper.cpp + ggml | 1.9.5 | MIT | `whisper.dll`, `ggml*.dll` |
+| llama.cpp + ggml | 1.1.0 | MIT | built into `MotionForgeAI.dll` |
 | ONNX Runtime | 1.31.1 | MIT (+ its `ThirdPartyNotices.txt`) | `onnxruntime*.dll` |
 
 **AI models are not part of MotionForge** and are never bundled. Users point the AI Model Manager to model files they have; each model's license is shown before it is enabled:
@@ -61,6 +62,7 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 | Model | License | Commercial use |
 |---|---|---|
 | Whisper Small / Large Turbo | MIT (OpenAI) | ✅ |
+| Qwen3.5 4B (Q4_K_M GGUF, the editing brain) | Apache-2.0 (Qwen team, Alibaba Cloud) | ✅ |
 | U²-Net | Apache-2.0 | ✅ |
 | M2M-100 418M (translation, ONNX export) | MIT (Meta) | ✅ |
 | CLIP ViT-B/32 (quantized ONNX export) | MIT (OpenAI) | ✅ |
@@ -87,6 +89,6 @@ Licenses as published by each project. 🔎 Phase 10: copy each library's licens
 Software licenses and codec patents are separate matters. H.264 and HEVC are patent-licensed formats; see [02-licensing.md](02-licensing.md) (codec patents) for MotionForge's approach. VP9, AV1 and Opus are royalty-free.
 
 ## License texts to include in the installer
-LGPL-3.0 (Qt, FFmpeg), GPL-3.0 (referenced by the LGPL-3.0), the FFmpeg build's `LICENSE.txt`, MIT (whisper.cpp, ggml, ONNX Runtime + `ThirdPartyNotices.txt`), miniaudio's `LICENSE.txt`, the CMUdict licence (`resources/tts/CMUDICT-LICENSE.txt`), the Signalsmith licences (`third_party/signalsmith/LICENSE-*.txt`), and the short BSD / ISC / zlib / Apache-2.0 / MPL-2.0 texts for the libraries above. A note in the About dialog points to this file and to where the Qt and FFmpeg source code can be obtained.
+LGPL-3.0 (Qt, FFmpeg), GPL-3.0 (referenced by the LGPL-3.0), the FFmpeg build's `LICENSE.txt`, MIT (whisper.cpp, llama.cpp, ggml, ONNX Runtime + `ThirdPartyNotices.txt`), miniaudio's `LICENSE.txt`, the CMUdict licence (`resources/tts/CMUDICT-LICENSE.txt`), the Signalsmith licences (`third_party/signalsmith/LICENSE-*.txt`), and the short BSD / ISC / zlib / Apache-2.0 / MPL-2.0 texts for the libraries above. A note in the About dialog points to this file and to where the Qt and FFmpeg source code can be obtained.
 
 *This is an engineering license review, not legal advice.*

@@ -19,7 +19,9 @@ target_link_libraries(MotionForgeAI PRIVATE
 # The language model engine (optional): built in, so its own copy of ggml
 # does not clash with whisper.cpp's ggml.dll.
 if(EXISTS "${MF_LLAMA_ROOT}/include/llama.h")
-    target_include_directories(MotionForgeAI SYSTEM PRIVATE "${MF_LLAMA_ROOT}/include")
+    target_sources(MotionForgeAI PRIVATE LlmChat.cpp)
+    # Only LlmChat.cpp sees llama.cpp's headers (its ggml headers clash with whisper.cpp's).
+    set_source_files_properties(LlmChat.cpp PROPERTIES INCLUDE_DIRECTORIES "${MF_LLAMA_ROOT}/include")
     target_compile_definitions(MotionForgeAI PRIVATE MF_HAVE_LLAMA)
     target_link_libraries(MotionForgeAI PRIVATE
         "${MF_LLAMA_ROOT}/lib/llama.lib" "${MF_LLAMA_ROOT}/lib/ggml.lib" "${MF_LLAMA_ROOT}/lib/ggml-cpu.lib"

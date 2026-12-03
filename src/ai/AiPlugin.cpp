@@ -6,9 +6,6 @@
 
 #include <onnxruntime_cxx_api.h>
 #include <whisper.h>
-#ifdef MF_HAVE_LLAMA
-#include <llama.h>
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +20,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
+
+#ifdef MF_HAVE_LLAMA
+// LlmChat.cpp
+int llmChat(const char* modelPath, const char* system, const char* user, const char* grammar, int maxTokens, char* out,
+            int outLen, int threads, const volatile int* cancel, char* err, int errLen);
+void llmRelease();
 #endif
 
 namespace {
@@ -489,119 +493,12 @@ int runModelOutputs(const char* modelPath, const float* data, const long long* d
 }
 
 // --------------------------------------------------------------- language model
+// (LlmChat.cpp: llama.cpp brings its own ggml headers, which clash with whisper.cpp's)
 #ifdef MF_HAVE_LLAMA
-std::mutex g_llmMutex;
-llama_model* g_llm = nullptr;
-std::string g_llmPath;
-
 int chat(const char* modelPath, const char* system, const char* user, const char* grammar, int maxTokens, char* out,
          int outLen, int threads, const volatile int* cancel, char* err, int errLen)
 {
-    std::lock_guard lk(g_llmMutex);
-    static const bool once = [] {
-        llama_log_set([](ggml_log_level, const char*, void*) {}, nullptr); // quiet
-        llama_backend_init();
-        return true;
-    }();
-    (void)once;
-    if (!g_llm || g_llmPath != modelPath) {
-        if (g_llm)
-            llama_model_free(g_llm);
-        llama_model_params mp = llama_model_default_params();
-        mp.n_gpu_layers = 0;
-        g_llm = llama_model_load_from_file(modelPath, mp);
-        g_llmPath = g_llm ? modelPath : "";
-        if (!g_llm) {
-            setError(err, errLen, std::string("Cannot load the language model: ") + modelPath);
-            return 1;
-        }
-    }
-    const llama_vocab* vocab = llama_model_get_vocab(g_llm);
-    // Chat form of the Qwen models; the answer starts after an empty
-    // "thinking" part (no long reasoning: quick, direct answers).
-    const std::string prompt = std::string("<|im_start|>system\n") + (system ? system : "") + "<|im_end|>\n<|im_start|>user\n" +
-                               (user ? user : "") + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-    const int nPrompt = -llama_tokenize(vocab, prompt.c_str(), int(prompt.size()), nullptr, 0, false, true);
-    std::vector<llama_token> tokens(std::size_t(std::max(nPrompt, 1)));
-    if (llama_tokenize(vocab, prompt.c_str(), int(prompt.size()), tokens.data(), int(tokens.size()), false, true) < 0) {
-        setError(err, errLen, "The request could not be read.");
-        return 1;
-    }
-    maxTokens = std::max(1, maxTokens);
-    llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = uint32_t(nPrompt + maxTokens + 8);
-    cp.n_batch = 512;
-    cp.n_ubatch = 512;
-    cp.n_threads = std::max(1, threads);
-    cp.n_threads_batch = std::max(1, threads);
-    cp.no_perf = true;
-    llama_context* ctx = llama_init_from_model(g_llm, cp);
-    if (!ctx) {
-        setError(err, errLen, "The language model could not start (not enough memory?).");
-        return 1;
-    }
-    llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    if (grammar && *grammar) {
-        llama_sampler* g = llama_sampler_init_grammar(vocab, grammar, "root");
-        if (!g) {
-            llama_sampler_free(smpl);
-            llama_free(ctx);
-            setError(err, errLen, "Invalid answer grammar.");
-            return 1;
-        }
-        llama_sampler_chain_add(smpl, g);
-    }
-    llama_sampler_chain_add(smpl, llama_sampler_init_greedy()); // the same answer every time
-    llama_batch_ext* batch = llama_batch_ext_init(ctx);
-    int rc = 0;
-    std::string answer;
-    auto feed = [&](const llama_token* t, int n, llama_pos at) {
-        llama_batch_ext_clear(batch);
-        for (int i = 0; i < n; ++i) {
-            const int32_t idx = llama_batch_ext_add_token(batch, 0, t[i]);
-            const llama_pos pos = at + i;
-            llama_batch_ext_set_pos(batch, idx, &pos);
-        }
-        llama_batch_ext_set_output_logits(batch, n - 1, true);
-        return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
-    };
-    llama_pos pos = 0;
-    for (int i = 0; i < nPrompt && rc == 0; i += 512) {
-        const int n = std::min(512, nPrompt - i);
-        if (cancel && *cancel)
-            rc = 2;
-        else if (!feed(tokens.data() + i, n, pos))
-            rc = 1;
-        pos += n;
-    }
-    for (int i = 0; i < maxTokens && rc == 0; ++i) {
-        if (cancel && *cancel) {
-            rc = 2;
-            break;
-        }
-        llama_token t = llama_sampler_sample(smpl, ctx, -1);
-        if (llama_vocab_is_eog(vocab, t))
-            break;
-        char buf[256];
-        const int n = llama_token_to_piece(vocab, t, buf, sizeof(buf), 0, false);
-        if (n > 0)
-            answer.append(buf, std::size_t(n));
-        if (!feed(&t, 1, pos++))
-            rc = 1;
-    }
-    llama_batch_ext_free(batch);
-    llama_sampler_free(smpl);
-    llama_free(ctx);
-    if (rc == 2) {
-        setError(err, errLen, "cancelled");
-        return 2;
-    }
-    if (rc != 0) {
-        setError(err, errLen, "The language model failed.");
-        return 1;
-    }
-    setError(out, outLen, answer);
-    return 0;
+    return llmChat(modelPath, system, user, grammar, maxTokens, out, outLen, threads, cancel, err, errLen);
 }
 #endif
 
@@ -635,13 +532,7 @@ void release()
         g_runSessions.clear();
     }
 #ifdef MF_HAVE_LLAMA
-    {
-        std::lock_guard lk(g_llmMutex);
-        if (g_llm)
-            llama_model_free(g_llm);
-        g_llm = nullptr;
-        g_llmPath.clear();
-    }
+    llmRelease();
 #endif
 }
 

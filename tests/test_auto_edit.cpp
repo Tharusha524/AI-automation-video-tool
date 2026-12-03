@@ -12,6 +12,7 @@
 #include "SpeechCuts.h"
 #include "TalkEdit.h"
 #include "EditWishes.h"
+#include "Brain.h"
 #include "UndoStack.h"
 #include "Subtitles.h"
 #include "TemplateEngine.h"
@@ -1002,6 +1003,10 @@ TEST(MainWindow, ListensInTheRightLanguage)
     const QString beforeBig = AppSettings::global()->aiModelPath("whisper-large-turbo");
     AppSettings::global()->setAiModelPath("whisper-small", small);
     AppSettings::global()->setAiModelPath("whisper-large-turbo", big);
+    // The editing brain too, when it is on this PC (MF_NO_BRAIN=1 to compare without it).
+    const QString brain = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    const QString beforeBrain = AppSettings::global()->aiModelPath("qwen3.5-4b");
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", QFileInfo::exists(brain) && qEnvironmentVariableIsEmpty("MF_NO_BRAIN") ? brain : QString());
     static QStringList logged;
     logged.clear();
     static QtMessageHandler previous = nullptr;
@@ -1028,5 +1033,61 @@ TEST(MainWindow, ListensInTheRightLanguage)
     EXPECT_TRUE(std::any_of(logged.begin(), logged.end(), [](const QString& l) { return l.contains("language"); }));
     AppSettings::global()->setAiModelPath("whisper-small", beforeSmall);
     AppSettings::global()->setAiModelPath("whisper-large-turbo", beforeBig);
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
     QFile::remove(w.project()->filePath());
+}
+
+TEST(Brain, AsksForOneRatingPerSentence)
+{
+    const BrainAsk a = rateSentencesAsk({"Hello everyone.", "Protein first, always.", "Uh get to get to the."});
+    EXPECT_TRUE(a.user.contains("1. Hello everyone."));
+    EXPECT_TRUE(a.user.contains("3. Uh get to get to the."));
+    EXPECT_EQ(a.grammar.count(" r"), 3) << a.grammar.toStdString();
+    EXPECT_EQ(parseRatings(R"({"ratings":[5,9,0]})", 3), (QVector<int>{5, 9, 0}));
+    EXPECT_TRUE(parseRatings(R"({"ratings":[5,9]})", 3).isEmpty()) << "one per sentence, or nothing";
+    EXPECT_TRUE(parseRatings("not json", 3).isEmpty());
+}
+
+TEST(TalkEdit, TheAiLeavesOutWhatSaysNothing)
+{
+    const SpeechWords words = talkWords({"Welcome to the show today.", "We train hard every single morning.",
+                                         "And we got to get to get to the end.", "Thanks for watching everyone."});
+    const QVector<TalkSentence> s = talkSentences(words);
+    ASSERT_EQ(s.size(), 4);
+    const TalkPlan without = planTalk(words, 0, 0);
+    EXPECT_EQ(without.kept, 4);
+    const TalkPlan with = planTalk(words, 0, 0, nullptr, {}, {}, {5, 8, 0, 5});
+    EXPECT_EQ(with.kept, 3);
+    EXPECT_EQ(with.unclear, 1);
+    for (const TalkSegment& seg : with.segments)
+        EXPECT_FALSE(seg.text.contains("get to get to"));
+    // A short version keeps what the AI rates highest.
+    const TalkPlan shortOne = planTalk(words, 0, s[1].end - s[1].start + kFlicksPerSecond / 2, nullptr, {}, {}, {2, 9, 0, 2});
+    ASSERT_EQ(shortOne.kept, 1);
+    EXPECT_TRUE(shortOne.segments.first().text.contains("train hard"));
+}
+
+TEST(Brain, TheModelRatesByMeaning)
+{
+    const QString model = QStringLiteral("D:/devtools/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf");
+    AiService ai;
+    if (!QFileInfo::exists(model) || !ai.supportsChat())
+        GTEST_SKIP() << "the brain model or the language model engine is not available";
+    const QStringList sentences{"Hi everyone, welcome back to the channel.",
+                                "The one thing that changed my results was eating protein with every meal.",
+                                "And we got to get to get to the end and we got to get to.",
+                                "Macgolts lacy on the 24 7.",
+                                "Thank you so much for watching."};
+    const BrainAsk a = rateSentencesAsk(sentences);
+    QElapsedTimer t;
+    t.start();
+    QString error;
+    const QString answer = ai.chat(model, a.system, a.user, a.grammar, a.maxTokens, &error);
+    std::cout << "[ perf ] brain: " << t.elapsed() << " ms: " << answer.toStdString() << " " << error.toStdString() << std::endl;
+    const QVector<int> r = parseRatings(answer, int(sentences.size()));
+    ASSERT_EQ(r.size(), sentences.size()) << answer.toStdString();
+    EXPECT_GE(r[1], 6) << "the key point";
+    EXPECT_LE(r[2], 2) << "garbled";
+    EXPECT_GT(r[1], r[2]);
+    EXPECT_GT(r[1], r[3]);
 }

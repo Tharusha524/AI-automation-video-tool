@@ -6,6 +6,7 @@
 #include "AutoEditShow.h"
 #include "ChangeItPanel.h"
 #include "EditWishes.h"
+#include "Brain.h"
 #include "MotionPresets.h"
 #include "Particles.h"
 #include "VideoMatte.h"
@@ -1968,14 +1969,17 @@ bool MainWindow::runBusy(const QString& label, int total,
     std::unique_ptr<QProgressDialog> dlg;
     QTimer tick;
     if (m_interactive) {
-        dlg = std::make_unique<QProgressDialog>(label, tr("Cancel"), 0, std::max(1, total), this);
+        dlg = std::make_unique<QProgressDialog>(label, tr("Cancel"), 0, std::max(0, total), this); // 0: busy, no percent
         dlg->setWindowTitle(tr("Working…"));
         dlg->setWindowModality(Qt::WindowModal);
         dlg->setMinimumDuration(300);
         dlg->setAutoClose(false);
         dlg->setAutoReset(false);
         connect(dlg.get(), &QProgressDialog::canceled, this, [&cancel] { cancel = true; });
-        connect(&tick, &QTimer::timeout, this, [&] { dlg->setValue(std::min(done.load(), std::max(1, total))); });
+        connect(&tick, &QTimer::timeout, this, [&] {
+            if (total > 0)
+                dlg->setValue(std::min(done.load(), total));
+        });
         tick.start(50);
     }
     watcher.setFuture(QtConcurrent::run([&] { work(done, cancel); }));
@@ -2591,6 +2595,9 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
     // 3b. What people say (Whisper, when set up): kept, never cut inside a word.
     m_autoSpeech.clear();
     if (r.speech) {
+        // The editing brain is a big file: it loads while Whisper listens.
+        if (ai().supportsChat())
+            warmUpAi(QStringLiteral("brain"), configuredModel(m_settings, QStringLiteral("brain")));
         m_autoSpeech = listenToClips(ids, &cancelled);
         if (cancelled)
             return false;
@@ -2702,6 +2709,49 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& r, bool inPlace, const QStri
                       .arg(tpl.name, choice.why));
 }
 
+QVector<int> MainWindow::brainRatings(const QVector<TalkSentence>& sentences)
+{
+    const QString model = configuredModel(m_settings, QStringLiteral("brain"));
+    if (model.isEmpty() || sentences.size() < 2 || !ai().supportsChat())
+        return {};
+    QStringList texts;
+    for (const TalkSentence& s : sentences)
+        texts << s.text;
+    const QByteArray key = QCryptographicHash::hash((QFileInfo(model).fileName() + texts.join(QChar(0x1f))).toUtf8(),
+                                                    QCryptographicHash::Sha1);
+    if (const auto it = m_brainRatings.constFind(key); it != m_brainRatings.constEnd())
+        return *it;
+    // On disk too: the same talk is understood once.
+    const QDir dir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("brain")));
+    QDir().mkpath(dir.path());
+    const QString file = dir.filePath(QString::fromLatin1(key.toHex()) + QStringLiteral(".json"));
+    if (QFile f(file); f.open(QIODevice::ReadOnly)) {
+        const QVector<int> r = parseRatings(QString::fromUtf8(f.readAll()), int(texts.size()));
+        if (!r.isEmpty())
+            return m_brainRatings[key] = r;
+    }
+    const BrainAsk ask = rateSentencesAsk(texts);
+    QString answer, error;
+    QElapsedTimer t;
+    t.start();
+    runBusy(tr("Understanding what is said (%n sentence(s))…", nullptr, int(texts.size())), 0,
+            [&](std::atomic<int>&, const std::atomic<bool>& cancel) {
+        answer = ai().chat(model, ask.system, ask.user, ask.grammar, ask.maxTokens, &error, &cancel);
+    });
+    const QVector<int> r = parseRatings(answer, int(texts.size()));
+    if (r.isEmpty()) {
+        qWarning().noquote() << "Auto Edit brain: no usable answer" << error << answer.left(200);
+        return {};
+    }
+    QStringList shown;
+    for (int v : r)
+        shown << QString::number(v);
+    qInfo().noquote() << QStringLiteral("Auto Edit brain: %1 sentences rated in %2 ms: %3").arg(texts.size()).arg(t.elapsed()).arg(shown.join(' '));
+    if (QFile f(file); f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        f.write(answer.toUtf8());
+    return m_brainRatings[key] = r;
+}
+
 bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                               int vertical)
 {
@@ -2728,10 +2778,12 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
     const QStringList wanted = r.startWith.isEmpty() ? QStringList() : QStringList{r.startWith};
     QVector<TalkPlan> full;
     Flicks fullLength = 0;
+    QHash<QString, QVector<int>> meaning; // the AI's understanding of each talk
     for (const QString& id : talkIds) {
         const auto an = analyses.constFind(id);
+        meaning[id] = brainRatings(talkSentences(m_autoSpeech.value(id), an != analyses.constEnd() ? &*an : nullptr));
         full << planTalk(m_autoSpeech.value(id), m_project->findMedia(id)->info.duration, 0,
-                         an != analyses.constEnd() ? &*an : nullptr, r.dropParts, wanted);
+                         an != analyses.constEnd() ? &*an : nullptr, r.dropParts, wanted, meaning.value(id));
         fullLength += full.last().length;
     }
     Flicks target = 0;
@@ -2744,19 +2796,20 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
     if (r.targetSeconds > 0)
         target = time::fromSeconds(r.targetSeconds);
     TalkInput in;
-    int sentences = 0, kept = 0, fillers = 0, repeats = 0;
+    int sentences = 0, kept = 0, fillers = 0, repeats = 0, unclear = 0;
     for (int i = 0; i < talkIds.size(); ++i) {
         TalkPlan plan = full[i];
         if (target > 0 && fullLength > target) { // each talk its share
             const Flicks share = Flicks(double(target) * double(full[i].length) / double(std::max<Flicks>(1, fullLength)));
             const auto an = analyses.constFind(talkIds[i]);
             plan = planTalk(m_autoSpeech.value(talkIds[i]), m_project->findMedia(talkIds[i])->info.duration, share,
-                            an != analyses.constEnd() ? &*an : nullptr, r.dropParts, wanted);
+                            an != analyses.constEnd() ? &*an : nullptr, r.dropParts, wanted, meaning.value(talkIds[i]));
         }
         sentences += plan.sentences;
         kept += plan.kept;
         fillers += plan.fillers;
         repeats += plan.repeats;
+        unclear += plan.unclear;
         // "Start with ...": that part first, the rest in the spoken order.
         if (!r.startWith.isEmpty())
             std::stable_partition(plan.segments.begin(), plan.segments.end(),
@@ -2802,8 +2855,10 @@ bool MainWindow::autoEditTalk(const AutoEditRequest& r, const QStringList& ids, 
         dropped << tr("%n filler bit(s) (\u201COkay.\u201D, \u201CUm.\u201D)", nullptr, fillers);
     if (repeats > 0)
         dropped << tr("%n repeat(s)", nullptr, repeats);
-    if (sentences - kept - fillers - repeats > 0)
-        dropped << tr("%n less important sentence(s) for the length", nullptr, sentences - kept - fillers - repeats);
+    if (unclear > 0)
+        dropped << tr("%n sentence(s) that say nothing (AI)", nullptr, unclear);
+    if (sentences - kept - fillers - repeats - unclear > 0)
+        dropped << tr("%n less important sentence(s) for the length", nullptr, sentences - kept - fillers - repeats - unclear);
     if (!dropped.isEmpty())
         m_talkLines << dropped.join(QStringLiteral(", "));
     qInfo().noquote() << "Auto Edit: talking video -" << m_talkLines.join(QStringLiteral("; "));

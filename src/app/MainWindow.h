@@ -7,6 +7,7 @@
 #include "PathEditing.h"
 #include "SmartClips.h"
 #include "TranslationPipeline.h"
+#include "TalkEdit.h"
 #include "TemplateBuilder.h"
 
 #include "BeatDetector.h"
@@ -417,6 +418,10 @@ private:
     QStringList m_talkLines;
     // A talk (one person speaking through most of the clips) edited by its
     // sentences; false when the clips are not a talk.
+    // The AI's rating of each sentence (0 says nothing .. 10 key point), or
+    // empty without the brain model. Remembered: a change asks only once.
+    QVector<int> brainRatings(const QVector<TalkSentence>& sentences);
+    QHash<QByteArray, QVector<int>> m_brainRatings;
     bool autoEditTalk(const AutoEditRequest& r, const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses,
                       int vertical);
     double m_autoShowSpeed = 1.0;

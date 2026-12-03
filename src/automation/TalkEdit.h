@@ -41,13 +41,17 @@ struct TalkPlan {
     QVector<TalkSegment> segments; // in the original order
     Flicks length = 0;
     int sentences = 0, kept = 0, fillers = 0, repeats = 0, asked = 0; // asked: left out because the user said so
+    int unclear = 0; // left out because the AI found they say nothing (garbled, cut off, filler)
 };
 // target <= 0: everything except filler and repeats. The words should be
 // aligned to the pauses in the sound (alignWordsToPauses): the cuts go in
 // the gaps between sentences. `drop`: sentences matching these are left out;
 // `keep`: sentences matching these are kept (asked for by the user).
+// `meaning`: the AI's rating of each sentence of talkSentences() (0 = says
+// nothing .. 10 = a key point); empty = no AI. 0-1 are left out, the rest
+// decide what a shorter version keeps.
 TalkPlan planTalk(const SpeechWords& words, Flicks clipDuration, Flicks target, const ClipAnalysis* analysis = nullptr,
-                  const QStringList& drop = {}, const QStringList& keep = {});
+                  const QStringList& drop = {}, const QStringList& keep = {}, const QVector<int>& meaning = {});
 
 // Does a sentence match what the user named? Either the words they typed
 // are in it ("the gym"), or it is part of a longer text they picked (a

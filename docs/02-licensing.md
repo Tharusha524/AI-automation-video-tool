@@ -37,6 +37,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | OpenCV 4.14 | Apache 2.0 | ✅ License file present. Use only if needed (scene detection, tracking). Don't use its bundled video I/O, since FFmpeg already covers it. |
 | ONNX Runtime 1.31.1 | MIT | ✅ License file checked. Used only inside the optional `MotionForgeAI.dll`; ship its `ThirdPartyNotices.txt` with the plugin. |
 | whisper.cpp 1.9.5 + ggml | MIT | ✅ Used only inside the optional plugin. The prebuilt folder has no LICENSE file: add the MIT text to the installer (Phase 10). |
+| llama.cpp 1.1.0 + ggml | MIT | ✅ Built statically into the optional plugin `MotionForgeAI.dll` (CPU only, no download or network code). Add its MIT text to the installer. |
 | Windows speech synthesis (System.Speech) | Part of Windows | Used only by the test suite to create a spoken test clip; not shipped. |
 | Inno Setup | Free, own permissive license | 🔎 |
 
@@ -45,6 +46,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | Model | Use | License | Status |
 |---|---|---|---|
 | whisper-small / large-turbo | Subtitles | MIT (OpenAI Whisper) | 🔎 |
+| qwen3.5-4b (Qwen3.5-4B-Q4_K_M.gguf, ggml-org) | Editing brain | Apache 2.0 (Qwen; LICENSE file next to the model) | ✅ |
 | whisper-sinhala | Sinhala subtitles | **Unknown** (community fine-tune) | ⚠ Find the source before shipping it |
 | u2net | Background removal | Apache 2.0 | 🔎 |
 | modnet | Portrait matting | README says Apache 2.0, but the **original MODNet project was released as non-commercial (CC BY-NC-SA)** | ⚠ Treat as **non-commercial** until verified. Don't bundle it. |

@@ -310,6 +310,12 @@ QFuture<void> AiService::warmUp(const QString& task, const QString& path)
             const long long ids[5] = {0, 25, 0, 25, 0};
             api->synthesize(m.constData(), ids, 5, 0.667f, 1.0f, 0.8f, [](const float*, int, void*) {}, nullptr, threads, err,
                             int(sizeof(err)));
+        } else if (task == QLatin1String("brain")) {
+            if (api->version >= 3 && api->chat) {
+                const QByteArray m = path.toUtf8(); // the same text as chat() uses, or it would load twice
+                char out[4] = {};
+                api->chat(m.constData(), "", "", nullptr, 0, out, int(sizeof(out)), threads, nullptr, err, int(sizeof(err)));
+            }
         } else if (task == QLatin1String("subtitles")) {
             std::vector<float> silence(16000 / 2, 0.0f);
             volatile int cancel = 0;
