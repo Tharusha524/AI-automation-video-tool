@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
+class QPlainTextEdit;
 class QPushButton;
 
 namespace mf {
@@ -23,6 +24,10 @@ struct AutoEditRequest {
     // Talking videos (one person speaking): 0 automatic, 1 short (~30 s),
     // 2 medium (~60 s), 3 full (everything except filler and repeats).
     int length = 0;
+    // Optional: how to edit it, in the user's words ("30 seconds, vertical,
+    // yellow captions, blur the background"). Followed from the first edit;
+    // whatever it does not say, Auto Edit chooses.
+    QString instructions;
 
     // Set by "Change it" (the dialog leaves them alone).
     QString style;             // "" automatic, "talk", or a style (template) id
@@ -76,6 +81,7 @@ private:
     QListWidget* m_list = nullptr;
     QLineEdit* m_music = nullptr;
     QLineEdit* m_title = nullptr;
+    QPlainTextEdit* m_instructions = nullptr;
     QComboBox* m_format = nullptr;
     QComboBox* m_length = nullptr;
     QCheckBox* m_show = nullptr;

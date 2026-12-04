@@ -2488,13 +2488,29 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
     if (request.files.isEmpty())
         return false;
     AutoEditRequest r = request; // the brain may choose the look
-    if (!inPlace)
+    // The user's instructions (a new edit): followed from the first cut.
+    QVector<EditWish> later;
+    OwnLook own;
+    QStringList told;
+    if (!inPlace) {
         m_plannedStory = {}; // "Change it" keeps the story planned for these clips
+        m_instructionsAnswer.clear();
+        if (!r.instructions.trimmed().isEmpty())
+            told = followInstructions(r, &later, &own);
+    }
     // A new edit (not a change to one): the brain chooses the style and the
-    // look, when it is set up.
-    const bool brainLooks = !inPlace && request.style.isEmpty() && request.effects.isEmpty() && request.particles.isEmpty() &&
+    // look, when it is set up (what the instructions chose stays).
+    const bool brainLooks = !inPlace && r.style.isEmpty() && request.effects.isEmpty() && request.particles.isEmpty() &&
                             request.motion.isEmpty() && !configuredModel(m_settings, QStringLiteral("brain")).isEmpty() &&
                             ai().supportsChat();
+    auto takeLook = [&](const LookChoice& look) {
+        if (!own.effects)
+            r.effects = look.effects();
+        if (!own.particles)
+            r.particles = look.particles;
+        if (!own.motion)
+            r.motion = look.motion;
+    };
     QElapsedTimer phase;
     phase.start();
     auto lap = [&phase](const char* what) {
@@ -2555,15 +2571,34 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
         m_extrasNote = applyAutoExtras(r);
         m_contextTimer.stop();
         rebuildRenderContext();
-        collapseUndo(undoStart, settingsBefore, undoText);
         m_lastAutoRequest = r;
         m_autoProject = m_project.get();
         m_lastAutoStyle = style.id;
         m_lastAutoStyleName = style.name;
+        // Instructions that need the first cut: the length of a non-talk
+        // video (it comes from its scenes). A talk was made to length.
+        if (!later.isEmpty()) {
+            QVector<EditWish> todo;
+            const double now = time::toSeconds(m_project->timeline()->duration());
+            for (const EditWish& w : later) {
+                const bool fits = w.kind == EditWish::Kind::LengthSeconds && std::abs(now - w.seconds) <= std::max(3.0, w.seconds * 0.15);
+                if (style.id == QLatin1String("talk") || fits)
+                    told << QStringLiteral("✓ ") + w.understood + QStringLiteral(" — %1 s").arg(now, 0, 'f', 0);
+                else
+                    todo << w;
+            }
+            if (!todo.isEmpty())
+                for (const QString& line : applyWishList(todo, r.instructions, false, {}, {}).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                    told << line;
+        }
+        collapseUndo(undoStart, settingsBefore, undoText);
+        m_instructionsAnswer = told.join(QLatin1Char('\n'));
         m_lastShowSteps = 0;
         if (!inPlace && r.showEditing && (m_interactive || m_forceAutoShow))
             showAutoEditing(r, style, why, ids);
-        showChangePanel(inPlace ? QString() : tr("Made: %1 (%2 s).").arg(style.name).arg(time::toSeconds(m_project->timeline()->duration()), 0, 'f', 0));
+        showChangePanel(inPlace ? QString()
+                                : tr("Made: %1 (%2 s).").arg(style.name).arg(time::toSeconds(m_project->timeline()->duration()), 0, 'f', 0) +
+                                      (told.isEmpty() ? QString() : QStringLiteral("\n") + tr("Your instructions:") + QStringLiteral("\n") + m_instructionsAnswer));
         if (!inPlace)
             statusBar()->showMessage(message, 12000);
         if (m_interactive) {
@@ -2634,9 +2669,7 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
         QString why = tr("people talk through most of it");
         if (brainLooks)
             if (const LookChoice look = brainLook(ids, analyses, r, {QStringLiteral("talk")}); look.valid) {
-                r.effects = look.effects();
-                r.particles = look.particles;
-                r.motion = look.motion;
+                takeLook(look);
                 why += tr("; the look by the AI: %1").arg(look.summary().isEmpty() ? tr("natural") : look.summary());
             }
         if (r.captions)
@@ -2657,7 +2690,7 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
     AutoStyleChoice choice = chooseAutoStyle(perClip, vertical, int(ids.size()), r.format);
     if (!r.style.isEmpty() && r.style != QLatin1String("talk")) {
         choice.templateId = r.style;
-        choice.why = tr("you asked for another style");
+        choice.why = inPlace ? tr("you asked for another style") : tr("you asked for this style");
     } else if (brainLooks) {
         // The format decides vertical; the brain chooses among the rest.
         const QStringList styles = choice.templateId == QLatin1String("social-ad")
@@ -2677,9 +2710,7 @@ bool MainWindow::runAutoEdit(const AutoEditRequest& request, bool inPlace, const
         if (look.valid) {
             choice.templateId = look.style;
             choice.why = tr("the AI: %1 Look: %2").arg(look.why, look.summary().isEmpty() ? tr("natural") : look.summary());
-            r.effects = look.effects();
-            r.particles = look.particles;
-            r.motion = look.motion;
+            takeLook(look);
         }
     }
     TemplateDef tpl;
@@ -3641,7 +3672,196 @@ QString MainWindow::changeLook(const AutoEditRequest& r, const QString& text)
     return note.isEmpty() ? tr("done") : note;
 }
 
-QString MainWindow::applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask)
+QStringList MainWindow::followInstructions(AutoEditRequest& r, QVector<EditWish>* later, OwnLook* own)
+{
+    // Read without the last video's sentences (they are not this video's).
+    const QString lastStyle = m_lastAutoStyle;
+    m_lastAutoStyle.clear();
+    bool byBrain = false;
+    QStringList commands;
+    const QVector<EditWish> wishes = readWishes(r.instructions, &byBrain, &commands);
+    m_lastAutoStyle = lastStyle;
+    auto ask = [this](const QString& kind) { return m_interactive ? askForLook(kind) : QString(); };
+    QStringList lines;
+    bool unknown = false;
+    for (const EditWish& w : wishes) {
+        using K = EditWish::Kind;
+        bool done = true;
+        QString note;
+        const int steps = std::max(1, int(std::lround(w.amount)));
+        switch (w.kind) {
+        case K::Format:
+            r.format = w.format;
+            break;
+        case K::Style:
+            r.style = w.style;
+            break;
+        case K::LengthSeconds:
+        case K::Shorter:
+        case K::Longer:
+            // A talk: its length is chosen while it is made. Other videos:
+            // after the first cut (their length comes from the scenes).
+            if (w.kind == K::LengthSeconds)
+                r.targetSeconds = w.seconds;
+            else
+                r.length = w.kind == K::Shorter ? 1 : 3;
+            later->push_back(w);
+            continue;
+        case K::FullLength:
+            r.length = 3;
+            r.targetSeconds = 1e6;
+            break;
+        case K::CaptionsOn:
+            if (!r.speech) {
+                done = false;
+                note = tr("captions need the speech model (Whisper)");
+            }
+            r.captions = r.speech;
+            r.captionsHidden = false;
+            break;
+        case K::CaptionsOff:
+            r.captions = false;
+            break;
+        case K::CaptionsBigger:
+        case K::CaptionsSmaller:
+            r.captionScale = std::clamp(r.captionScale * std::pow(w.kind == K::CaptionsBigger ? 1.15 : 1 / 1.15, steps), 0.5, 2.2);
+            break;
+        case K::CaptionsHigher:
+        case K::CaptionsLower:
+            r.captionLift = std::clamp(r.captionLift + (w.kind == K::CaptionsHigher ? 0.04 : -0.04) * steps, -0.3, 0.6);
+            break;
+        case K::CaptionColour:
+            r.captionColour = w.colour;
+            break;
+        case K::MusicOff:
+            r.music.clear();
+            break;
+        case K::MusicQuieter:
+        case K::MusicLouder:
+            r.musicDb = std::clamp(r.musicDb + (w.kind == K::MusicLouder ? 4.0 : -4.0) * steps, -24.0, 6.0);
+            break;
+        case K::MusicChange: {
+            const QString file = ask(QStringLiteral("music"));
+            if (file.isEmpty()) {
+                done = false;
+                note = r.music.isEmpty() ? tr("choose the song under Music") : tr("the song under Music is used");
+            } else {
+                r.music = QDir::fromNativeSeparators(file);
+            }
+            break;
+        }
+        case K::OtherStyle:
+            done = false;
+            note = tr("it chooses the style; name one to have it (event, product ad, social ad, talking video)");
+            break;
+        case K::DropPart:
+        case K::StartWith:
+            if (w.sentence > 0 || w.text.trimmed().isEmpty()) {
+                done = false;
+                note = tr("sentence numbers work once the video is made; say what the part is about");
+            } else if (w.kind == K::DropPart) {
+                r.dropParts << w.text;
+            } else {
+                r.startWith = w.text;
+            }
+            break;
+        case K::Title:
+            r.title = w.text;
+            break;
+        case K::NoTitle:
+            r.title.clear();
+            break;
+        case K::TextBehind: {
+            const QString words = w.text.isEmpty() ? ask(QStringLiteral("text")) : w.text;
+            if (words.isEmpty()) {
+                done = false;
+                note = tr("which words? Put them in quotes: \"MEAL PLAN\" behind me");
+            } else {
+                r.behindText = words;
+                r.behindSeconds = w.seconds;
+            }
+            break;
+        }
+        case K::NoTextBehind:
+            r.behindText.clear();
+            break;
+        case K::Background:
+            r.background = w.background;
+            if (w.background == 2)
+                r.backgroundColour = w.colour;
+            if (w.background == 3) {
+                const QString file = QFileInfo::exists(w.text) ? w.text : ask(QStringLiteral("background"));
+                if (file.isEmpty()) {
+                    r.background = 0;
+                    done = false;
+                    note = tr("choose the picture or video for it (Change it → Background) once the video is made");
+                } else {
+                    r.backgroundFile = QDir::fromNativeSeparators(file);
+                }
+            }
+            break;
+        case K::Logo: {
+            const QString file = QFileInfo::exists(w.text) ? w.text : ask(QStringLiteral("logo"));
+            if (file.isEmpty()) {
+                done = false;
+                note = tr("choose the logo picture (Change it → Logo) once the video is made");
+            } else {
+                r.logoFile = QDir::fromNativeSeparators(file);
+                r.logoCorner = w.corner;
+            }
+            break;
+        }
+        case K::NoLogo:
+            r.logoFile.clear();
+            break;
+        case K::Particles:
+            r.particles = w.text;
+            own->particles = true;
+            break;
+        case K::Effect:
+        case K::NoEffects: {
+            static const QStringList colourLooks{QStringLiteral("bw"), QStringLiteral("vintage"), QStringLiteral("warm"),
+                                                 QStringLiteral("cool"), QStringLiteral("bright")};
+            if (w.kind == K::NoEffects) {
+                r.effects.clear();
+            } else if (w.off) {
+                r.effects.removeAll(w.text);
+            } else if (!r.effects.contains(w.text)) {
+                if (colourLooks.contains(w.text)) // one colour look at a time
+                    r.effects.erase(std::remove_if(r.effects.begin(), r.effects.end(),
+                                                   [&](const QString& e) { return colourLooks.contains(e); }),
+                                    r.effects.end());
+                r.effects << w.text;
+            }
+            own->effects = true;
+            break;
+        }
+        case K::Motion:
+            r.motion = w.text;
+            own->motion = true;
+            break;
+        case K::Undo:
+            done = false;
+            note = tr("nothing to undo yet");
+            break;
+        case K::NotYet:
+            done = false;
+            break;
+        case K::Unknown:
+            unknown = true;
+            done = false;
+            break;
+        }
+        lines << (done ? QStringLiteral("✓ ") : QStringLiteral("✗ ")) + w.understood + (note.isEmpty() ? QString() : QStringLiteral(" — ") + note);
+    }
+    if (unknown)
+        lines << tr("Try, for example: %1").arg(wishExamples().mid(0, 5).join(QStringLiteral(" · ")));
+    if (byBrain)
+        lines << tr("(understood by the editing brain: %1)").arg(commands.join(QStringLiteral(" · ")));
+    return lines;
+}
+
+QVector<EditWish> MainWindow::readWishes(const QString& prompt, bool* byBrain, QStringList* commands)
 {
     QVector<EditWish> wishes = understandWishes(prompt);
     // The rules are instant and exact for the words they know; anything they
@@ -3649,15 +3869,28 @@ QString MainWindow::applyWishes(const QString& prompt, const std::function<QStri
     auto known = [](const QVector<EditWish>& ws) {
         return int(std::count_if(ws.begin(), ws.end(), [](const EditWish& w) { return w.kind != EditWish::Kind::Unknown; }));
     };
-    bool byBrain = false;
-    QStringList commands;
-    if (hasAutoEdit() && known(wishes) < wishes.size()) {
-        const QVector<EditWish> ai = brainWishes(prompt, &commands);
+    *byBrain = false;
+    if (known(wishes) < wishes.size()) {
+        const QVector<EditWish> ai = brainWishes(prompt, commands);
         if (!ai.isEmpty() && known(ai) >= known(wishes)) {
             wishes = ai;
-            byBrain = true;
+            *byBrain = true;
         }
     }
+    return wishes;
+}
+
+QString MainWindow::applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask)
+{
+    bool byBrain = false;
+    QStringList commands;
+    const QVector<EditWish> wishes = hasAutoEdit() ? readWishes(prompt, &byBrain, &commands) : understandWishes(prompt);
+    return applyWishList(wishes, prompt, byBrain, commands, ask);
+}
+
+QString MainWindow::applyWishList(const QVector<EditWish>& wishes, const QString& prompt, bool byBrain, const QStringList& commands,
+                                  const std::function<QString(const QString& kind)>& ask)
+{
     if (wishes.isEmpty())
         return tr("Type what to change, for example: %1").arg(wishExamples().mid(0, 4).join(QStringLiteral(" · ")));
     if (!hasAutoEdit())

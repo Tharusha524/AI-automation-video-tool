@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -68,6 +69,15 @@ AutoEditDialog::AutoEditDialog(QWidget* parent) : QDialog(parent)
     connect(m_speech, &QCheckBox::toggled, m_captions, [this](bool on) { m_captions->setEnabled(on && m_speech->isEnabled()); });
     form->addRow(tr("Speech"), m_speech);
     form->addRow(QString(), m_captions);
+    m_instructions = new QPlainTextEdit(this);
+    m_instructions->setPlaceholderText(tr("Optional: tell it how to edit, in your own words. For example:\n"
+                                          "30 seconds, vertical for TikTok, start with the part about the gym,\n"
+                                          "yellow captions, blur the background, black and white, no music"));
+    m_instructions->setTabChangesFocus(true);
+    m_instructions->setFixedHeight(m_instructions->fontMetrics().lineSpacing() * 4 + 12);
+    m_instructions->setToolTip(tr("Anything you don't say, Auto Edit chooses. Other words and languages are understood "
+                                  "with the editing brain (AI Brain Pack)."));
+    form->addRow(tr("Instructions"), m_instructions);
     m_show = new QCheckBox(tr("Show me how it edits (you can skip it any time)"), this);
     m_show->setChecked(true);
     form->addRow(QString(), m_show);
@@ -166,6 +176,7 @@ AutoEditRequest AutoEditDialog::request() const
     r.speech = m_speech->isEnabled() && m_speech->isChecked();
     r.captions = r.speech && m_captions->isChecked();
     r.length = m_length->currentIndex();
+    r.instructions = m_instructions->toPlainText().trimmed();
     return r;
 }
 

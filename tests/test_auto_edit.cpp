@@ -818,6 +818,60 @@ int trackIndex(const Project& p, const QString& name)
 }
 } // namespace
 
+// Instructions given with Auto Edit: the first video already follows them
+// (no fixing afterwards), and the answer says what was understood.
+TEST(MainWindow, FollowsTheInstructions)
+{
+    const QString samples = QStringLiteral("D:/devtools/opencv-4.14.0/opencv/sources/samples/data/");
+    if (!QFileInfo::exists(samples + "basketball1.png"))
+        GTEST_SKIP() << "sample pictures not available";
+    MainWindow w(*AppSettings::global());
+    w.setInteractive(false);
+    const QString beforeBrain = AppSettings::global()->aiModelPath("qwen3.5-4b");
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", QString()); // the rules only (instant)
+    AutoEditRequest r;
+    r.files = {samples + "basketball1.png", samples + "lena.jpg", samples + "basketball2.png", samples + "fruits.jpg"};
+    r.showEditing = false;
+    r.instructions = "vertical for TikTok, make it 12 seconds, black and white, title \"SUMMER\", add confetti";
+    ASSERT_TRUE(w.autoEdit(r));
+    Project* p = w.project();
+    const QString answer = w.lastInstructionsAnswer();
+    std::cout << "[ info ] " << answer.toStdString() << std::endl;
+    EXPECT_FALSE(answer.contains(QStringLiteral("✗"))) << answer.toStdString();
+    EXPECT_GE(answer.count(QStringLiteral("✓")), 5);
+    EXPECT_GT(p->settings().height, p->settings().width) << "vertical";
+    const double seconds = time::toSeconds(p->timeline()->duration());
+    EXPECT_NEAR(seconds, 12, 3.5);
+    ASSERT_GE(trackIndex(*p, "Effects"), 0) << "black and white";
+    EXPECT_GE(trackIndex(*p, "Particles"), 0) << "confetti";
+    bool title = false;
+    for (const Track& t : p->timeline()->tracks())
+        for (const Clip& c : t.clips)
+            title = title || (c.kind == ClipKind::Text && TextStyle::fromJson(c.content).text.contains("SUMMER"));
+    EXPECT_TRUE(title);
+    EXPECT_EQ(p->undoStack()->undoText().toStdString(), "Auto Edit") << "the edit and the instructions are one undo step";
+    // "Change it" keeps them (a later change does not lose the black and white).
+    w.applyWishes("bigger captions");
+    EXPECT_GE(trackIndex(*p, "Effects"), 0);
+
+    // What it cannot do yet, or does not know, is said plainly; the rest still happens.
+    AutoEditRequest r2 = r;
+    r2.instructions = "landscape, remove sentence 2, add a sticker of a cat";
+    ASSERT_TRUE(w.autoEdit(r2));
+    const QString answer2 = w.lastInstructionsAnswer();
+    std::cout << "[ info ] " << answer2.toStdString() << std::endl;
+    EXPECT_TRUE(answer2.startsWith(QStringLiteral("✓"))) << answer2.toStdString();
+    EXPECT_GE(answer2.count(QStringLiteral("✗")), 2) << answer2.toStdString();
+    EXPECT_GT(w.project()->settings().width, w.project()->settings().height);
+
+    // No instructions: nothing to answer.
+    AutoEditRequest r3 = r;
+    r3.instructions.clear();
+    ASSERT_TRUE(w.autoEdit(r3));
+    EXPECT_TRUE(w.lastInstructionsAnswer().isEmpty());
+    AppSettings::global()->setAiModelPath("qwen3.5-4b", beforeBrain);
+}
+
 TEST(MainWindow, TheLookByAsking)
 {
     const QString seg = QStringLiteral("D:/devtools/models/pphumanseg/human_segmentation_pphumanseg_2023mar.onnx");

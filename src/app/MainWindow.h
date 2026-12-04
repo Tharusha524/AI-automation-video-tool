@@ -125,6 +125,9 @@ public:
     // ask(kind) is called when a wish needs something from the user: "music",
     // "background", "logo" (a file) or "text" (the words); "" = not given.
     QString applyWishes(const QString& prompt, const std::function<QString(const QString& kind)>& ask = {});
+    // What the instructions of the last new Auto Edit asked for and what was
+    // done, one line each ("" without instructions).
+    QString lastInstructionsAnswer() const { return m_instructionsAnswer; }
     class ChangeItPanel* changePanel() const { return m_changePanel; }
     // Auto Edit speech: what is said in each video (Whisper word timings,
     // cached per file); empty for clips without speech.
@@ -439,6 +442,18 @@ private:
     // A typed wish the rules don't fully understand, read by the brain
     // (any words, any language). Empty without the brain.
     QVector<EditWish> brainWishes(const QString& prompt, QStringList* commands);
+    // The rules first; what they don't understand goes to the brain.
+    QVector<EditWish> readWishes(const QString& prompt, bool* byBrain, QStringList* commands);
+    QString applyWishList(const QVector<EditWish>& wishes, const QString& prompt, bool byBrain, const QStringList& commands,
+                          const std::function<QString(const QString& kind)>& ask);
+    // Instructions given with a new Auto Edit: what can be set before the
+    // edit goes into `r`; what needs the finished video (a length for a
+    // non-talk video) goes to `later`. Returns one line per instruction.
+    struct OwnLook {
+        bool effects = false, particles = false, motion = false; // the user chose these (the brain keeps out)
+    };
+    QStringList followInstructions(AutoEditRequest& r, QVector<EditWish>* later, OwnLook* own);
+    QString m_instructionsAnswer;
     // The style and the look of a new edit, by the brain (invalid without it).
     // The clips in words for the brain (what they show, faces, movement, what is said).
     QVector<ClipWords> clipWords(const QStringList& ids, const QHash<QString, ClipAnalysis>& analyses, bool* anyWords = nullptr);

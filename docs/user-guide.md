@@ -38,6 +38,8 @@ Listening takes a little time the first time (about half the length of the speec
 - Captions run all the way through; the music (if you add it) is lowered under the voice. Your other clips and photos are shown over the talk for a few seconds each while the voice goes on.
 - In the show you see each sentence being placed, for example *Sentence 3: "So do you think this app is a good app…"*.
 
+**Instructions (optional).** In the Auto Edit window you can tell it how to edit, in your own words, for example *30 seconds, vertical for TikTok, start with the part about the gym, yellow captions, blur the background, black and white, no music*. The first video already follows them; anything you don't mention (the style, the best moments, the story) Auto Edit still chooses itself. It understands the same words as **Change it** below (other words and languages with the editing brain). When the video is made, the Change it panel lists what it understood: ✓ done, ✗ not possible and why (for example sentence numbers, which only exist once the video is made, or stickers). Your instructions are kept when you change the video afterwards.
+
 **Watch it edit.** While it works, MotionForge shows you each step on screen, like a person editing:
 
 1. **Look at the clips**: each clip is checked: sharp or blurry, well lit or dark, steady or shaky, people found, the best part, or why it was left out.
