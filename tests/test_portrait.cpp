@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QPainter>
 #include <QThread>
@@ -148,11 +149,11 @@ TEST(Portrait, AnimatesARealFace)
     const VideoMatteResult r = animate(ai, kFace, o, out, &last);
     std::cout << "[ perf ] 1 s animation (" << r.frames << " frames): " << t.elapsed() / 1000.0 << " s" << std::endl;
     ASSERT_TRUE(r.ok) << r.error.toStdString();
-    EXPECT_EQ(r.frames, 12);
+    EXPECT_EQ(r.frames, 8) << "without a voice: 8 faces a second are made";
     EXPECT_EQ(last, 99);
     VideoDecoder dec;
     ASSERT_TRUE(dec.open(out, 1));
-    EXPECT_NEAR(dec.frameRate().toDouble(), 24, 0.01) << "12 made + 12 in between";
+    EXPECT_NEAR(dec.frameRate().toDouble(), 24, 0.01) << "8 made + 16 mixed in between";
     // The start, and a quarter second in (the head turned most).
     const QImage a = dec.frameAt(0, QSize(4000, 4000)), b = dec.frameAt(kFlicksPerSecond / 4, QSize(4000, 4000));
     ASSERT_FALSE(a.isNull());
@@ -164,6 +165,67 @@ TEST(Portrait, AnimatesARealFace)
         EXPECT_GT(corner, 1.0) << "the background moves too";
     else
         EXPECT_LT(corner, 1.5) << "the rest of the picture stays";
+}
+
+// Without a voice the face makes a short loop that plays again and again
+// (a few made faces for a long clip); with a voice it is made all along.
+// (A low rate keeps the test short.)
+TEST(Portrait, TheFaceLoopsUnlessItTalks)
+{
+    AiService ai;
+    if (!QFileInfo::exists(kLivePortrait + "/warping_spade.onnx") || !QFileInfo::exists(kYunet) || !QFileInfo::exists(kFace) ||
+        !ai.supportsTensors())
+        GTEST_SKIP() << "LivePortrait / YuNet / the AI plugin (version 4) not available";
+    QTemporaryDir dir;
+    PortraitOptions o;
+    o.seconds = 8;
+    o.fps = 3; // written at 6 a second
+    o.longSide = 256;
+    const QString out = dir.filePath("loop.mov");
+    const VideoMatteResult r = animate(ai, kFace, o, out);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_EQ(r.frames, 8) << "two 4 s loops at 2 faces a second: 8 made faces for 8 s";
+    VideoDecoder dec;
+    ASSERT_TRUE(dec.open(out, 1));
+    EXPECT_NEAR(dec.duration() / double(kFlicksPerSecond), 8, 0.2);
+    const QSize big(4000, 4000);
+    const QImage a = dec.frameAt(kFlicksPerSecond, big), again = dec.frameAt(5 * kFlicksPerSecond, big),
+                 other = dec.frameAt(2 * kFlicksPerSecond, big);
+    const QRect face(a.width() * 45 / 100, a.height() * 45 / 100, a.width() / 5, a.height() / 4);
+    std::cout << "[ info ] 1 s vs 5 s: " << diff(a, again, face) << ", 1 s vs 2 s: " << diff(a, other, face) << std::endl;
+    EXPECT_LT(diff(a, again, face), 0.5) << "the loop plays again";
+    EXPECT_GT(diff(a, other, face), 1.0) << "within the loop it moves";
+
+    // A voice: the face is made for every frame (the mouth follows it).
+    const QString voice = dir.filePath("voice.wav");
+    {
+        const int rate = 16000, n = rate * 2;
+        QByteArray pcm(n * 2, 0);
+        auto* v = reinterpret_cast<qint16*>(pcm.data());
+        for (int i = 0; i < n; ++i) // "syllables": a tone switched on and off 4 times a second
+            v[i] = qint16(((i / (rate / 8)) % 2 ? 0.0 : 9000.0) * std::sin(i * 2 * 3.14159265 * 220 / rate));
+        QFile f(voice);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        auto u32 = [&](quint32 x) { f.write(reinterpret_cast<const char*>(&x), 4); };
+        auto u16 = [&](quint16 x) { f.write(reinterpret_cast<const char*>(&x), 2); };
+        f.write("RIFF");
+        u32(36 + pcm.size());
+        f.write("WAVEfmt ");
+        u32(16);
+        u16(1);
+        u16(1);
+        u32(rate);
+        u32(rate * 2);
+        u16(2);
+        u16(16);
+        f.write("data");
+        u32(pcm.size());
+        f.write(pcm);
+    }
+    o.voicePath = voice;
+    const VideoMatteResult talk = animate(ai, kFace, o, dir.filePath("talk.mov"));
+    ASSERT_TRUE(talk.ok) << talk.error.toStdString();
+    EXPECT_EQ(talk.frames, 6) << "2 s of voice at 3 faces a second, no loop";
 }
 
 TEST(Portrait, BackgroundDriftMath)

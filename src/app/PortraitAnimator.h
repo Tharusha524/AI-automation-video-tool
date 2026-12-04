@@ -3,8 +3,10 @@
 // little, blinks and, with a voice, talks. LivePortrait (MIT, KwaiVGI),
 // with YuNet (MIT) finding the face instead of LivePortrait's
 // non-commercial InsightFace models. Slow on a laptop (several seconds per
-// frame), so it runs as a background job; frames are made at 12 fps and the
-// in-between frames blended, written as a 24 fps ProRes .mov.
+// made face), so it runs as a background job. With a voice faces are made
+// at 12 fps; without one the face makes a short loop (3 to 6 s, at 8 fps)
+// that plays again and again while the background drifts on. The frames in
+// between are mixed; written as a 24 fps ProRes .mov.
 
 #include "AiService.h"
 #include "PortraitMotion.h"
@@ -23,7 +25,7 @@ struct PortraitOptions {
     portrait::Liveliness how = portrait::Liveliness::Gentle;
     QString voicePath;           // optional: the mouth follows this sound
     int longSide = 1080;         // the video's size limit
-    double fps = 12;             // frames made per second (written at twice this)
+    double fps = 12;             // faces made per second with a voice (2/3 of it without); written at twice this
     QRectF faceBox;              // the face marked by hand (forehead to chin); empty: found by YuNet
     bool faceNeeded = true;      // false: with no face found, only the background moves
     QString depthModel;          // Depth Anything V2 Small: the background moves in 3D (empty: it stays still)

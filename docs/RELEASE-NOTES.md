@@ -16,7 +16,7 @@ No account, no cloud, no tracking. Runs on an ordinary laptop (tested on an Inte
 
 - **Auto Edit**: one click makes the whole video from your clips. Optional instructions in your own words are followed from the first cut. Watch it edit step by step, speech-aware cuts and captions, talking videos by sentences, a *Change it* panel, typed wishes and the look by asking.
 - **The editing brain** (AI Brain Pack): understands what is said, plans the story of the clips, chooses the style and the look, and understands wishes in any words or language.
-- **Animate a picture** (AI Extra Pack): a face in a photo turns its head, blinks and talks along with a voice, and the background moves gently in 3D. Drawn characters work when you mark the face; pictures without a face get a moving background.
+- **Animate a picture** (AI Extra Pack): a face in a photo turns its head, blinks and talks along with a voice, and the background moves gently in 3D. Drawn characters work when you mark the face; pictures without a face get a moving background. Without a voice the face moves in a short repeating loop, about 3× faster for a 6 s clip (much more for long clips).
 - **Subtitles**: the language is found first, and the right Whisper model is chosen for it.
 
 ## Highlights

@@ -1,5 +1,6 @@
 #include "PortraitAnimator.h"
 
+#include "AudioDecoder.h"
 #include "FrameWriter.h"
 #include "SceneDetect.h"
 
@@ -62,16 +63,18 @@ QImage cropped(const QImage& src, const QTransform& toCrop, int dsize)
 }
 
 // Two pictures mixed half and half (the in-between frames).
-QImage mix(const QImage& a, const QImage& b)
+// a and b mixed: f = 0 is a, 1 is b.
+QImage mix(const QImage& a, const QImage& b, double f)
 {
     QImage out = a.convertToFormat(QImage::Format_RGB32);
     const QImage bb = b.convertToFormat(QImage::Format_RGB32);
+    const int wb = std::clamp(int(std::lround(f * 256)), 0, 256), wa = 256 - wb;
     for (int y = 0; y < out.height(); ++y) {
         QRgb* r = reinterpret_cast<QRgb*>(out.scanLine(y));
         const QRgb* s = reinterpret_cast<const QRgb*>(bb.constScanLine(y));
         for (int x = 0; x < out.width(); ++x)
-            r[x] = qRgb((qRed(r[x]) + qRed(s[x]) + 1) / 2, (qGreen(r[x]) + qGreen(s[x]) + 1) / 2,
-                        (qBlue(r[x]) + qBlue(s[x]) + 1) / 2);
+            r[x] = qRgb((qRed(r[x]) * wa + qRed(s[x]) * wb + 128) >> 8, (qGreen(r[x]) * wa + qGreen(s[x]) * wb + 128) >> 8,
+                        (qBlue(r[x]) * wa + qBlue(s[x]) * wb + 128) >> 8);
     }
     return out;
 }
@@ -225,41 +228,47 @@ VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const Q
     if (progress)
         progress(4);
 
-    // 3. The length (with a voice: the voice's length).
+    // 3. The length (with a voice: the voice's length), written at twice
+    //    the made rate.
     double seconds = std::clamp(o.seconds, 1.0, 30.0);
     std::vector<float> voice;
     if (withFace && !o.voicePath.isEmpty()) {
-        voice = extractSpeechAudio(o.voicePath, 0, Flicks(30) * kFlicksPerSecond, cancel);
+        // As long as the voice (at most 30 s; the reader pads the rest with silence).
+        AudioDecoder probe;
+        const Flicks voiceLength = probe.open(o.voicePath) && probe.duration() > 0
+                                       ? std::min<Flicks>(probe.duration(), Flicks(30) * kFlicksPerSecond)
+                                       : Flicks(30) * kFlicksPerSecond;
+        voice = extractSpeechAudio(o.voicePath, 0, voiceLength, cancel);
         if (!voice.empty())
             seconds = std::clamp(voice.size() / 16000.0, 1.0, 30.0);
     }
-    const int frames = std::max(2, int(std::lround(seconds * o.fps)));
-    const double length = frames / o.fps;
-    // Frame i of the video (at twice the made rate) as the camera sees it.
+    const double outFps = o.fps * 2;
+    const int total = std::max(4, int(std::lround(seconds * o.fps)) * 2);
+    const double length = total / outFps;
+    // Frame i of the video as the camera sees it.
     auto seen = [&](const QImage& img, double t) {
         return depth.empty() ? img : applyDrift(img, depth, pivot, drift(t, length, o.how));
     };
     FrameWriter writer;
-    if (!writer.open(outPath, size, Rational{int(std::lround(o.fps * 2)), 1}, false, &err)) {
+    if (!writer.open(outPath, size, Rational{int(std::lround(outFps)), 1}, false, &err)) {
         r.error = err;
         return r;
     }
 
     if (!withFace) {
         // Only the background moves: every frame is quick.
-        const int all = frames * 2;
-        for (int i = 0; i < all; ++i) {
+        for (int i = 0; i < total; ++i) {
             if (cancel && cancel->load()) {
                 r.cancelled = true;
                 return r;
             }
-            if (!writer.write(seen(src, i / (o.fps * 2)), &err)) {
+            if (!writer.write(seen(src, i / outFps), &err)) {
                 r.error = err;
                 return r;
             }
             ++r.frames;
             if (progress)
-                progress(4 + int(95.0 * (i + 1) / all));
+                progress(4 + int(95.0 * (i + 1) / total));
         }
         if (!writer.finish(&err)) {
             r.error = err;
@@ -311,16 +320,25 @@ VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const Q
             mask[size_t(y) * size.width() + x] = qRed(row[x]) / 255.0f;
     }
 
-    // 5. The motion, frame by frame.
-    const QVector<Pose> poses =
-        motion(frames, o.fps, o.how, (eyes[0] + eyes[1]) / 2, voice.empty() ? QVector<double>{} : loudnessPerFrame(voice, frames, o.fps));
+    // 5. The motion. Each made face takes seconds on a laptop, so: with a
+    //    voice the face is made all along (the mouth follows every word),
+    //    the frames in between mixed. Without one it makes a short loop
+    //    (3 to 6 s: a sway and a blink) that plays again and again while the
+    //    background drifts on over the whole clip, at 2/3 of the rate.
+    const bool talking = !voice.empty();
+    const int loops = talking ? 1 : std::max(1, int(std::lround(length / 4.0)));
+    const double loopLength = length / loops;
+    const int made = std::max(2, int(std::lround(loopLength * (talking ? o.fps : o.fps * 2 / 3))));
+    const double madeFps = made / loopLength;
+    const QVector<Pose> poses = motion(made, madeFps, o.how, (eyes[0] + eyes[1]) / 2,
+                                       talking ? loudnessPerFrame(voice, made, madeFps) : QVector<double>{});
     auto runSmall = [&](const char* f, std::vector<float> in) {
         const auto out = ai.runTensors(model(f), {{QString(), in.data(), {1, (long long)in.size()}}}, &err);
         return out.value(QStringLiteral("output"));
     };
-    QImage first, previous;
-    const double step = 1.0 / o.fps;
-    for (int i = 0; i < frames; ++i) {
+    std::vector<QImage> faces; // the made faces (512 x 512)
+    faces.reserve(size_t(made));
+    for (int i = 0; i < made; ++i) {
         if (cancel && cancel->load()) {
             r.cancelled = true;
             return r; // the writer removes the unfinished file
@@ -359,12 +377,20 @@ VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const Q
                                       {QStringLiteral("kp_driving"), xd.data(), kpShape},
                                       {QStringLiteral("kp_source"), xs.data(), kpShape}},
                                      &err);
-        const QImage face512 = fromTensor(w.value(QStringLiteral("out")), 512, 512);
+        QImage face512 = fromTensor(w.value(QStringLiteral("out")), 512, 512);
         if (face512.isNull()) {
             r.error = err.isEmpty() ? QObject::tr("The LivePortrait model did not answer as expected.") : err;
             return r;
         }
-        // Back into the picture.
+        faces.push_back(face512.convertToFormat(QImage::Format_RGB888)); // (a quarter less memory)
+        ++r.frames;
+        if (progress)
+            progress(4 + int(90.0 * (i + 1) / made));
+    }
+
+    // 6. The video: each frame's face (made, or two made ones mixed) back
+    //    into the picture (soft edges), as the camera sees it.
+    auto place = [&](const QImage& face512) {
         QImage placed(size, QImage::Format_RGB32);
         placed.fill(Qt::black);
         {
@@ -385,24 +411,28 @@ VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const Q
                                 int(qBlue(a[x]) * u + qBlue(f[x]) * (1 - u) + 0.5f));
                 }
         }
-        // The in-between frame: the faces mixed, the camera exactly between.
-        if (i == 0)
-            first = frame;
-        else if (!writer.write(seen(mix(previous, frame), (i - 0.5) * step), &err)) {
+        return frame;
+    };
+    for (int j = 0; j < total; ++j) {
+        if (cancel && cancel->load()) {
+            r.cancelled = true;
+            return r;
+        }
+        const double t = j / outFps;
+        const double at = std::fmod(t, loopLength) * madeFps; // in made frames (the loop closes: last -> first)
+        const int a = std::min(made - 1, int(at));
+        const double f = at - a;
+        const QImage& fa = faces[size_t(a)];
+        const QImage& fb = faces[size_t((a + 1) % made)];
+        const QImage face = f < 0.02 ? fa : f > 0.98 ? fb : mix(fa, fb, f);
+        if (!writer.write(seen(place(face), t), &err)) {
             r.error = err;
             return r;
         }
-        if (!writer.write(seen(frame, i * step), &err)) {
-            r.error = err;
-            return r;
-        }
-        previous = frame;
-        ++r.frames;
         if (progress)
-            progress(4 + int(95.0 * (i + 1) / frames));
+            progress(94 + int(5.0 * (j + 1) / total));
     }
-    // The loop closes: last -> first.
-    if (!writer.write(seen(mix(previous, first), (frames - 0.5) * step), &err) || !writer.finish(&err)) {
+    if (!writer.finish(&err)) {
         r.error = err;
         return r;
     }
