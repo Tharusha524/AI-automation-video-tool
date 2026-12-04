@@ -50,7 +50,7 @@ Status values: ✅ verified from the license file on disk · 🔎 based on the u
 | whisper-sinhala | Sinhala subtitles | **Unknown** (community fine-tune) | ⚠ Find the source before shipping it |
 | u2net | Background removal | Apache 2.0 | 🔎 |
 | modnet | Portrait matting | README says Apache 2.0, but the **original MODNet project was released as non-commercial (CC BY-NC-SA)** | ⚠ Treat as **non-commercial** until verified. Don't bundle it. |
-| depth-anything-v2-small | Moving backgrounds for Animate a picture | Apache 2.0 (only the *small* variant; Base/Large/Giant are CC-BY-NC-4.0) | ✅ LICENSE file next to the model (from the upstream repo) |
+| depth-anything-v2-small | Moving backgrounds for Animate a picture; camera-like background blur | Apache 2.0 (only the *small* variant; Base/Large/Giant are CC-BY-NC-4.0) | ✅ LICENSE file next to the model (from the upstream repo) |
 | clip (quantized) | Smart clip selection | MIT | 🔎 |
 | liveportrait (FasterLivePortrait ONNX export) | Animate a face in a picture | MIT (KwaiVGI LivePortrait; LICENSE file next to the models) | ✅ The InsightFace face models it normally uses are **non-commercial**: not downloaded, YuNet (MIT) is used instead. The Animals version (X-Pose) is not used (licence not checked). |
 | vittrack | Object tracking | Apache 2.0 | ✅ License file present |

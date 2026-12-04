@@ -212,4 +212,81 @@ void directionalBlur(QImage& image, double angleDeg, double length)
     });
 }
 
+void lensBlur(QImage& image, double radius, double highlights)
+{
+    if (radius < 0.5 || image.isNull())
+        return;
+    image = ensurePremultiplied(image);
+    const QSize full = image.size();
+    // A round lens shape needs about 10 pixels of radius; bigger blurs run at
+    // reduced size (the result is soft anyway).
+    const int factor = std::max(1, int(radius / 10.0));
+    QImage src = factor > 1 ? ensurePremultiplied(image.scaled(std::max(1, full.width() / factor), std::max(1, full.height() / factor),
+                                                               Qt::IgnoreAspectRatio, Qt::SmoothTransformation))
+                            : image;
+    const int w = src.width(), h = src.height();
+    const double r = radius / factor;
+    const int rr = int(r), pad = rr + 2, pw = w + 2 * pad;
+    // Each row of the disc: its half width (whole pixels and the part-pixel at the ends).
+    std::vector<int> whole(size_t(2 * rr + 1));
+    std::vector<float> part(size_t(2 * rr + 1));
+    double total = 0;
+    for (int dy = -rr; dy <= rr; ++dy) {
+        const double hw = std::sqrt(std::max(0.0, r * r - double(dy) * dy));
+        whole[size_t(dy + rr)] = std::min(rr, int(hw));
+        part[size_t(dy + rr)] = float(std::min(1.0, hw - whole[size_t(dy + rr)]));
+        total += 2 * whole[size_t(dy + rr)] + 1 + 2 * part[size_t(dy + rr)];
+    }
+    // Bright parts count more, like light through a lens: they become round spots.
+    const float boost = float(std::clamp(highlights, 0.0, 100.0) / 100.0 * 4.0);
+    // Per row: the colours (edges repeated) and their running sums.
+    std::vector<float> px(size_t(h) * pw * 4), sum(size_t(h) * (pw + 1) * 4);
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const auto* row = reinterpret_cast<const quint32*>(src.constScanLine(y));
+            float* p = &px[size_t(y) * pw * 4];
+            for (int j = 0; j < pw; ++j) {
+                const quint32 v = row[std::clamp(j - pad, 0, w - 1)];
+                const float a = float(v >> 24), cr = float((v >> 16) & 255), cg = float((v >> 8) & 255), cb = float(v & 255);
+                float k = 1;
+                if (boost > 0 && a > 0) {
+                    const float t = std::clamp((std::max({cr, cg, cb}) / a - 0.8f) / 0.2f, 0.0f, 1.0f);
+                    k = 1 + boost * t * t;
+                }
+                p[j * 4] = a;
+                p[j * 4 + 1] = cr * k;
+                p[j * 4 + 2] = cg * k;
+                p[j * 4 + 3] = cb * k;
+            }
+            float* s = &sum[size_t(y) * (pw + 1) * 4];
+            s[0] = s[1] = s[2] = s[3] = 0;
+            for (int j = 0; j < pw; ++j)
+                for (int c = 0; c < 4; ++c)
+                    s[(j + 1) * 4 + c] = s[j * 4 + c] + p[j * 4 + c];
+        }
+    });
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            auto* row = reinterpret_cast<quint32*>(out.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                float acc[4] = {0, 0, 0, 0};
+                for (int dy = -rr; dy <= rr; ++dy) {
+                    const int yy = std::clamp(y + dy, 0, h - 1), n = whole[size_t(dy + rr)];
+                    const float f = part[size_t(dy + rr)];
+                    const float* s = &sum[size_t(yy) * (pw + 1) * 4];
+                    const float* p = &px[size_t(yy) * pw * 4];
+                    const int a = x - n + pad, b = x + n + pad + 1, l = x - n - 1 + pad, rgt = x + n + 1 + pad;
+                    for (int c = 0; c < 4; ++c)
+                        acc[c] += s[b * 4 + c] - s[a * 4 + c] + f * (p[l * 4 + c] + p[rgt * 4 + c]);
+                }
+                const int al = clamp255(int(acc[0] / total + 0.5f));
+                row[x] = pack(al, std::min(al, int(acc[1] / total + 0.5f)), std::min(al, int(acc[2] / total + 0.5f)),
+                              std::min(al, int(acc[3] / total + 0.5f)));
+            }
+        }
+    });
+    image = factor > 1 ? ensurePremultiplied(out.scaled(full, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)) : out;
+}
+
 } // namespace mf::img

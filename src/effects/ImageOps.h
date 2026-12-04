@@ -18,6 +18,10 @@ QImage ensurePremultiplied(const QImage& in);
 void blur(QImage& image, double radius);
 // Blur along one direction (motion-blur look).
 void directionalBlur(QImage& image, double angleDeg, double length);
+// A camera lens blur: every point becomes a round disc of `radius` (edges
+// repeated, so the borders do not darken); bright parts count more and
+// become round spots ("bokeh"). highlights 0..100.
+void lensBlur(QImage& image, double radius, double highlights = 50);
 
 // Bilinear sample at (x, y) with edge clamping; returns premultiplied ARGB.
 quint32 sample(const QImage& image, double x, double y);

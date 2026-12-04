@@ -68,6 +68,8 @@ It understands everyday English editing words at once, without any AI model. Wit
 
 **Text behind people and new backgrounds** need the people model (**Tools → AI Model Manager → PP-HumanSeg**, free for commercial use). The first time, it finds the people in every frame of the clip (a few minutes for a long 4K phone video; a photo takes a second). This is saved, so later changes to the text, the background or the colours take about a second. The person keeps the full picture quality: only *where* the person is comes from the model. On the timeline this is a few named tracks above the video: *Background*, *Text behind*, *People* (the video again, cut out by the *People mask* track above it), then *Effects*, *Particles* and *Logo*. The words are placed where the head covers a part of them, not all.
 
+**Blur the background** is like a camera lens: the background goes soft in round shapes, and small lights become round spots. With the depth model (**Depth Anything V2 Small**, in the AI Extra Pack) far things blur more than things near the person, like a real camera focused on them. The first time, it measures how far away everything is in the clip (about as long as the clip plays, for a 1080p video; a photo takes a second); this is saved too. On the timeline: *Background* (strong blur), *Background (near)* (a light blur) and the *Focus map* above it (white = in focus). Without the depth model the whole background gets one even lens blur. **Lens Blur** is also in the Effects panel (Blur & Sharpen) for any layer.
+
 Or click a button:
 
 - **Length**: *Shorter* / *Longer* (a talk keeps fewer or more sentences; other videos get shorter or longer scenes).

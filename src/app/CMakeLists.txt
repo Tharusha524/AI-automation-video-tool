@@ -26,6 +26,7 @@ add_library(mf_ui STATIC
     SaveTemplateDialog.h SaveTemplateDialog.cpp
     VideoMatte.h VideoMatte.cpp
     PortraitAnimator.h PortraitAnimator.cpp
+    LensFocus.h LensFocus.cpp
     FaceMarkDialog.h FaceMarkDialog.cpp
     SelfTest.h SelfTest.cpp
     AutoEditDialog.h AutoEditDialog.cpp

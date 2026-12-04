@@ -44,6 +44,7 @@ add_executable(mf_tests
     test_faces.cpp
     test_portrait.cpp
     test_reframe.cpp
+    test_lens_blur.cpp
     test_people_matte.cpp
     test_translation.cpp
     test_auto_edit.cpp

@@ -422,6 +422,10 @@ private:
     // The people of a clip as a mask video / image (made once, cached).
     // Returns an error, or "" with the mask's media id.
     QString ensurePeopleMask(const QString& mediaId, QString* maskId);
+    // How sharp each place is for a camera blur (white = in focus): needs the
+    // depth model too. Same returns.
+    QString ensureFocusMap(const QString& mediaId, QString* mapId);
+    QString ensureMediaMap(const QString& mediaId, bool focus, QString* id);
     double behindTextY(const QVector<std::pair<Clip, QString>>& clips, QSize canvas, QSizeF box, bool vertical) const;
     QString m_extrasNote;
     QStringList talkSentencesOnTimeline() const;

@@ -293,6 +293,18 @@ double pivotDepth(const std::vector<float>& depth, QSize picture, const QRectF& 
     return v[v.size() * 9 / 10];
 }
 
+std::vector<float> focusFromDepth(const std::vector<float>& depth, double pivot)
+{
+    // Sharp down to a little behind the subject, fully soft well behind it.
+    const double sharp = pivot - 0.08, soft = pivot - 0.45;
+    std::vector<float> f(depth.size());
+    for (size_t i = 0; i < depth.size(); ++i) {
+        const double t = std::clamp((depth[i] - soft) / (sharp - soft), 0.0, 1.0);
+        f[i] = float(t * t * (3 - 2 * t));
+    }
+    return f;
+}
+
 Drift drift(double t, double length, Liveliness how)
 {
     Drift d;

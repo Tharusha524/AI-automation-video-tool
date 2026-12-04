@@ -29,6 +29,12 @@ struct PortraitOptions {
     QString depthModel;          // Depth Anything V2 Small: the background moves in 3D (empty: it stays still)
 };
 
+// Depth Anything V2 (Small): the picture -> 0 (far) .. 1 (near) at its size,
+// smoothed (portrait::smoothDepth). longSide: the model's input size (518
+// for detail; smaller is faster). Empty on failure.
+std::vector<float> depthMap(AiService& ai, const QString& model, const QImage& picture, QString* err = nullptr,
+                            int longSide = 518);
+
 // The files LivePortrait needs in its folder (the converted warping model).
 QStringList portraitModelFiles();
 // Picture -> outPath (.mov). modelDir: the LivePortrait folder; facesModel:

@@ -106,13 +106,10 @@ QStringList portraitModelFiles()
             QStringLiteral("landmark.onnx"),                      QStringLiteral("mask_template.png")};
 }
 
-namespace {
-
-// Depth Anything V2 (Small): the picture -> 0 (far) .. 1 (near) at its size.
-std::vector<float> depthOf(AiService& ai, const QString& model, const QImage& src, QString* err)
+std::vector<float> depthMap(AiService& ai, const QString& model, const QImage& src, QString* err, int longSide)
 {
-    // The longer side 518, both sides multiples of 14; ImageNet colours.
-    const double k = 518.0 / std::max(src.width(), src.height());
+    // Both sides multiples of 14; ImageNet colours.
+    const double k = double(std::max(14, longSide)) / std::max(src.width(), src.height());
     const int w = std::max(14, int(std::lround(src.width() * k / 14)) * 14);
     const int h = std::max(14, int(std::lround(src.height() * k / 14)) * 14);
     std::vector<float> in = toTensor(src.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
@@ -127,7 +124,6 @@ std::vector<float> depthOf(AiService& ai, const QString& model, const QImage& sr
     return {};
 }
 
-} // namespace
 
 VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const QString& facesModel, const QString& imagePath,
                                  const PortraitOptions& o, const QString& outPath, const std::function<void(int)>& progress,
@@ -216,7 +212,7 @@ VideoMatteResult animatePortrait(AiService& ai, const QString& modelDir, const Q
     std::vector<float> depth;
     double pivot = 1;
     if (depthWanted) {
-        depth = depthOf(ai, o.depthModel, src, &err);
+        depth = depthMap(ai, o.depthModel, src, &err);
         if (depth.empty()) {
             r.error = err.isEmpty() ? QObject::tr("The depth model did not answer as expected.") : err;
             return r;

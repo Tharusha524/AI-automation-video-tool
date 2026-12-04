@@ -828,6 +828,11 @@ TEST(MainWindow, TheLookByAsking)
         GTEST_SKIP() << "AI plugin, people model or sample pictures not available";
     const QString before = AppSettings::global()->aiModelPath("pphumanseg");
     AppSettings::global()->setAiModelPath("pphumanseg", seg);
+    // With the depth model the blur is like a camera's: far things blur more.
+    const QString depth = QStringLiteral("D:/devtools/models/depth-anything-v2-small/model.onnx");
+    const bool withDepth = QFileInfo::exists(depth) && w.ai().supportsTensors();
+    const QString beforeDepth = AppSettings::global()->aiModelPath("depth-anything-v2-small");
+    AppSettings::global()->setAiModelPath("depth-anything-v2-small", withDepth ? depth : QString());
     QTemporaryDir dir;
     QImage logoImg(200, 100, QImage::Format_ARGB32);
     logoImg.fill(0xFFFF0000);
@@ -870,6 +875,32 @@ TEST(MainWindow, TheLookByAsking)
         EXPECT_TRUE(QFileInfo::exists(p->findMedia(m.mediaId)->path));
     }
     EXPECT_EQ(TextStyle::fromJson(tracks[behind].clips.first().content).text.toStdString(), "HELLO");
+    auto hasEffect = [](const Clip& c, const char* type) {
+        for (const EffectRef& e : LayerLook::fromJson(c.look).effects)
+            if (e.type == QLatin1String(type))
+                return true;
+        return false;
+    };
+    for (const Clip& c : tracks[bg].clips)
+        EXPECT_TRUE(hasEffect(c, "lensblur")) << "a camera lens blur";
+    const int nearBg = trackIndex(*p, "Background (near)"), focus = trackIndex(*p, "Focus map");
+    if (withDepth) {
+        ASSERT_GE(nearBg, 0) << answer.toStdString();
+        EXPECT_EQ(nearBg, bg + 1);
+        EXPECT_EQ(focus, nearBg + 1) << "the focus map is the matte right above the near blur";
+        EXPECT_LT(focus, behind);
+        ASSERT_EQ(tracks[nearBg].clips.size(), tracks[focus].clips.size());
+        for (int i = 0; i < tracks[nearBg].clips.size(); ++i) {
+            const Clip& n = tracks[nearBg].clips[i];
+            EXPECT_EQ(LayerLook::fromJson(n.look).matte, MatteMode::Luma);
+            EXPECT_TRUE(hasEffect(n, "lensblur"));
+            EXPECT_EQ(n.start, tracks[focus].clips[i].start);
+            EXPECT_EQ(n.duration, tracks[focus].clips[i].duration);
+            ASSERT_NE(p->findMedia(tracks[focus].clips[i].mediaId), nullptr);
+        }
+    } else {
+        EXPECT_LT(nearBg, 0) << "without the depth model: one even lens blur";
+    }
 
     // The people are drawn over the words: the frame with the people layer differs from the one without.
     const Clip first = tracks[people].clips.first();
@@ -918,6 +949,8 @@ TEST(MainWindow, TheLookByAsking)
     w.applyWishes("no effects, original background", ask);
     EXPECT_LT(trackIndex(*p, "Effects"), 0);
     EXPECT_LT(trackIndex(*p, "Background"), 0);
+    EXPECT_LT(trackIndex(*p, "Background (near)"), 0);
+    EXPECT_LT(trackIndex(*p, "Focus map"), 0);
     EXPECT_GE(trackIndex(*p, "Text behind"), 0);
     EXPECT_GE(trackIndex(*p, "People"), 0) << "the words are still behind the people";
     w.applyWishes("remove the text behind them", ask);
@@ -932,6 +965,7 @@ TEST(MainWindow, TheLookByAsking)
     std::cout << "[ info ] " << answer3.toStdString() << std::endl;
     EXPECT_TRUE(answer3.contains("people model")) << answer3.toStdString();
     AppSettings::global()->setAiModelPath("pphumanseg", before);
+    AppSettings::global()->setAiModelPath("depth-anything-v2-small", beforeDepth);
     QFile::remove(p->filePath());
 }
 
@@ -951,6 +985,9 @@ TEST(MainWindow, TheLookOnARealVideo)
     const QString beforeWhisper = AppSettings::global()->aiModelPath("whisper-small");
     AppSettings::global()->setAiModelPath("pphumanseg", seg);
     AppSettings::global()->setAiModelPath("whisper-small", model);
+    const QString depth = QStringLiteral("D:/devtools/models/depth-anything-v2-small/model.onnx");
+    const QString beforeDepth = AppSettings::global()->aiModelPath("depth-anything-v2-small");
+    AppSettings::global()->setAiModelPath("depth-anything-v2-small", QFileInfo::exists(depth) ? depth : QString());
     AutoEditRequest r;
     r.files = {file};
     r.format = 2;
@@ -983,6 +1020,7 @@ TEST(MainWindow, TheLookOnARealVideo)
     }
     AppSettings::global()->setAiModelPath("pphumanseg", beforeSeg);
     AppSettings::global()->setAiModelPath("whisper-small", beforeWhisper);
+    AppSettings::global()->setAiModelPath("depth-anything-v2-small", beforeDepth);
     QFile::remove(p->filePath());
 }
 

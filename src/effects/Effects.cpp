@@ -69,6 +69,11 @@ void fxBlur(QImage& im, const ParamFn& p, const EffectContext& c)
     blur(im, p("radius") * c.scale);
 }
 
+void fxLensBlur(QImage& im, const ParamFn& p, const EffectContext& c)
+{
+    lensBlur(im, p("radius") * c.scale, p("highlights"));
+}
+
 void fxDirectionalBlur(QImage& im, const ParamFn& p, const EffectContext& c)
 {
     directionalBlur(im, p("angle"), p("length") * c.scale);
@@ -441,6 +446,8 @@ const QVector<EffectDef>& effectRegistry()
     static const QVector<EffectDef> defs = {
         {"blur", "Gaussian Blur", "Blur & Sharpen", "Soft, even blur.",
          {{"radius", "Radius", 0, 500, 10, 0.5, " px", true}}, {}, false},
+        {"lensblur", "Lens Blur", "Blur & Sharpen", "Camera-like blur: round, with bright spots as soft discs.",
+         {{"radius", "Radius", 0, 300, 20, 0.5, " px", true}, {"highlights", "Highlights", 0, 100, 50, 1, " %"}}, {}, false},
         {"dirblur", "Directional Blur", "Blur & Sharpen", "Motion-style blur along one direction.",
          {{"angle", "Angle", -360, 360, 0, 1, "°"}, {"length", "Length", 0, 200, 30, 1, " px", true}}, {}, true},
         {"sharpen", "Sharpen", "Blur & Sharpen", "Crisper edges (unsharp mask).",
@@ -504,6 +511,7 @@ void applyEffect(const QString& type, QImage& im, const ParamFn& p, const QJsonO
         return;
     im = ensurePremultiplied(im);
     if (type == QLatin1String("blur")) fxBlur(im, p, c);
+    else if (type == QLatin1String("lensblur")) fxLensBlur(im, p, c);
     else if (type == QLatin1String("dirblur")) fxDirectionalBlur(im, p, c);
     else if (type == QLatin1String("sharpen")) fxSharpen(im, p, c);
     else if (type == QLatin1String("glow") || type == QLatin1String("bloom")) fxGlow(im, p, c);

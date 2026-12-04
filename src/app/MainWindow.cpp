@@ -10,6 +10,7 @@
 #include "Brain.h"
 #include "MotionPresets.h"
 #include "Particles.h"
+#include "LensFocus.h"
 #include "VideoMatte.h"
 #include "TalkEdit.h"
 #include "VideoDecoder.h"
@@ -2990,12 +2991,15 @@ const QString kTrackBackground = QStringLiteral("Background");
 const QString kTrackBehind = QStringLiteral("Text behind");
 const QString kTrackPeople = QStringLiteral("People");
 const QString kTrackMask = QStringLiteral("People mask");
+const QString kTrackNear = QStringLiteral("Background (near)");
+const QString kTrackFocus = QStringLiteral("Focus map");
 const QString kTrackEffects = QStringLiteral("Effects");
 const QString kTrackParticles = QStringLiteral("Particles");
 const QString kTrackLogo = QStringLiteral("Logo");
 bool isLookTrack(const Track& t)
 {
-    return t.name == kTrackBackground || t.name == kTrackBehind || t.name == kTrackPeople || t.name == kTrackMask ||
+    return t.name == kTrackBackground || t.name == kTrackNear || t.name == kTrackFocus || t.name == kTrackBehind ||
+           t.name == kTrackPeople || t.name == kTrackMask ||
            t.name == kTrackEffects || t.name == kTrackParticles || t.name == kTrackLogo;
 }
 
@@ -3100,17 +3104,32 @@ double MainWindow::behindTextY(const QVector<std::pair<Clip, QString>>& clips, Q
 
 QString MainWindow::ensurePeopleMask(const QString& mediaId, QString* maskId)
 {
+    return ensureMediaMap(mediaId, false, maskId);
+}
+
+QString MainWindow::ensureFocusMap(const QString& mediaId, QString* mapId)
+{
+    return ensureMediaMap(mediaId, true, mapId);
+}
+
+QString MainWindow::ensureMediaMap(const QString& mediaId, bool focus, QString* maskId)
+{
     const MediaItem* m = m_project->findMedia(mediaId);
     if (!m)
         return tr("The clip is missing.");
     const QString model = configuredModel(m_settings, QStringLiteral("people"));
     if (model.isEmpty())
         return tr("needs the people model (Tools → AI Model Manager)");
+    const QString depth = focus ? configuredModel(m_settings, QStringLiteral("depth")) : QString();
+    if (focus && depth.isEmpty())
+        return tr("needs the depth model (Tools → AI Model Manager)");
     const QFileInfo fi(m->path);
     const bool video = m->type == MediaType::Video;
-    const QString key = QStringLiteral("%1|%2|%3|%4").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch())
-                            .arg(QFileInfo(model).fileName());
-    const QDir dir(QDir(m_settings.folder(Folder::Cache)).filePath(QStringLiteral("people-masks")));
+    QString key = QStringLiteral("%1|%2|%3|%4").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch())
+                      .arg(QFileInfo(model).fileName());
+    if (focus)
+        key += QStringLiteral("|focus1|") + QFileInfo(depth).absolutePath();
+    const QDir dir(QDir(m_settings.folder(Folder::Cache)).filePath(focus ? QStringLiteral("focus-maps") : QStringLiteral("people-masks")));
     QDir().mkpath(dir.path());
     const QString out = dir.filePath(QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex()) +
                                      (video ? QStringLiteral(".mov") : QStringLiteral(".png")));
@@ -3122,26 +3141,34 @@ QString MainWindow::ensurePeopleMask(const QString& mediaId, QString* maskId)
         QString error;
         AiService* service = &ai();
         const QString path = m->path;
-        const bool ok = runBusy(tr("Finding the people in “%1” (only the first time)…").arg(m->displayName()), 100,
-                                [&](std::atomic<int>& progress, const std::atomic<bool>& cancel) {
+        const QString busy = focus ? tr("Measuring how far away things are in “%1” (only the first time)…").arg(m->displayName())
+                                   : tr("Finding the people in “%1” (only the first time)…").arg(m->displayName());
+        const bool ok = runBusy(busy, 100, [&](std::atomic<int>& progress, const std::atomic<bool>& cancel) {
             if (video) {
-                const VideoMatteResult res = peopleMaskVideo(*service, model, path, out, 640, [&](int p) { progress = p; }, &cancel);
+                const VideoMatteResult res = focus ? focusMapVideo(*service, depth, model, path, out, 320, [&](int p) { progress = p; }, &cancel)
+                                                   : peopleMaskVideo(*service, model, path, out, 640, [&](int p) { progress = p; }, &cancel);
                 if (!res.ok && !res.cancelled)
                     error = res.error;
             } else {
                 QImage img(path);
                 if (img.width() > 1280 || img.height() > 1280)
                     img = img.scaled(1280, 1280, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                const QImage alpha = service->segmentPeople(model, img, &error);
-                if (!alpha.isNull())
-                    alpha.convertToFormat(QImage::Format_RGB32).save(out);
+                if (focus) {
+                    const QImage map = focusMapOf(*service, depth, model, img, img.size().scaled(480, 480, Qt::KeepAspectRatio), &error);
+                    if (!map.isNull())
+                        map.convertToFormat(QImage::Format_RGB32).save(out);
+                } else {
+                    const QImage alpha = service->segmentPeople(model, img, &error);
+                    if (!alpha.isNull())
+                        alpha.convertToFormat(QImage::Format_RGB32).save(out);
+                }
             }
             progress = 100;
         });
         if (!ok)
             return tr("cancelled");
         if (!error.isEmpty() || !QFileInfo::exists(out))
-            return error.isEmpty() ? tr("the people could not be found") : error;
+            return error.isEmpty() ? (focus ? tr("the depth could not be measured") : tr("the people could not be found")) : error;
     }
     const ImportOutcome o = MediaImporter::importOne(out, m_thumbs);
     if (!o.error.isEmpty() || o.item.id.isEmpty())
@@ -3202,34 +3229,68 @@ QString MainWindow::applyAutoExtras(const AutoEditRequest& r, bool withMotion)
                 masks.insert(c.mediaId, maskId);
             }
         if (!masks.isEmpty()) {
-            Track bg, behind, front, mask;
-            for (Track* t : {&bg, &behind, &front, &mask}) {
+            Track bg, nearBg, focusMap, behind, front, mask;
+            for (Track* t : {&bg, &nearBg, &focusMap, &behind, &front, &mask}) {
                 t->id = Timeline::newId();
                 t->type = TrackType::Video;
             }
             bg.name = kTrackBackground;
+            nearBg.name = kTrackNear;
+            focusMap.name = kTrackFocus;
             behind.name = kTrackBehind;
             front.name = kTrackPeople;
             mask.name = kTrackMask;
             // A new background.
-            if (r.background == 1) { // the picture itself, blurred
+            if (r.background == 1) {
+                // The picture itself, blurred like a camera lens: far things
+                // (black in the focus map) blur a lot, things near the person
+                // a little. Without the depth model: one even lens blur.
+                const double strong = std::min(canvas.width(), canvas.height()) * 0.03;
+                const bool depth = !configuredModel(m_settings, QStringLiteral("depth")).isEmpty();
+                QHash<QString, QString> maps; // media id -> focus map media id
+                if (depth)
+                    for (const Clip& c : tracks[main].clips)
+                        if (isPicture(c) && !maps.contains(c.mediaId)) {
+                            QString mapId;
+                            const QString err = ensureFocusMap(c.mediaId, &mapId);
+                            if (!err.isEmpty()) {
+                                notes << tr("Camera blur: %1 (an even blur instead)").arg(err);
+                                maps.clear();
+                                break;
+                            }
+                            maps.insert(c.mediaId, mapId);
+                        }
                 for (const Clip& c : tracks[main].clips) {
                     if (!isPicture(c))
                         continue;
+                    const bool graded = maps.contains(c.mediaId);
                     Clip b = c;
                     b.id = Timeline::newId();
                     b.linkId.clear();
-                    for (const QString& n : {prop::ScaleX, prop::ScaleY}) {
-                        if (!b.props.contains(n))
-                            b.props[n].value = prop::defaultValue(n);
-                        b.props[n].value *= 1.08;
-                        for (Keyframe& k : b.props[n].keys)
-                            k.value *= 1.08;
-                    }
                     LayerLook l = LayerLook::fromJson(b.look);
-                    addLookEffect(b, l, QStringLiteral("blur"), {{QStringLiteral("radius"), 45.0}});
+                    addLookEffect(b, l, QStringLiteral("lensblur"),
+                                  {{QStringLiteral("radius"), graded ? strong : strong * 0.8}, {QStringLiteral("highlights"), 35.0}});
                     b.look = l.toJson();
                     bg.clips << b;
+                    if (!graded)
+                        continue;
+                    Clip n = c;
+                    n.id = Timeline::newId();
+                    n.linkId.clear();
+                    LayerLook nl = LayerLook::fromJson(n.look);
+                    addLookEffect(n, nl, QStringLiteral("lensblur"), {{QStringLiteral("radius"), strong * 0.25}, {QStringLiteral("highlights"), 35.0}});
+                    nl.matte = MatteMode::Luma;
+                    n.look = nl.toJson();
+                    nearBg.clips << n;
+                    Clip k = c;
+                    k.id = Timeline::newId();
+                    k.linkId.clear();
+                    k.mediaId = maps.value(c.mediaId);
+                    LayerLook kl;
+                    kl.in = nl.in;
+                    kl.out = nl.out;
+                    k.look = kl.toJson();
+                    focusMap.clips << k;
                 }
             } else if (r.background == 2) {
                 SolidStyle st;
@@ -3330,6 +3391,8 @@ QString MainWindow::applyAutoExtras(const AutoEditRequest& r, bool withMotion)
             QVector<Track> add;
             if (!bg.clips.isEmpty())
                 add << bg;
+            if (!nearBg.clips.isEmpty())
+                add << nearBg << focusMap;
             if (!behind.clips.isEmpty())
                 add << behind;
             add << front << mask;

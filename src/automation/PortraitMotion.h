@@ -79,6 +79,9 @@ std::vector<float> smoothDepth(const std::vector<float>& raw, int w, int h, QSiz
 // The depth of the subject: the median inside `area` (or, without one, the
 // near part of the picture).
 double pivotDepth(const std::vector<float>& depth, QSize picture, const QRectF& area = {});
+// A camera focused at `pivot`: how sharp each place is, 1 (in focus: the
+// subject and what is in front of it) .. 0 (far behind it).
+std::vector<float> focusFromDepth(const std::vector<float>& depth, double pivot);
 
 struct Drift {
     double dx = 0, dy = 0; // camera offset, fraction of the width
