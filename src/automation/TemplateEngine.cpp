@@ -6,6 +6,7 @@
 #include "MotionPresets.h"
 #include "Particles.h"
 #include "Project.h"
+#include "Reframe.h"
 #include "TimelineCommands.h"
 
 #include <QDir>
@@ -647,25 +648,15 @@ bool instantiate(const QJsonObject& spec, Scope& sc, Flicks secStart, Flicks sec
                 k.value *= baseScale / 100.0;
         }
     }
-    // Face-centred crop: when the picture is bigger than the canvas (cover /
-    // box fit, or a landscape video in a vertical canvas), move the visible
-    // part towards the main face of the chosen moment, never past the edge.
+    // Follow the person: when the picture is bigger than the canvas (cover /
+    // box fit, or a landscape video in a vertical canvas), the visible part
+    // follows the main face like a camera operator, never past the edge.
     if (kind == QLatin1String("media") && baseScale > 100.0) {
         const auto an = sc.in->moments.constFind(c.mediaId);
         const MediaItem* m = sc.project->findMedia(c.mediaId);
-        const FrameFaces* f = an != sc.in->moments.constEnd() ? an->facesAt(c.sourceIn + c.duration / 2) : nullptr;
-        if (f && f->count > 0 && m) {
+        if (an != sc.in->moments.constEnd() && m) {
             const QSizeF native = m->info.width > 0 ? QSizeF(m->info.width, m->info.height) : sc.canvas;
-            const QSizeF fit = native.scaled(sc.canvas, Qt::KeepAspectRatio); // content size at scale 100 %
-            const double s = baseScale / 100.0;
-            const QPointF face((f->main.center().x() - 0.5) * fit.width(), (f->main.center().y() - 0.5) * fit.height());
-            const double roomX = std::max(0.0, (fit.width() * s - sc.canvas.width()) / (2 * s));
-            const double roomY = std::max(0.0, (fit.height() * s - sc.canvas.height()) / (2 * s));
-            Property ax, ay;
-            ax.value = std::clamp(face.x(), -roomX, roomX);
-            ay.value = std::clamp(face.y(), -roomY, roomY);
-            c.props[prop::AnchorX] = ax;
-            c.props[prop::AnchorY] = ay;
+            followFace(c, *an, native, sc.canvas, baseScale);
         }
     }
     if (!motion.isEmpty() && motion != QLatin1String("none")) // lets the Inspector re-apply presets in place

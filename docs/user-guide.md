@@ -31,6 +31,7 @@ Listening takes a little time the first time (about half the length of the speec
 
 **Talking videos** (an interview, a vlog, someone speaking to the camera). When people talk through most of the clips, Auto Edit edits by the sentences instead of by the music:
 
+- **Follows the person**: when landscape clips go into a vertical video (or a picture is cropped to fill the frame), the visible part follows the main face like a camera operator: it stays still while the person stays near the middle and moves smoothly when they move. It needs the face model (YuNet).
 - The talk is split into sentences. Filler ("Okay.", "Um.", "Hi, hello.") and repeats ("I'm good. I'm good.") are left out. With the editing brain, sentences that say nothing (garbled or cut off) are left out too, and the report says how many.
 - **Length of a talk** (in the Auto Edit window): **Short** (about 30 s), **Medium** (about 60 s) or **Full** (everything except filler and repeats). *Automatic* keeps the full talk up to about 75 s and makes longer talks about 60 s long. For a shorter video the sentences that say the most are kept, with the opening and the ending.
 - The sentences stay in the order they were spoken, and each cut is placed in the real pause in the sound between two sentences (Whisper's word times are corrected by the pauses it measures).

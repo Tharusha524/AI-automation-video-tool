@@ -1,5 +1,7 @@
 #include "TalkEdit.h"
 
+#include "Reframe.h"
+
 #include "LayerContent.h"
 #include "Project.h"
 
@@ -296,6 +298,12 @@ TalkResult buildTalkTracks(const TalkInput& in, const Project& project)
     Track v1 = makeTrack(TrackType::Video, QStringLiteral("V1")), v2 = makeTrack(TrackType::Video, QStringLiteral("V2")),
           v3 = makeTrack(TrackType::Video, QStringLiteral("V3"));
     Track a1 = makeTrack(TrackType::Audio, QStringLiteral("A1")), a2 = makeTrack(TrackType::Audio, QStringLiteral("A2"));
+    // A picture bigger than the canvas (e.g. landscape in a vertical video) follows the person.
+    auto follow = [&](Clip& c, const MediaItem* m) {
+        const auto an = in.analyses.constFind(m->id);
+        if (an != in.analyses.constEnd() && m->info.width > 0)
+            followFace(c, *an, QSizeF(m->info.width, m->info.height), QSizeF(in.canvas), c.props.value(prop::ScaleX).value);
+    };
 
     // ---- the talk: its sentences back to back
     Flicks t = 0;
@@ -321,6 +329,7 @@ TalkResult buildTalkTracks(const TalkInput& in, const Project& project)
             c.duration = dur;
             c.sourceIn = std::max<Flicks>(0, snapTo(s.from, frame));
             setScale(c, base * (punch ? 1.1 : 1.0));
+            follow(c, m);
             if (m->info.hasAudio) {
                 Clip a;
                 a.id = Timeline::newId();
@@ -366,6 +375,7 @@ TalkResult buildTalkTracks(const TalkInput& in, const Project& project)
             c.sourceIn = std::clamp<Flicks>(c.sourceIn, 0, std::max<Flicks>(0, avail - c.duration));
         }
         setScale(c, coverScale(m, in.canvas));
+        follow(c, m);
         LayerLook look;
         look.in.type = look.out.type = QStringLiteral("dissolve");
         look.in.duration = look.out.duration = snapTo(kFlicksPerSecond * 3 / 10, frame);

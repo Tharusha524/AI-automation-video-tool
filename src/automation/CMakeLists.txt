@@ -6,6 +6,7 @@ add_library(mf_automation STATIC
     TalkEdit.h TalkEdit.cpp
     EditWishes.h EditWishes.cpp
     Brain.h Brain.cpp
+    Reframe.h Reframe.cpp
     PortraitMotion.h PortraitMotion.cpp
     TranslationPipeline.h TranslationPipeline.cpp
     ${CMAKE_SOURCE_DIR}/resources/templates.qrc
